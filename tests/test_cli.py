@@ -250,6 +250,21 @@ class DiffTest(CliTest):
         self.assertIn('1 of 3 changes cause it', out)
         self.assertIn('+ mode=fast', out)
 
+    def test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size(self):
+        # Some file systems stamp times from a clock too coarse to tell whittle's write from a fast program's
+        # rewrite right after it; here the program puts the old time back itself. The size still shows the change.
+        run = ('import os\nbefore = os.stat("app.conf")\nconf = open("app.conf").read()\n'
+               'open("app.conf", "w").write(conf.replace("slow", "fast and then some"))\n'
+               'os.utime("app.conf", ns=(before.st_atime_ns, before.st_mtime_ns))\n'
+               'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
+        for side, conf in (('good', 'mode=slow\nlevel=1\n'), ('bad', 'mode=fast\nlevel=2\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/app.conf', conf)
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('+ mode=fast', out)
+
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
         self.write('good/pkg/util.py', util)
@@ -403,6 +418,47 @@ class HostileTest(CliTest):
         self.assertEqual(code, 1)
         self.assertIn('no-such-command-xyz', out)
         self.assertCleanExit(out)
+
+    def test_a_revision_with_no_git_installed_is_one_sentence(self):
+        env = dict(os.environ, PATH=os.path.join(self.dir, 'nothing-here'))  # no git to be found
+        code, out = whittle('diff', 'v1.0', 'v1.1', '--', PY, '-c', 'pass', cwd=self.dir, env=env)
+        self.assertEqual(code, 1)
+        self.assertIn('v1.0 is not a file or a directory, and git is not installed', out)
+        self.assertCleanExit(out)
+
+    def test_a_timeout_too_short_for_a_diff_says_to_raise_it(self):
+        good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
+        code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
+        self.assertEqual(code, 1)
+        self.assertIn('GOOD fails the same way too', out)
+        self.assertIn('raise --timeout', out)
+
+    def test_good_failing_only_during_the_search_is_called_flaky(self):
+        # GOOD passes its three runs before the search, then fails as the target from the 7th run on: the empty set,
+        # the search's first candidate, would be the answer ("0 of 1 changes cause it") without this check.
+        counter = self.write('runs.txt', '0')
+        script = self.write('flaky_good.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
+                            'open(sys.argv[2], "w").write(str(n))\n'
+                            'if "BOOM" in open(sys.argv[1]).read() or n >= 7:\n    raise ValueError("boom")\n')
+        good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
+        self.assertEqual(code, 1, out)
+        self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
+        self.assertNotIn('0 of', out)
+        self.assertCleanExit(out)
+
+    def test_work_folders_go_even_when_a_run_leaves_read_only_files(self):
+        # git makes its object files read-only, and rmtree will not delete those on Windows as they are
+        temp = os.path.join(self.dir, 'temp')
+        os.makedirs(temp)
+        env = dict(os.environ, TMP=temp, TEMP=temp, TMPDIR=temp)
+        for side, text in (('good', 'ok'), ('bad', 'BOOM')):
+            self.write(f'{side}/a.txt', text)
+        check = ('import os, stat, sys\nif not os.path.exists("made.txt"):\n    open("made.txt", "w").write("x")\n'
+                 '    os.chmod("made.txt", stat.S_IREAD)\nsys.exit("BOOM" in open("a.txt").read())\n')
+        code, out = whittle('diff', 'good', 'bad', '--', PY, '-c', check, cwd=self.dir, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertEqual([name for name in os.listdir(temp) if name.startswith('whittle-')], [])
 
     def test_input_that_does_not_fail(self):
         path = self.write('ok.json', price_list(items=3, bad_at=99))

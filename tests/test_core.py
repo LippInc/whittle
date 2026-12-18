@@ -2,8 +2,10 @@
 
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 """
+import _thread
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -23,8 +25,11 @@ import whittle  # noqa: E402
 
 
 def fake_runner(jobs=4, max_runs=None):
-    """What ddmin needs from a Runner: options, a pool, and the list of runs (here: the predicate's calls)."""
-    return SimpleNamespace(args=SimpleNamespace(jobs=jobs, max_runs=max_runs), pool=ThreadPoolExecutor(jobs), runs=[])
+    """What ddmin needs from a Runner: options, a pool and a map over it, and the list of runs (here: the
+    predicate's calls)."""
+    pool = ThreadPoolExecutor(jobs)
+    return SimpleNamespace(args=SimpleNamespace(jobs=jobs, max_runs=max_runs), pool=pool, runs=[],
+                           map=lambda fn, items: list(pool.map(fn, items)))
 
 
 def search(units, interesting, jobs=4, max_runs=None):
@@ -329,6 +334,39 @@ class DiffPlanTest(unittest.TestCase):
                          '  added.txt: added\n', '  gone.txt: deleted\n']:
             self.assertIn(expected, text)
 
+    def test_a_folder_rename_pairs_quickly(self):
+        # BAD moves src/ to lib/ and edits every file a little, so no file can be paired by its bytes alone and each
+        # is scored against the rest. One diff per pair took 67 s for 50 such files before anything ran.
+        good = {f'src/m{i}.py': ''.join(f'def f{i}_{k}(x):\n    return x + {k}\n\n' for k in range(100)).encode()
+                for i in range(60)}
+        bad = {path.replace('src/', 'lib/'): data.replace(b'return x + 7\n', b'return x - 7\n')
+               for path, data in good.items()}
+        start = time.monotonic()
+        slots, groups = whittle.plan(good, bad)
+        self.assertLess(time.monotonic() - start, 5)  # 0.1 s measured
+        self.assertEqual(slots, [(path, path.replace('src/', 'lib/'), False) for path in sorted(good)])
+        self.assertTrue(all([e[1] for e in group] == ['move', 'lines'] for group in groups))
+
+    def test_a_long_file_diffs_quickly(self):
+        # 40,000 lines of JSON in which `},` and `"x",` recur thousands of times; line for line, difflib tried every
+        # pair of them as an anchor (27 s here, minutes at 160,000 lines). The two edits must still be found exactly.
+        rows = [{'sku': f'A{i:05}', 'price': i + 0.5, 'tags': ['x', 'y']} for i in range(5000)]
+        good = json.dumps({'items': rows}, indent=2).encode()
+        rows[1000]['price'], rows[4000]['tags'] = '1,50', ['z']
+        bad = json.dumps({'items': rows}, indent=2).encode()
+        start = time.monotonic()
+        slots, groups = whittle.plan({'p.json': good}, {'p.json': bad})
+        self.assertLess(time.monotonic() - start, 5)  # 0.03 s measured
+        # item k starts on line 2 + 8k (0-based): its price is 2 lines in, its first tag 4
+        self.assertEqual([(e[2], e[4]) for e in groups[0]], [(8004, (b'      "price": "1,50",\n',)),
+                                                              (32006, (b'        "z"\n',))])
+        self.assertEqual(whittle.materialize(slots, groups[0], {'p.json': good}, {'p.json': bad}), {'p.json': bad})
+
+    def test_a_moved_binary_file_is_a_rename(self):
+        slots, groups = whittle.plan({'logo.png': b'\x89PNG\0\1'}, {'img/logo.png': b'\x89PNG\0\1'})
+        self.assertEqual(slots, [('logo.png', 'img/logo.png', True)])
+        self.assertEqual(whittle.describe(groups[0][0], slots, {}), '  logo.png -> img/logo.png (renamed)\n')
+
     def test_neighbouring_lines_read_as_one_hunk(self):
         good, bad = {'f.py': b'a\nb\nc\nd\n'}, {'f.py': b'a\nnew\nB\nC\nd\n'}  # in BAD: line 2 put in, 3-4 changed
         slots, groups = whittle.plan(good, bad)
@@ -442,6 +480,41 @@ class ProgressTest(unittest.TestCase):
             runner.progress('round 1 of 2: 5 pieces left')
             runner.progress('')
         self.assertEqual(err.getvalue(), '')
+
+
+class WaitTest(unittest.TestCase):
+    """How whittle waits on runs: a hang with no timeout set is never silent, and Ctrl-C is never held up by it."""
+
+    def runner(self):
+        options = SimpleNamespace(jobs=2, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
+        runner = whittle.Runner([sys.executable], options)
+        self.addCleanup(runner.close)
+        return runner
+
+    def test_a_run_with_no_timeout_says_it_is_waiting(self):
+        runner, err = self.runner(), io.StringIO()
+        with mock.patch.object(whittle, 'NOTICE', 0.2), contextlib.redirect_stderr(err):
+            self.assertEqual(runner.map(lambda x: time.sleep(2.2) or x, [1, 2]), [1, 2])
+            runner.map(lambda x: time.sleep(1.5), [1])  # said once per whittle run, not once per wait
+        self.assertEqual(err.getvalue().count('there is no --timeout, so whittle waits'), 1, err.getvalue())
+
+    def test_a_run_under_a_timeout_says_nothing(self):
+        runner, err = self.runner(), io.StringIO()
+        runner.timeout = 5
+        with mock.patch.object(whittle, 'NOTICE', 0.2), contextlib.redirect_stderr(err):
+            runner.map(lambda x: time.sleep(1.5), [1])
+        self.assertEqual(err.getvalue(), '')
+
+    def test_ctrl_c_is_not_held_up_by_a_run_that_hangs(self):
+        # Ctrl-C arrives while a run hangs; on Windows, before Python 3.14, one long wait for it could not be broken.
+        # interrupt_main() sets the same flag a real Ctrl-C sets, and wakes no wait on any system.
+        runner, release = self.runner(), threading.Event()
+        self.addCleanup(release.set)
+        threading.Timer(0.5, _thread.interrupt_main).start()
+        start = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            runner.map(lambda x: release.wait(20), [1, 2])
+        self.assertLess(time.monotonic() - start, 5)
 
 
 if __name__ == '__main__':

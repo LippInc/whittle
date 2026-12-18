@@ -32,6 +32,7 @@ import pathlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -52,6 +53,12 @@ AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript 
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
+NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
+PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
+#                       all over (blank lines, `},`) out of its search for anchors, which matched every pair of them:
+#                       two 160,000-line JSON files took minutes, now 0.13 s, with the same two edits found
+READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files on Windows took 167 s one by one and
+#               68 s this way, as antivirus scans every file on its first read
 DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
 VOLATILE = [  # what mask() blanks out, in this order
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
@@ -127,16 +134,22 @@ class Runner:
         self.shown = 0.0  # when the progress line was last drawn
         self.width = 0  # its length then, so a shorter line can cover it
         self.lock = threading.Lock()
+        self.told = False  # whether the 'no timeout, still waiting' line was shown
+        self.closing = False  # set by close(): no new run may start
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1')  # a stale .pyc must never hide a candidate's edit
         with tempfile.TemporaryFile() as out, open(arg if feed else os.devnull, 'rb') as stdin:
+            if self.closing:
+                raise Stop
             start = time.monotonic()
             proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
                                     stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
             self.runs.append(proc)
+            if self.closing:  # close() began while it started: it may have missed this run, so it ends here
+                kill_tree(proc)
             self.progress()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(self.timeout)
@@ -161,7 +174,28 @@ class Runner:
 
     def repeat(self, attempt, candidate):
         """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
-        return list(self.pool.map(lambda _: attempt(candidate), range(self.args.runs)))
+        return self.map(lambda _: attempt(candidate), range(self.args.runs))
+
+    def map(self, fn, items):
+        """fn over items on the pool, results in order. It waits a second at a time, not in one call: on Windows,
+        before Python 3.14, Ctrl-C cannot break a single long wait. While no timeout is set (the first runs, or
+        check without --timeout), a run still going after NOTICE seconds gets one line saying so, so a command that
+        hangs is never a silent wait."""
+        futures = [self.pool.submit(fn, item) for item in items]
+        start = time.monotonic()
+        try:
+            while concurrent.futures.wait(futures, timeout=1).not_done:
+                if self.timeout is None and not self.told and time.monotonic() - start > NOTICE:
+                    self.told = True
+                    sys.stderr.write(f'whittle: a run has gone on for {NOTICE} s and there is no --timeout, so '
+                                     'whittle waits for it; if the command hangs, stop whittle (Ctrl-C) and give '
+                                     '--timeout SECONDS: a run that goes past it then counts as the failure "timeout"\n')
+                    sys.stderr.flush()
+        except BaseException:  # Ctrl-C: what has not started yet never starts
+            for future in futures:
+                future.cancel()
+            raise
+        return [future.result() for future in futures]
 
     def progress(self, status=None):
         """Keep one line on the terminal up to date, at most once a second, so a long search is visibly alive; a new
@@ -195,10 +229,22 @@ class Runner:
             kill_tree(proc)
 
     def close(self):
-        """Cancel what is queued, kill what still runs, delete the work folders."""
+        """Cancel what is queued, kill what still runs, wait for its threads, delete the work folders.
+
+        Waiting first matters on Windows, which will not delete a file a thread still has open; and a run may have
+        left read-only files (git's objects are), which rmtree will not delete there as they are."""
+        self.closing = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.stop_all()
-        shutil.rmtree(self.temp, ignore_errors=True)
+        self.pool.shutdown()  # quick: every run it waits for is dead
+        shutil.rmtree(self.temp, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
+
+
+def writable_then_retry(func, path, _):
+    """For rmtree, and for stage(): clear a file's read-only mark and delete it again; give up quietly if that fails."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
 
 
 def ddmin(units, fails, runner, on_better):
@@ -240,7 +286,7 @@ def ddmin(units, fails, runner, on_better):
             for k, candidate in ahead:
                 if k not in cache and len(batch) < runner.args.jobs:
                     batch[k] = candidate
-            cache.update(zip(batch, runner.pool.map(fails, batch.values())))
+            cache.update(zip(batch, runner.map(fails, batch.values())))
 
     units = tuple(units)
     n = 2  # how many chunks the units are split into
@@ -305,6 +351,13 @@ def each(units):
     return [([unit], True) for unit in units]
 
 
+def slow(runner, target):
+    """A hint for an answer that may only show a --timeout too short for the program, else ''."""
+    if target != 'timeout':
+        return ''
+    return f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
+
+
 def trust(runner, args, what, attempt, candidate):
     """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case.
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run."""
@@ -325,21 +378,25 @@ def stage(runner, files, seed=None):
 
     Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
     test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
-    A file counts as changed when its modification time is not the one it had right after whittle wrote it (as make
-    decides): checking 629 files of pytest that way takes 0.02 s, writing them all before every run took 0.4 s. The
-    times come from one walk of the folder, not a call per file (2,000 files on Windows: 2.5 ms instead of 20 ms).
-    Files a run creates do stay. Every file is closed before the run starts (Windows will not let a program open a
-    file that is still open for writing).
+    A file counts as changed when its modification time or its size is not what it was right after whittle wrote it
+    (as make decides, plus the size for clocks too coarse to tell two writes apart): checking 629 files of pytest
+    that way takes 0.02 s, writing them all before every run took 0.4 s. The stamps come from one walk of the
+    folder, not a call per file (2,000 files on Windows: 2.5 ms instead of 20 ms). Files a run creates do stay.
+    Every file is closed before the run starts (Windows will not let a program open a file still open for writing).
     """
     folder = os.path.join(runner.temp, str(threading.get_ident()))
     os.makedirs(folder, exist_ok=True)
-    staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, or None; its time)
-    times = modified_times(folder)
-    changed = [(path, data) for path, data in {**(seed or {}), **files}.items() if staged.get(path) != (data, times.get(path))]
+    staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, or None; its stamp)
+    stamps = file_stamps(folder)
+    changed = [(path, data) for path, data in {**(seed or {}), **files}.items() if staged.get(path) != (data, stamps.get(path))]
     for path, data in sorted(changed, key=lambda item: item[1] is not None):  # deletions first: GOOD's file conf
         target = os.path.join(folder, *path.split('/'))                         # must go before BAD's conf/ can come
-        with contextlib.suppress(FileNotFoundError):
+        try:
             os.remove(target)
+        except FileNotFoundError:
+            pass
+        except PermissionError:  # a run made it read-only, which Windows will not delete as it is
+            writable_then_retry(os.remove, target, None)
         if data is None:
             parent = os.path.dirname(target)
             with contextlib.suppress(OSError):  # a folder left empty goes too, as git keeps none; stops at one in use
@@ -351,15 +408,15 @@ def stage(runner, files, seed=None):
             with open(target, 'wb') as f:
                 f.write(data)
     if changed:
-        times = modified_times(folder)  # read back the same way they will be checked
+        stamps = file_stamps(folder)  # read back the same way they will be checked
         for path, data in changed:
-            staged[path] = data, times.get(path)
+            staged[path] = data, stamps.get(path)
     return folder
 
 
-def modified_times(folder):
-    """{relative path: modification time in ns} of every file under `folder`, from one walk of its directories."""
-    times = {}
+def file_stamps(folder):
+    """{relative path: (modification time in ns, size)} of every file under `folder`, from one walk of its folders."""
+    stamps = {}
     pending = ['']
     while pending:
         relative = pending.pop()
@@ -368,8 +425,9 @@ def modified_times(folder):
                 if entry.is_dir(follow_symlinks=False):
                     pending.append(relative + entry.name + '/')
                 else:
-                    times[relative + entry.name] = entry.stat(follow_symlinks=False).st_mtime_ns
-    return times
+                    info = entry.stat(follow_symlinks=False)
+                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size
+    return stamps
 
 
 def indent(line):
@@ -457,9 +515,7 @@ def shrink(args, runner):
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
     if not data:  # say so: an answer of nothing reads like a bug in whittle otherwise
-        print('an empty input fails the same way, so this failure does not depend on the input'
-              + (f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
-                 if target == 'timeout' else ''))
+        print('an empty input fails the same way, so this failure does not depend on the input' + slow(runner, target))
     if len(data) <= 400:
         print('---\n' + data.decode('utf-8', 'replace'))
     return 0 if confirmed == args.runs else 1
@@ -474,11 +530,18 @@ def load(spec, name=None):
     if os.path.isfile(spec):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
-        return {p.relative_to(spec).as_posix(): p.read_bytes() for p in sorted(pathlib.Path(spec).rglob('*'))
-                if p.is_file() and '.git' not in p.relative_to(spec).parts}
+        paths = [p for p in sorted(pathlib.Path(spec).rglob('*'))
+                 if p.is_file() and '.git' not in p.relative_to(spec).parts]
+        with concurrent.futures.ThreadPoolExecutor(READERS) as readers:
+            contents = readers.map(pathlib.Path.read_bytes, paths)
+            return {p.relative_to(spec).as_posix(): data for p, data in zip(paths, contents)}
     tar = None
     if not spec.startswith('-'):  # git would read it as an option
-        tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True)
+        try:
+            tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True)
+        except FileNotFoundError:
+            raise SystemExit(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
+                             'a revision') from None
     if tar is None or tar.returncode:
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
     with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
@@ -513,17 +576,21 @@ def plan(good, bad):
     def is_text(data):
         return data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
 
-    def likeness(old, new):
-        """How alike GOOD's `old` and BAD's `new` are, from 0 to 1; 0 unless both are text."""
-        if not (is_text(good[old]) and is_text(bad[new])):
-            return 0
-        return difflib.SequenceMatcher(None, good[old].splitlines(), bad[new].splitlines(), autojunk=False).ratio()
+    def likeness(a, b):
+        """How alike two files are, given as counts of their lines: the share of lines they have in common, in any
+        order, as git counts it. Counting lines, not diffing each pair, keeps a folder rename quick: 50 files of 300
+        lines took 67 s as one diff per pair (measured 2026-12-19)."""
+        return 2 * sum((a & b).values()) / max(1, sum(a.values()) + sum(b.values()))
 
     gone = [p for p in sorted(good) if p not in bad]
     pairs = [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
+    lines_of = {p: collections.Counter(good[p].splitlines()) for p in gone if is_text(good[p])}
     for path in sorted(set(bad) - set(good)):
-        scores = {old: likeness(old, path) for old in gone}
-        old = max((g for g in gone if scores[g] >= 0.5), key=scores.get, default=None)  # the file it was renamed from
+        old = next((g for g in gone if good[g] == bad[path]), None)  # moved as it was: no need to score the rest
+        if old is None and is_text(bad[path]):  # else: the file it came from, if one is at least half alike
+            new = collections.Counter(bad[path].splitlines())
+            scores = {g: likeness(lines_of[g], new) for g in gone if g in lines_of}
+            old = max((g for g in scores if scores[g] >= 0.5), key=scores.get, default=None)
         pairs.append((old, path))
         gone = [g for g in gone if g != old]
     slots = []
@@ -539,7 +606,8 @@ def plan(good, bad):
             found.append((s, 'move', 0, 0, (), 0))
         before = good[old].splitlines(True)
         after = bad[new].splitlines(True)
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+        long = min(len(before), len(after)) > PRECISE_DIFF
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=long).get_opcodes():
             if tag != 'equal':
                 found.append((s, 'lines', i1, i2, tuple(after[j1:j2]), j1))
         return found
@@ -645,7 +713,7 @@ def describe(edit, slots, good, before=None):
     (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
     s, kind, i1, i2, new, at = edit
     old, path, _ = slots[s]
-    if kind == 'move':
+    if kind == 'move' or (kind == 'whole' and old and path and old != path):  # a binary file is paired only unchanged
         return f'  {old} -> {path} (renamed)\n'
     if kind == 'whole':
         if not old:
@@ -747,8 +815,12 @@ def diff(args, runner):
         in_trees = not args.env and not single
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
-                            if in_trees else ''))
+                            if in_trees and target != 'timeout' else '') + slow(runner, target))
     found = reduce(runner, rounds, edits, lambda chosen: attempt(chosen)[0] == target, lambda chosen: None)
+    if not found:  # only GOOD itself can make the answer empty, and it passed in every run before the search
+        raise SystemExit(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/{args.runs} '
+                         'before it: the failure is flaky (`whittle check` shows how often) or depends on something '
+                         'outside GOOD and BAD')
     print(f'{len(found)} of {len(edits)} changes cause it ({len(runner.runs)} runs):')
     print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     yes = sum(fp == target for fp, _ in runner.repeat(attempt, found))

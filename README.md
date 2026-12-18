@@ -229,14 +229,17 @@ what whittle prints.
 | names that differ only in case (`notes.txt`, `NOTES.txt`) | where names ignore case (Windows, macOS), never both in one run; a revision holding both is refused there | `test_names_that_differ_only_in_case`, `test_a_revision_holding_two_names_that_differ_only_in_case` |
 | a git revision with paths holding `..`, `/`, `\` or a drive | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused` |
 | a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
+| a git revision where git is not installed | one sentence that says so | `test_a_revision_with_no_git_installed_is_one_sentence` |
 | a bad or empty `--match` pattern | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
-| a `--timeout` too short for the program to start | the empty answer says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so` |
+| a `--timeout` too short for the program to start | `shrink`'s empty answer, or `diff`'s refusal, says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so`, `test_a_timeout_too_short_for_a_diff_says_to_raise_it` |
 | wrong inputs, no `--`, an option set to 0, a negative, `nan` or `inf` | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
 | **Huge** | | |
 | a 20 MB file, the culprit inside one long word | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself` |
 | a command that prints megabytes | reads only the last 64 KB | `test_output_flood_reads_only_the_tail` |
 | an input nothing can be removed from | kept whole (100 %); the search's memory stays flat | `test_nothing_to_remove_reads_100_percent`, `test_search_stays_small_when_nothing_can_go` |
 | a tree of many files | fewer runs at a time, as each needs its own copy | `test_a_large_tree_gets_fewer_parallel_runs` |
+| a folder of hundreds of files moved (`src/` to `lib/`) | paired before the first run in seconds, not minutes: an unchanged file by its bytes, an edited one by the lines it shares (git's 50 % rule) | `test_a_folder_rename_pairs_quickly` |
+| two long files with a few changes (tens of thousands of lines of JSON) | diffed in a moment: past a few thousand lines, lines that recur all over (`},`) are not tried as anchors | `test_a_long_file_diffs_quickly` |
 | a long search | one progress line on a terminal, nothing in a log or a pipe | `test_a_terminal_gets_one_line_that_is_cleared_at_the_end`, `test_a_log_or_a_pipe_gets_nothing` |
 | **Ambiguous** | | |
 | a flaky failure | refuses; `check` lists every outcome | `test_flaky_input_is_refused`, `test_check_lists_every_outcome` |
@@ -246,11 +249,16 @@ what whittle prints.
 | another message, innermost function or failed test | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it` |
 | two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |
 | a renamed file with one bad line in it | the line, without the rename | `test_a_line_edit_without_the_rename`, `test_diff_trees_with_a_rename` |
+| a binary file moved unchanged | a rename, as git reads it | `test_a_moved_binary_file_is_a_rename` |
+| GOOD that starts failing only once the search has begun | refuses: flaky, or it depends on something outside GOOD and BAD | `test_good_failing_only_during_the_search_is_called_flaky` |
 | a folder whose files all go | the folder goes too, as in git | `test_a_folder_whose_files_all_go_is_gone_too` |
 | **Hostile commands** | | |
 | a command that hangs | the timeout ends it and its whole process tree | `test_timeout_is_a_failure_and_kills_the_whole_tree` |
-| a child left running in the background | killed after each run | `test_what_a_run_leaves_in_the_background_is_killed` |
-| a run that deletes or rewrites its own files | the next run sees GOOD's files again | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next` |
+| a command that hangs, and no `--timeout` | after 10 s, one line: whittle is waiting, and `--timeout` makes the hang the failure | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_a_run_under_a_timeout_says_nothing` |
+| Ctrl-C while a run hangs | stops at once, on Windows too (it never waits in one long call) | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs` |
+| a child left running in the background | killed after each run (Linux, macOS; Windows: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed` |
+| a run that deletes or rewrites its own files | the next run sees GOOD's files again (a changed time or size shows it) | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size` |
+| a run that leaves read-only files (a git repository) | the work folders are still deleted at the end | `test_work_folders_go_even_when_a_run_leaves_read_only_files` |
 | a script named relative to the start folder, in a folder diff | a hint: the command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | the candidate comes on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
 | **The search itself** (generated cases) | | |
@@ -320,7 +328,7 @@ $ python3 tests/real/hostile_survey.py
   skipped; in a git revision every link is skipped. Empty folders are not copied (git keeps none either).
 - Files are copied as bytes, without their permissions. On Linux and macOS a script the command runs directly
   (`./run.sh`) is not executable in the copies; run it through its interpreter (`sh run.sh`).
-- Every file a run changed (its modification time moved) is written again before the next run, so a run that edits
+- Every file a run changed (its modification time or size moved) is written again before the next run, so a run that edits
   its own files cannot change the next one; files a run *creates* do stay for the next run in the same folder.
 - `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
   next to it) fails differently there; the `target:` line shows that before the search starts.
@@ -328,6 +336,8 @@ $ python3 tests/real/hostile_survey.py
   whole tree.
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
   token in the last round; `--max-runs` caps it.
+- On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs; on Linux and
+  macOS the whole process group of every run is killed when it ends.
 - A tree of tens of thousands of files is slow on Windows, where antivirus scans every file whittle copies: the
   survey's 50,000-file diff did not finish in its two minutes there.
 - In a dump with one `KEY=VALUE` per line, a value that spans lines keeps only its first line (and a later line

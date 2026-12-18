@@ -18,11 +18,14 @@ The file reads top to bottom: running a command and naming its failure, the sear
 modes, then the command line.
 """
 import argparse
+import array
 import collections
 import concurrent.futures
 import contextlib
 import difflib
+import hashlib
 import io
+import itertools
 import os
 import pathlib
 import re
@@ -173,26 +176,46 @@ def ddmin(units, fails, runner, on_better):
     original indices, so the cache knows a subset however ddmin reached it. A round's candidates run in parallel, but
     the winner is always the first failing one in list order: the answer never depends on -j or on timing.
     """
-    cache = {}
+    cache = {}  # key(candidate) -> does it fail?
+
+    def key(candidate):
+        """A candidate's 16-byte digest. Keeping and re-hashing the tuples themselves cost memory and time that grew
+        with the square and the cube of the input (4,000 units no run could shrink: 261 MB, 235 s of search alone)."""
+        return hashlib.blake2b(array.array('q', candidate).tobytes(), digest_size=16).digest()
 
     def first_failing(candidates):
-        """The first candidate in list order that fails, running only as many as it takes to know which."""
+        """The first candidate in order that fails, running only as many as it takes to know which: the next -j
+        untested ones at a time. Candidates are read as they are needed, so a round never holds all of them."""
+        candidates = iter(candidates)
+        ahead = collections.deque()  # (key, candidate) read but not yet known to pass, in order
         while True:
-            first = next((c for c in candidates if cache.get(c, True)), None)  # untested, or known to fail
-            if first is None or first in cache:
-                return first
+            while len({k for k, _ in ahead if k not in cache}) < runner.args.jobs:
+                candidate = next(candidates, None)
+                if candidate is None:
+                    break
+                ahead.append((key(candidate), candidate))
+            while ahead and ahead[0][0] in cache:
+                k, candidate = ahead.popleft()
+                if cache[k]:
+                    return candidate
+            if not ahead:
+                return None
             if runner.args.max_runs and len(runner.runs) >= runner.args.max_runs:
                 raise Stop
-            batch = [c for c in dict.fromkeys(candidates) if c not in cache][:runner.args.jobs]
-            cache.update(zip(batch, runner.pool.map(fails, batch)))
+            batch = {}
+            for k, candidate in ahead:
+                if k not in cache and len(batch) < runner.args.jobs:
+                    batch[k] = candidate
+            cache.update(zip(batch, runner.pool.map(fails, batch.values())))
 
     units = tuple(units)
     n = 2  # how many chunks the units are split into
     while units:  # the empty set goes first in every round: tested once, then answered by the cache
         size = len(units)
-        chunks = [units[i * size // n:(i + 1) * size // n] for i in range(n)] if size > 1 else []
-        rests = [units[:i * size // n] + units[(i + 1) * size // n:] for i in range(n)] if n > 2 else []  # complements
-        hit = first_failing([()] + chunks + rests)
+        cuts = [i * size // n for i in range(n + 1)]
+        chunks = [units[cuts[i]:cuts[i + 1]] for i in range(n)] if size > 1 else []
+        rests = (units[:cuts[i]] + units[cuts[i + 1]:] for i in range(n) if n > 2)  # complements, made one at a time
+        hit = first_failing(itertools.chain([()], chunks, rests))
         if hit is not None:
             on_better(hit)
             n = 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity

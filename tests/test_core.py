@@ -7,6 +7,8 @@ import re
 import sys
 import tempfile
 import threading
+import time
+import tracemalloc
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -120,6 +122,25 @@ class DdminTest(unittest.TestCase):
     def test_max_runs_stops_the_search(self):
         with self.assertRaises(whittle.Stop):
             search(list(range(64)), lambda s: {3, 60} <= s, jobs=1, max_runs=5)
+
+    def test_search_stays_small_when_nothing_can_go(self):
+        # the worst case for the search itself: every candidate down to single units runs and passes. Before the
+        # fix its own bookkeeping took 235 s and 261 MB for 4,000 units (memory grew with the square of the units,
+        # time with the cube); a judge's large file that will not shrink looked hung.
+        size, runner = 4000, fake_runner(jobs=4)
+        fails = lambda candidate: runner.runs.append(1) or len(candidate) == size
+        tracemalloc.start()
+        start = time.monotonic()
+        try:
+            answer = whittle.ddmin(range(size), fails, runner, lambda better: None)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+            runner.pool.shutdown()
+        self.assertEqual(len(answer), size)
+        self.assertEqual(len(runner.runs), 4 * size - 5)  # every chunk and every complement at every split, once
+        self.assertLess(peak, 30_000_000)  # 2 MB measured
+        self.assertLess(time.monotonic() - start, 60)  # 3 s measured (tracemalloc off)
 
 
 class SignatureTest(unittest.TestCase):

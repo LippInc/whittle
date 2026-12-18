@@ -1,0 +1,2 @@
+# whittle works on raw bytes: keep every file byte-exact on every OS (CRLF test fixtures included)
+* -text

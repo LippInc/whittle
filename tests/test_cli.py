@@ -325,6 +325,18 @@ class CheckTest(CliTest):
 class HostileTest(CliTest):
     """Bad input must end in one clear sentence and a non-zero exit, never a traceback or a hang."""
 
+    def test_a_relative_script_in_a_folder_diff_gets_a_hint(self):
+        # the command runs inside each candidate folder, so a script named relative to where whittle started is lost
+        for side, text in (('good', 'ok'), ('bad', 'BOOM')):
+            self.write(f'{side}/a.txt', text)
+        self.write('check.py', 'import sys\nsys.exit("BOOM" in open("a.txt").read())\n')
+        code, out = whittle('diff', 'good', 'bad', '--', PY, 'check.py', cwd=self.dir)
+        self.assertEqual(code, 1)
+        self.assertIn('name a file outside it by its full path', out)
+        self.assertCleanExit(out)
+        code, out = whittle('diff', 'good', 'bad', '--', PY, os.path.join(self.dir, 'check.py'), cwd=self.dir)
+        self.assertEqual(code, 0, out)
+
     def test_command_not_found(self):
         code, out = whittle('check', '--', 'no-such-command-xyz')
         self.assertEqual(code, 1)

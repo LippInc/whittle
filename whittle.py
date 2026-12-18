@@ -51,6 +51,7 @@ PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the 
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
+COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
 DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
 VOLATILE = [  # what mask() blanks out, in this order
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
@@ -121,6 +122,11 @@ class Runner:
         self.staged = {}  # per file written by stage(): (its bytes, its mtime right after writing)
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         self.temp = tempfile.mkdtemp(prefix='whittle-')
+        self.live = bool(sys.stderr) and sys.stderr.isatty()  # a progress line only on a terminal
+        self.status = ''  # what the search is doing, for the progress line
+        self.shown = 0.0  # when the progress line was last drawn
+        self.width = 0  # its length then, so a shorter line can cover it
+        self.lock = threading.Lock()
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
@@ -131,6 +137,7 @@ class Runner:
             proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
                                     stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
             self.runs.append(proc)
+            self.progress()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(self.timeout)
             code = proc.poll()  # None: still running when the timeout came
@@ -155,6 +162,32 @@ class Runner:
     def repeat(self, attempt, candidate):
         """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
         return list(self.pool.map(lambda _: attempt(candidate), range(self.args.runs)))
+
+    def progress(self, status=None):
+        """Keep one line on the terminal up to date, at most once a second, so a long search is visibly alive; a new
+        status draws at once, and '' clears the line. Only on a terminal: a log, a pipe or a test sees nothing."""
+        if not self.live:
+            return
+        with self.lock:
+            if status is not None:
+                self.status = status
+            elif time.monotonic() - self.shown < 1:
+                return
+            self.shown = time.monotonic()
+            line = f'  {self.status}, {len(self.runs):,} runs so far' if self.status else ''
+            if line or self.width:
+                sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))
+                sys.stderr.flush()
+            self.width = len(line)
+
+    def fewer_jobs(self, jobs):
+        """Run at most `jobs` at a time from here on; True if that is fewer than before. Only before the first run."""
+        if jobs >= self.args.jobs:
+            return False
+        self.pool.shutdown()
+        self.pool = concurrent.futures.ThreadPoolExecutor(jobs)
+        self.args.jobs = jobs
+        return True
 
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
@@ -251,15 +284,19 @@ def reduce(runner, rounds, kept, fails_on, save):
         nonlocal kept
         kept = pick(set(chosen))
         save(kept)
+        runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
 
     try:
-        for regroup in rounds:
+        for number, regroup in enumerate(rounds, 1):
+            runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better))
     except (Stop, KeyboardInterrupt):
         runner.stop_all()
+        runner.progress('')
         print('stopped early: reporting the smallest failing case found so far')
+    runner.progress('')
     return kept
 
 
@@ -289,21 +326,46 @@ def stage(runner, files, seed=None):
     Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
     test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
     A file counts as changed when its modification time is not the one it had right after whittle wrote it (as make
-    decides): checking 629 files of pytest that way takes 0.02 s, writing them all before every run took 0.4 s.
+    decides): checking 629 files of pytest that way takes 0.02 s, writing them all before every run took 0.4 s. The
+    times come from one walk of the folder, not a call per file (2,000 files on Windows: 2.5 ms instead of 20 ms).
     Files a run creates do stay. Every file is closed before the run starts (Windows will not let a program open a
     file that is still open for writing).
     """
     folder = os.path.join(runner.temp, str(threading.get_ident()))
     os.makedirs(folder, exist_ok=True)
+    staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, or None; its time)
+    times = modified_times(folder)
+    written = []
     for path, data in {**(seed or {}), **files}.items():
-        target = pathlib.Path(folder, *path.split('/'))
-        if runner.staged.get(target) != (data, target.exists() and target.stat().st_mtime_ns):
-            target.unlink(missing_ok=True)
+        if staged.get(path) != (data, times.get(path)):
+            target = os.path.join(folder, *path.split('/'))
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(target)
             if data is not None:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-            runner.staged[target] = data, target.exists() and target.stat().st_mtime_ns  # what this folder holds
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with open(target, 'wb') as f:
+                    f.write(data)
+            written.append((path, data))
+    if written:
+        times = modified_times(folder)  # read back the same way they will be checked
+        for path, data in written:
+            staged[path] = data, times.get(path)
     return folder
+
+
+def modified_times(folder):
+    """{relative path: modification time in ns} of every file under `folder`, from one walk of its directories."""
+    times = {}
+    pending = ['']
+    while pending:
+        relative = pending.pop()
+        with os.scandir(os.path.join(folder, relative)) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(relative + entry.name + '/')
+                else:
+                    times[relative + entry.name] = entry.stat(follow_symlinks=False).st_mtime_ns
+    return times
 
 
 def indent(line):
@@ -564,6 +626,7 @@ def read_env(path):
 
 def diff(args, runner):
     """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways."""
+    single = None
     if args.env:
         good = read_env(args.inputs[0])
         bad = read_env(args.inputs[1])
@@ -583,6 +646,8 @@ def diff(args, runner):
         single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
         good = load(args.inputs[0], single)
         bad = load(args.inputs[1])
+        if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, len(good)))):
+            print(f'{len(good):,} files in GOOD: {args.jobs} runs at a time, as each needs its own copy of the tree')
         slots, groups = plan(good, bad)
         by_file = [[line for e in group for line in refine(e)] for group in groups]
         by_hunk = [refine(e) for group in groups for e in group]
@@ -601,7 +666,10 @@ def diff(args, runner):
     clean = {fp for fp, _ in runner.repeat(attempt, [])}
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(clean))})')
     if target in clean:
-        raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it')
+        in_trees = not args.env and not single
+        raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
+                         + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
+                            if in_trees else ''))
     found = reduce(runner, rounds, edits, lambda chosen: attempt(chosen)[0] == target, lambda chosen: None)
     print(f'{len(found)} of {len(edits)} changes cause it ({len(runner.runs)} runs):')
     print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')

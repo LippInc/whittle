@@ -2,6 +2,7 @@
 
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 """
+import contextlib
 import io
 import os
 import re
@@ -367,6 +368,58 @@ class InputTest(unittest.TestCase):
                 with open(os.path.join(folder, path), 'wb') as f:
                     f.write(path.encode())
             self.assertEqual(whittle.load(folder), {'b.txt': b'b.txt', 'src/a.py': b'src/a.py'})
+
+
+class LargeTreeTest(unittest.TestCase):
+    def test_a_large_tree_gets_fewer_parallel_runs(self):
+        # every parallel run needs its own copy of the tree; past the budget whittle runs fewer at a time
+        with tempfile.TemporaryDirectory() as folder:
+            for side in ('good', 'bad'):
+                for i in range(6):
+                    path = os.path.join(folder, side, f'f{i}.txt')
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, 'w') as f:
+                        f.write('BOOM' if side == 'bad' and i == 3 else 'ok')
+            check = 'import sys; sys.exit("BOOM" in open("f3.txt").read())'
+            argv = ['diff', os.path.join(folder, 'good'), os.path.join(folder, 'bad'), '-j', '8', '--', sys.executable,
+                    '-c', check]
+            out = io.StringIO()
+            with mock.patch.object(whittle, 'COPIED_FILES', 12), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = whittle.main(argv)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn('6 files in GOOD: 2 runs at a time', out.getvalue())
+        self.assertIn('f3.txt:1', out.getvalue())
+
+
+class ProgressTest(unittest.TestCase):
+    def runner(self, live):
+        options = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
+        runner = whittle.Runner([sys.executable], options)
+        self.addCleanup(runner.close)
+        runner.live = live
+        return runner
+
+    def test_a_terminal_gets_one_line_that_is_cleared_at_the_end(self):
+        runner, err = self.runner(live=True), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            runner.progress('round 1 of 2: 5 pieces left')
+            runner.runs.extend([None] * 1234)
+            runner.progress()  # within a second of the last line: not drawn again
+            runner.shown -= 2
+            runner.progress()
+            runner.progress('')
+        runner.runs.clear()  # they stood in for runs; close() must not try to stop them
+        self.assertEqual(err.getvalue().split('\r'), ['', '  round 1 of 2: 5 pieces left, 0 runs so far',
+                                                       '  round 1 of 2: 5 pieces left, 1,234 runs so far',
+                                                       ' ' * 48, ''])
+
+    def test_a_log_or_a_pipe_gets_nothing(self):
+        runner, err = self.runner(live=False), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            runner.progress('round 1 of 2: 5 pieces left')
+            runner.progress('')
+        self.assertEqual(err.getvalue(), '')
 
 
 if __name__ == '__main__':

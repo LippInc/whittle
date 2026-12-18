@@ -3,9 +3,12 @@
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 The git tests skip themselves when git is not installed.
 """
+import contextlib
 import json
 import os
+import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -22,9 +25,9 @@ def fixture(name):
     return os.path.join(FIXTURES, name)
 
 
-def whittle(*args, cwd=None):
+def whittle(*args, cwd=None, env=None):
     """Run whittle; return (exit code, everything it printed)."""
-    done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, timeout=600)
+    done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, env=env, timeout=600)
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')
 
 
@@ -38,6 +41,15 @@ def price_list(items=40, bad_at=23):
 def read(path):
     with open(path, 'rb') as f:
         return f.read()
+
+
+def remove(path):
+    """Delete a test folder. Git makes its object files read-only, and Windows will not delete those as they are."""
+    def writable_then_retry(func, name, _):
+        with contextlib.suppress(OSError):
+            os.chmod(name, stat.S_IWRITE)
+            func(name)
+    shutil.rmtree(path, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
 
 
 def alive(pid):
@@ -54,7 +66,7 @@ def alive(pid):
 class CliTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='whittle-test-')
-        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.addCleanup(remove, self.dir)
 
     def write(self, name, data):
         path = os.path.join(self.dir, name)
@@ -70,14 +82,16 @@ class CliTest(unittest.TestCase):
 class ShrinkTest(CliTest):
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
+        minified = self.write('prices.min.json', 'a real minified file, which whittle must never overwrite')
         code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: ValueError: .+ in parse_price')
         self.assertIn('verified: fails as the target in 3/3 runs', out)
-        result = read(os.path.join(self.dir, 'prices.min.json'))
-        self.assertLess(len(result), 60)
+        result = read(os.path.join(self.dir, 'prices.whittled.json'))
+        self.assertEqual(result, b'{"items":[{"price":""}]}')  # a dangling comma never blocks the last item's removal
         json.loads(result)  # the default fingerprint keeps the JSON valid: only then does parse_price crash
-        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.min.json')],
+        self.assertEqual(read(minified), b'a real minified file, which whittle must never overwrite')
+        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.whittled.json')],
                                capture_output=True, text=True)
         self.assertIn('in parse_price', crash.stderr)
 
@@ -87,17 +101,17 @@ class ShrinkTest(CliTest):
         code, out = whittle('shrink', path, '--', PY, fixture('mailstats.test.py'), '{}')
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: IndexError: .+ in startswith_fws')
-        result = read(os.path.join(self.dir, 'list.min.mbox'))
+        result = read(os.path.join(self.dir, 'list.whittled.mbox'))
         self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
         self.assertLess(len(result), 120)
         code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.test.py'), '{}')
-        self.assertEqual(read(os.path.join(self.dir, 'list.min.mbox')), b'')  # an empty archive: ZeroDivisionError
+        self.assertEqual(read(os.path.join(self.dir, 'list.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
 
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())
         code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('price.test.py'), '{}')
         self.assertEqual(code, 0, out)
-        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.min.json')],
+        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.whittled.json')],
                                capture_output=True, text=True)
         self.assertNotEqual(crash.returncode, 0)
         self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
@@ -108,15 +122,28 @@ class ShrinkTest(CliTest):
             path = self.write(f'j{jobs}.json', price_list(items=12, bad_at=7))
             code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.test.py'), '{}')
             self.assertEqual(code, 0, out)
-            results.append(read(os.path.join(self.dir, f'j{jobs}.min.json')))
+            results.append(read(os.path.join(self.dir, f'j{jobs}.whittled.json')))
         self.assertEqual(results[0], results[1])
+
+    def test_commas_the_file_has_itself_are_kept(self):
+        # The comma tidy must stay off for a file with its own dangling commas: here (1,) is a tuple, (1) is not.
+        path = self.write('values.py', 'a = [1, 2]\nx = (1,)\nb = 3\n')
+        script = 'import sys\nns = dict()\nexec(open(sys.argv[1]).read(), ns)\nassert type(ns["x"]) is not tuple, "tuple"'
+        # (dict(), not {}: whittle puts the candidate's path in place of every {} in the command, as find -exec does)
+        code, out = whittle('shrink', path, '--', PY, '-c', script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn(b'(1,)', read(os.path.join(self.dir, 'values.whittled.py')))
+
+    def test_nothing_to_remove_reads_100_percent(self):
+        code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.test.py'), '{}', 'BOOM')
+        self.assertIn('4 bytes -> 4 bytes (100 %)', out)
 
     def test_raw_bytes_survive_byte_exact(self):
         filler = b''.join(b'line %d \xe9t\xe9\r\n' % i for i in range(30))  # Latin-1: invalid UTF-8 on purpose
         path = self.write('raw.bin', filler + b'\x00\xff\xfe BOOM\r\n' + filler)
         code, out = whittle('shrink', path, '--', PY, fixture('contains.test.py'), '{}', r'\xff\xfe', 'BOOM', r'\r\n')
         self.assertEqual(code, 0, out)
-        result = read(os.path.join(self.dir, 'raw.min.bin'))
+        result = read(os.path.join(self.dir, 'raw.whittled.bin'))
         for needle in (b'\xff\xfe', b'BOOM', b'\r\n'):
             self.assertIn(needle, result)
         self.assertLessEqual(len(result), 12)
@@ -126,14 +153,14 @@ class ShrinkTest(CliTest):
         code, out = whittle('shrink', path, '--', PY, '-c',
                             'import sys\nif "needle" in sys.stdin.read(): raise SystemExit("found it")')
         self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'in.min.txt')), b'needle')
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'needle')
 
     def test_max_runs_writes_the_best_so_far(self):
         path = self.write('prices.json', price_list(items=60))
         code, out = whittle('shrink', path, '--max-runs', '40', '-j', '2', '--', PY, fixture('price.test.py'), '{}')
         self.assertIn('stopped early', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
-        result = read(os.path.join(self.dir, 'prices.min.json'))
+        result = read(os.path.join(self.dir, 'prices.whittled.json'))
         self.assertLess(len(result), len(price_list(items=60)))
 
     def test_timeout_is_a_failure_and_kills_the_whole_tree(self):
@@ -144,6 +171,14 @@ class ShrinkTest(CliTest):
         children = [int(read(os.path.join(self.dir, name))) for name in os.listdir(self.dir) if name.startswith('pid.')]
         self.assertEqual(len(children), 2)
         self.assertFalse(any(alive(pid) for pid in children), 'a grandchild outlived the timeout')
+
+    @unittest.skipIf(os.name == 'nt', 'on Windows only a run that hangs has its tree killed')
+    def test_what_a_run_leaves_in_the_background_is_killed(self):
+        mark = os.path.join(self.dir, 'mark')
+        code, out = whittle('check', '--runs', '2', '--', 'sh', '-c', f'(sleep 2; touch {shlex.quote(mark)}) & exit 0')
+        self.assertEqual(code, 0, out)
+        time.sleep(3)
+        self.assertFalse(os.path.exists(mark), 'a process a run started in the background outlived the run')
 
     def test_output_flood_reads_only_the_tail(self):
         start = time.monotonic()
@@ -162,7 +197,7 @@ class DiffTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('bad.toml:8\n    - key7 = 7\n    + key7 = -7', out)
-        self.assertIn('BAD - these fails that way 0/3\nso reverting just these fixes it', out)
+        self.assertIn('BAD - these fails that way 0/3\nso reverting just these ends this failure', out)
 
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
@@ -179,6 +214,20 @@ class DiffTest(CliTest):
         self.assertIn('4 of 9 changes cause it', out)
         self.assertNotIn('TypeError', out)
         self.assertEqual(out.count('bad.py:'), 1, out)  # one hunk: the lines go in at one place
+
+    def test_a_run_that_changes_its_tree_does_not_leak_into_the_next(self):
+        # The program consumes its input file, as a job would. With -j 1 every run shares one folder; GOOD must be
+        # written in full each time, or the second run finds no inbox.txt and BAD looks flaky.
+        run = ('import os\nconf = open("app.conf").read()\nos.remove("inbox.txt")\n'
+               'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
+        for side, conf in (('good', 'mode=slow\nlevel=1\nname=a\n'), ('bad', 'mode=fast\nlevel=2\nname=b\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/inbox.txt', 'mail\n')
+            self.write(f'{side}/app.conf', conf)
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 3 changes cause it', out)
+        self.assertIn('+ mode=fast', out)
 
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
@@ -198,7 +247,7 @@ class DiffTest(CliTest):
         self.assertIn('    + print(f3(0) + 1)\n', out)  # the call that passes 0, shown in main.py's one hunk
         self.assertNotIn('README', out)
         self.assertNotIn('# one', out)
-        self.assertIn('so reverting just these fixes it', out)
+        self.assertIn('so reverting just these ends this failure', out)
 
     def test_diff_environments(self):
         if not shutil.which('git'):
@@ -211,6 +260,15 @@ class DiffTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 5 changes cause it', out)
         self.assertIn('GIT_INDEX_FILE: (unset) -> /nonexistent/outer/.git/index.lock', out)
+
+    def test_diff_environments_ignores_whittles_own_environment(self):
+        # Captured with `env > bad.env` in the broken shell, then run from it: FEATURE_A is set around whittle too.
+        # GOOD leaves it unset, so on GOOD's side it must be unset, whatever whittle's own environment says.
+        good, bad = self.write('good.env', 'LANG=C\n'), self.write('bad.env', 'LANG=C\nFEATURE_A=1\nFEATURE_B=1\n')
+        app = 'import os\nif os.environ.get("FEATURE_A") == os.environ.get("FEATURE_B") == "1":\n    raise OSError("both")'
+        code, out = whittle('diff', good, bad, '--env', '--', PY, '-c', app, env={**os.environ, 'FEATURE_A': '1'})
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 2 changes cause it', out)
 
     def test_diff_git_revisions(self):
         if not shutil.which('git'):
@@ -244,8 +302,9 @@ class CheckTest(CliTest):
         counter = os.path.join(self.dir, 'count')
         code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
         self.assertEqual(code, 1, out)
-        for line in ('2x  pass', '2x  exit 1: KeyError: <str> in <module>', '2x  exit 1: TimeoutError: upstream slow in <module>'):
-            self.assertIn(line, out)
+        lines = ['2x  exit 1: KeyError: <str> in <module>', '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
+        self.assertEqual([out.find(line) for line in lines], sorted(out.find(line) for line in lines), out)  # ties: by name
+        self.assertNotIn(-1, [out.find(line) for line in lines], out)
 
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')

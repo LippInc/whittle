@@ -22,7 +22,9 @@ WHITTLE, TEST = HERE.parents[1] / 'whittle.py', HERE.parent / 'fixtures' / 'git_
 
 
 def save_env(path):
-    path.write_text(''.join(f'{k}={v}\n' for k, v in os.environ.items() if '\n' not in v), encoding='utf-8')
+    """One KEY=VALUE per line; a value with a line break of any kind (\\r too, for splitlines) is left out."""
+    lines = [f'{k}={v}\n' for k, v in os.environ.items() if len(v.splitlines()) <= 1]
+    path.write_text(''.join(lines), encoding='utf-8')
 
 
 def in_hook(work):

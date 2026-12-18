@@ -21,12 +21,13 @@ import argparse, contextlib, difflib, io, os, pathlib, re, shutil, signal
 import subprocess, sys, tarfile, tempfile, threading, time, concurrent.futures
 
 NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
-NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # an exception, and the line that says what it is:
-EXCEPTION, SAID = re.compile(rf'\b{NAME}\b'), re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # E: pytest
+NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # what an exception's name looks like
+EXCEPTION, SAID = re.compile(rf'\b{NAME}\b'), re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # E pytest
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
+DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
 VOLATILE = [(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'), (r'0x[0-9a-f]+', '<hex>'),  # in this order
             (r'\B(\'[^\'\n]*\'|"[^"\n]*")\B', '<str>'), (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'), (r'\d+', 'N')]
 
@@ -75,8 +76,9 @@ class Runner:
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
     `{}` a candidate file is fed on stdin. Output goes to a temp file of which only the last 64 KB are read (a run
-    that floods the terminal cannot fill memory). Every
-    run is kept in `runs` (list.append is atomic, so worker threads need no lock), which is also the run count.
+    that floods the terminal cannot fill memory). Every run is kept in `runs` (list.append is atomic, so worker threads
+    need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
+    killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs.
     """
 
     def __init__(self, cmd, args):
@@ -96,8 +98,9 @@ class Runner:
             try:
                 code = proc.wait(self.timeout)
             except subprocess.TimeoutExpired:
-                kill_tree(proc)
                 code = None
+            if code is None or os.name != 'nt':  # on Windows only a hung run: taskkill per run would be slow
+                kill_tree(proc)
             out.seek(max(0, os.fstat(out.fileno()).st_size - 65536))  # the last 64 KB hold any traceback
             return self.fingerprint(code, out.read().decode('utf-8', 'replace')), time.monotonic() - start
 
@@ -167,7 +170,7 @@ def reduce(runner, rounds, kept, fails_on, save):
     """Run ddmin once per round and return the units kept at the end.
 
     Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
-    lines, tokens, bytes; diff: files, blocks, lines); only removable groups can go. Every smaller failing case is
+    lines, tokens; diff: files, hunks, blocks, lines); only removable groups can go. Every smaller failing case is
     saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
     """
     def pick(chosen):  # the units of every fixed group and of the chosen (a set) removable ones, in order
@@ -194,7 +197,8 @@ def each(units):
 
 
 def trust(runner, args, what, attempt, candidate):
-    """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case."""
+    """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case.
+    Unless --timeout was given, the slowest of these runs sets the timeout for every later run."""
     results = runner.repeat(attempt, candidate)
     outcomes = {fp for fp, _ in results}
     if outcomes <= {'pass', 'no match'}:
@@ -209,15 +213,14 @@ def trust(runner, args, what, attempt, candidate):
 def stage(runner, files, seed=None):
     """Write a candidate's files ({relative path: bytes}, None deletes) into this worker thread's own folder.
 
-    Parallel runs never see each other's candidates. Tree modes copy GOOD (`seed`) into a folder on its first use;
-    after that a candidate only rewrites the files the diff touches. Every file is closed before the run starts
-    (Windows will not let a program open a file that is still open for writing).
+    Parallel runs never see each other's candidates. Tree modes write all of GOOD (`seed`) before every run, so a
+    file that one run changed (a test that rewrites its fixture) cannot change the next run's answer; files a run
+    creates do stay. Every file is closed before the run starts (Windows will not let a program open a file that is
+    still open for writing).
     """
     folder = os.path.join(runner.temp, str(threading.get_ident()))
-    if not os.path.isdir(folder):
-        os.mkdir(folder)
-        files = {**(seed or {}), **files}
-    for path, data in files.items():
+    os.makedirs(folder, exist_ok=True)
+    for path, data in {**(seed or {}), **files}.items():
         target = pathlib.Path(folder, *path.split('/'))
         target.unlink(missing_ok=True)
         if data is not None:
@@ -237,9 +240,9 @@ def blocks(units, level, line=lambda unit: unit):
 
     Grammar-free hierarchical delta debugging: a block is a line, every deeper-indented line after it, and a closing
     line at its own indent that starts with ) ] or } (JSON, C and JS close that way; Python and YAML do not; so
-    `} else {` keeps an if and its else together). Removing
-    a block removes its whole subtree, so a 300-line function or JSON object goes in one step and the input stays
-    well-formed far more often than when lines are cut at random. Works on any indented text, no parser needed.
+    `} else {` keeps an if and its else together). Removing a block removes its whole subtree, so a 300-line
+    function or JSON object goes in one step and the input stays well-formed far more often than when lines are cut
+    at random. Works on any indented text, no parser needed.
     Single lines are left to the line pass. Diffs use it too, so an added `if` and its body can go in one step
     (without it, pytest #15412 kept `if ...:` `raise TypeError(` `)` skeletons: each line alone was needed).
     """
@@ -265,20 +268,24 @@ def shrink(args, runner):
     """Shrink one input file. Rounds go from coarse to fine (blocks by indentation level, shallow to deep, then lines,
     then tokens), each working on what the last one kept; the candidate keeps the file's name, extension included.
 
+    Removing the last item of a list leaves a comma before the closing bracket, which JSON and most formats reject,
+    so `glue` drops such dangling commas from every candidate, unless the original file has some of its own (Python
+    tuples, CSV), which are left exactly as written. On the JSON fixture: 24 bytes in 356 runs instead of 38 in 941.
     There is no byte round: on the JSON fixture it removed nothing and cost 13 % of the runs (measured 2026-12-18).
+    The answer goes to FILE.whittled.EXT: FILE.min.EXT is often a real minified file that must not be overwritten.
     """
     original, name = pathlib.Path(args.inputs[0]).read_bytes(), os.path.basename(args.inputs[0])
+    glue = (lambda u: b''.join(u)) if DANGLING.search(original) else lambda u: DANGLING.sub(rb'\1', b''.join(u))
     attempt = lambda data: runner.run(os.path.join(stage(runner, {name: data}), name))
     target = trust(runner, args, args.inputs[0], attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
-    out = pathlib.Path('{0}.min{1}'.format(*os.path.splitext(args.inputs[0])))  # crash.json -> crash.min.json
-    rounds = nested(original.splitlines(True)) + [each]  # blocks by indentation, then lines, then tokens
-    rounds += [lambda kept: each(re.findall(rb'\w+|\s+|[^\w\s]', b''.join(kept)))]
-    data = b''.join(reduce(runner, rounds, original.splitlines(True), lambda kept: attempt(b''.join(kept))[0] == target,
-                           lambda kept: out.write_bytes(b''.join(kept))))
+    out = pathlib.Path('{0}.whittled{1}'.format(*os.path.splitext(args.inputs[0])))  # crash.json -> crash.whittled.json
+    rounds = nested(original.splitlines(True)) + [each, lambda kept: each(re.findall(rb'\w+|\s+|[^\w\s]', glue(kept)))]
+    data = glue(reduce(runner, rounds, original.splitlines(True), lambda kept: attempt(glue(kept))[0] == target,
+                       lambda kept: out.write_bytes(glue(kept))))
     out.write_bytes(data)
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
-    print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.2g} %) in '
+    print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
     print('---\n' + data.decode('utf-8', 'replace') if len(data) <= 400 else '')
     return 0 if confirmed == args.runs else 1
@@ -340,7 +347,7 @@ def refine(edit):
     of one new method, out of a 186-line commit). Equal-sized blocks pair old and new line by line; others delete
     and insert. Each piece keeps its line's place in BAD, for showing the answer."""
     s, kind, i1, i2, new, at = edit
-    if kind != 'lines' or len(new) + i2 - i1 <= 2 and len(new) == i2 - i1:
+    if kind != 'lines':  # a one-line edit comes back from the next lines unchanged
         return [edit]
     if len(new) == i2 - i1:
         return [(s, kind, i1 + k, i1 + k + 1, (line,), at + k) for k, line in enumerate(new)]
@@ -359,7 +366,7 @@ def materialize(slots, chosen, good, bad):
     for s, (old, new, whole) in enumerate(slots):
         mine = sorted((e for e in chosen if e[0] == s), key=lambda e: e[2:4])
         files.update({p: None for p in (old, new) if p})
-        if whole and (mine and new or not mine and old):
+        if whole and (new if mine else old):  # the side to show exists (not added, not deleted)
             files[new if mine else old] = bad[new] if mine else good[old]
         elif not whole:
             lines, out, pos = good[old].splitlines(True), [], 0
@@ -396,8 +403,8 @@ def diff(args, runner):
         good, bad = read_env(args.inputs[0]), read_env(args.inputs[1])
         edits, base = [k for k in sorted(set(good) | set(bad)) if good.get(k) != bad.get(k)], {**os.environ, **good}
         rounds, show = [each], lambda k, _: f'  {k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}\n'
-        attempt = lambda keys: runner.run(env={k: v for k, v in {**base, **{k: bad.get(k) for k in keys}}.items()
-                                               if v is not None})
+        attempt = lambda keys: runner.run(env={k: v for k, v in {**base, **{e: (bad if e in keys else good).get(e)
+                                                                             for e in edits}}.items() if v is not None})
     else:
         single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
         good, bad = load(args.inputs[0], single), load(args.inputs[1])
@@ -421,7 +428,7 @@ def diff(args, runner):
     yes = sum(fp == target for fp, _ in runner.repeat(attempt, found))
     back = sum(fp == target for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
     print(f'verified: GOOD + these fails as the target {yes}/{args.runs}; BAD - these fails that way {back}/{args.runs}'
-          + ('\nso reverting just these fixes it' if not back else '\nother changes also cause it on their own'))
+          + ('\nso reverting just these ends this failure' if not back else '\nother changes cause it too'))
     return 0 if yes == args.runs else 1
 
 
@@ -429,7 +436,7 @@ def check(args, runner):
     """Run the command --runs times and show every distinct way it ended: how often, and how long the runs took.
     Exits 1 when there is more than one, so a flaky test fails the check."""
     results = runner.repeat(lambda _: runner.run(), None)
-    for fp in sorted({fp for fp, _ in results}, key=lambda f: -sum(r[0] == f for r in results)):
+    for fp in sorted({fp for fp, _ in results}, key=lambda f: (-sum(r[0] == f for r in results), f)):
         secs = sorted(s for f, s in results if f == fp)
         print(f'  {len(secs):3}x  {fp}  ({secs[0]:.2f}-{secs[-1]:.2f} s)')
     return 0 if len({fp for fp, _ in results}) == 1 else 1
@@ -441,7 +448,7 @@ def parse(argv):
     p.add_argument('mode', choices=['shrink', 'diff', 'check'])
     p.add_argument('inputs', nargs='*', help='shrink: FILE; diff: GOOD BAD (files, folders, git revisions, env dumps)')
     p.add_argument('--runs', type=int, default=3, help='runs for each check of an answer, and for check (default 3)')
-    p.add_argument('--timeout', type=float, help='seconds per run (default: 3x the slowest first run + 1)')
+    p.add_argument('--timeout', type=float, help='seconds per run (default: 3x the slowest first run + 1; check: none)')
     p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')

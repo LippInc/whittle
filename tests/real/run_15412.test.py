@@ -11,7 +11,8 @@ Then, inside the clone, it runs:
   3. whittle on the commit git bisect named: the same lines from inside that commit.
 
 Both tools use the same failing check, tests/real/check_15412.test.py (the upstream regression test). Later runs
-reuse WORKDIR. Output in docs/real-15412.txt was made by this script.
+reuse WORKDIR. Commands print with short names: `python` is the virtual environment's. Its last output is in
+docs/runs/pytest.txt (made by tests/real/readme_runs.test.py).
 """
 import os
 import pathlib
@@ -26,8 +27,11 @@ DEPS = ["colorama>=0.4; sys_platform=='win32'", "exceptiongroup>=1; python_versi
         'packaging>=22', 'pluggy>=1.5,<2', 'pygments>=2.7.2', "tomli>=1; python_version<'3.11'"]
 
 
+SHORT = {str(WHITTLE): 'whittle.py', str(CHECK): 'tests/real/check_15412.test.py'}  # long paths, printed short
+
+
 def run(*cmd, **kw):
-    print('$', ' '.join(str(c) for c in cmd), flush=True)
+    print('$', ' '.join(SHORT.get(str(c), str(c)) for c in cmd), flush=True)
     return subprocess.run([str(c) for c in cmd], **kw)
 
 
@@ -39,16 +43,18 @@ def main():
     if not clone.exists():
         run('git', 'clone', '--quiet', 'https://github.com/pytest-dev/pytest', clone, check=True)
     python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    SHORT[str(python)] = 'python'
     if not python.exists():
         venv.create(env, with_pip=True)
         run(python, '-m', 'pip', 'install', '--quiet', *DEPS, check=True)
     os.chdir(clone)
     run('git', 'bisect', 'start', BAD, GOOD, check=True, stdout=subprocess.DEVNULL)
     try:
-        run('git', 'bisect', 'run', python, CHECK, stdout=subprocess.DEVNULL)
-        culprit = subprocess.run(['git', 'rev-parse', 'refs/bisect/bad'], capture_output=True, text=True).stdout.strip()
+        run('git', 'bisect', 'run', python, CHECK, check=True, stdout=subprocess.DEVNULL)
+        culprit = subprocess.run(['git', 'rev-parse', 'refs/bisect/bad'], capture_output=True, text=True,
+                                 check=True).stdout.strip()
     finally:
-        run('git', 'bisect', 'reset', '--quiet')
+        run('git', 'bisect', 'reset', check=True, capture_output=True)  # back to the branch (it has no --quiet)
     run('git', 'show', '--stat', '--format=git bisect: first bad commit %h "%s"', culprit)
     for good, bad in ((GOOD, BAD), (culprit + '^', culprit)):
         run(python, WHITTLE, 'diff', good, bad, '--', python, CHECK)

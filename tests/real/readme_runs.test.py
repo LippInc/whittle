@@ -1,0 +1,119 @@
+"""Re-run every command whose output README.md quotes, on the code as it is now, and put the real output back in.
+
+    python3 tests/real/readme_runs.test.py              run every block, rewrite README.md, then check its numbers
+    python3 tests/real/readme_runs.test.py prices hook  run only the named blocks (the others keep their last output)
+    python3 tests/real/readme_runs.test.py --check      run nothing; only check the numbers
+
+A quoted run in README.md sits between `<!-- run NAME -->` and `<!-- end NAME -->`. NAME's commands (RUNS below) run
+from the repository root, one after another, without a shell; the block becomes a code block holding each command
+(as `$ ...`), everything it printed, and how long it took. `python3` in a command means the Python running this
+script, and the home folder prints as ~. The full output also goes to docs/runs/NAME.txt; a block may show only its
+last lines (KEEP), the file always has all of it.
+
+The check is what keeps the prose honest: every number in README.md outside code (fenced blocks, `inline code`,
+comments and link targets) must appear in one of docs/runs/*.txt, or be listed in FACTS (numbers that describe
+the tool or the contest, not results). A number typed by hand that no run printed fails the check.
+"""
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+README, RUNS_DIR = ROOT / 'README.md', ROOT / 'docs' / 'runs'
+RUNS = {
+    'lines': ['python3 sprint_count.py'],
+    'tests': ['python3 -m unittest discover -s tests'],
+    'prices': ['python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.test.py {}'],
+    'mailbox': ['python3 tests/fixtures/make_mailbox.test.py list.mbox',
+                'python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.test.py {}',
+                'python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.test.py {}'],
+    'hook': ['python3 tests/real/hook_env.test.py'],
+    'pytest': ['python3 tests/real/run_15412.test.py ../pytest-15412'],
+    'check': ['python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.test.py counter.txt'],
+    'bad': ['python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.test.py {}',
+            'python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass',
+            'python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.test.py counter.txt',
+            'python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json '
+            '-- python3 tests/fixtures/price.test.py {}',
+            'python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.test.py {}',
+            'python3 whittle.py check -- no-such-program',
+            'python3 whittle.py shrink tests/fixtures/prices.json'],
+}
+KEEP = {'tests': 3, 'pytest': '$ python whittle.py'}  # README shows only the last N lines, or from the last line
+# that starts with this text (unittest prints a dot per test; the pytest script prints a clone, a bisect and two runs)
+MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
+FACTS = {'300', '2002', '2026', '3.9', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0'}  # not results:
+# the line limit, the paper's year, the oldest Python, the default --runs, issue numbers, git's rename rule
+NUMBER = re.compile(r'(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![\w])')
+
+
+def run_block(name):
+    """Run one block's commands; return the text that goes in the README block (all of it goes to the file)."""
+    parts, home = [], str(pathlib.Path.home())
+    for command in RUNS[name]:
+        words = [sys.executable if word == 'python3' else word for word in shlex.split(command)]
+        start = time.monotonic()
+        done = subprocess.run(words, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = done.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').replace(home, '~').rstrip('\n')
+        parts.append(f'$ {command}\n{out}\n[{time.monotonic() - start:.1f} s, exit {done.returncode}]')
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    (RUNS_DIR / f'{name}.txt').write_text('\n'.join(parts) + '\n', encoding='utf-8')
+    if name in KEEP:
+        parts = [shorten(part, KEEP[name]) for part in parts]
+    return '\n'.join(parts)
+
+
+def shorten(part, keep):
+    """The command line, '...', then the last `keep` lines, or everything from the last line starting with `keep`."""
+    lines = part.split('\n')
+    if isinstance(keep, int):
+        start = len(lines) - keep
+    else:
+        start = max(i for i, line in enumerate(lines) if line.startswith(keep))
+    return '\n'.join(lines[:1] + ['...'] * (start > 1) + lines[max(start, 1):])
+
+
+def prose_numbers(text):
+    """The numbers a reader takes as results: everything outside code, comments, link targets and list markers."""
+    for pattern in (r'```.*?```', r'`[^`\n]*`', r'<!--.*?-->', r'\]\([^)]*\)', r'https?://\S+', r'(?m)^\s*\d+\. '):
+        text = re.sub(pattern, ' ', text, flags=re.S)  # the last one: numbered-list markers
+    return NUMBER.findall(text)
+
+
+def check():
+    """Every prose number must be in a run's output or in FACTS. Returns the list of numbers that are not."""
+    outputs = '\n'.join(p.read_text(encoding='utf-8') for p in sorted(RUNS_DIR.glob('*.txt')))
+    missing = [n for n in prose_numbers(README.read_text(encoding='utf-8'))
+               if n not in FACTS and not re.search(rf'(?<![\w.,]){re.escape(n)}(?![\w]|[.,]\d)', outputs)]
+    return sorted(set(missing), key=missing.index)
+
+
+def main(argv):
+    names = [] if argv == ['--check'] else argv or list(RUNS)
+    readme = README.read_text(encoding='utf-8')
+    for name in names:
+        block = re.compile(rf'(<!-- run {re.escape(name)} -->\n).*?(\n<!-- end {re.escape(name)} -->)', re.S)
+        text = run_block(name)
+        print(text, flush=True)
+        if block.search(readme):
+            readme = block.sub(lambda m: m[1] + '```\n' + text + '\n```' + m[2], readme)
+        else:
+            print(f'(README.md has no block for {name}; output kept in docs/runs/{name}.txt)')
+    if set(names) == set(RUNS):  # a full run: outputs of blocks that no longer exist must not vouch for numbers
+        for old in RUNS_DIR.glob('*.txt'):
+            if old.stem not in RUNS:
+                old.unlink()
+    for path in MADE:
+        (ROOT / path).unlink(missing_ok=True)
+    with open(README, 'w', encoding='utf-8', newline='\n') as f:  # Path.write_text has no newline= before 3.10
+        f.write(readme)
+    missing = check()
+    print('numbers check: ' + ('PASS' if not missing else 'FAIL, not printed by any run: ' + ', '.join(missing)))
+    return 1 if missing else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

@@ -8,7 +8,10 @@ Then, inside the clone, it runs:
 
   1. git bisect between 2eac0d6c (pytest before pull request #14647) and 32e3ddb2 (its merge): the first bad commit.
   2. whittle on the whole pull request (76 changed spots in 8 files, one file renamed): the lines that cause it.
-  3. whittle on the commit git bisect named: the same lines from inside that commit.
+  3. For comparison, whittle on that commit with the check a Shrink Ray or picire user would write: "the output
+     contains the error message" (--match). It ends at the message line alone, an IndentationError whose traceback
+     prints that line: the words match, the failure is another one.
+  4. whittle on the commit git bisect named: the same lines as in 2, from inside that commit.
 
 Both tools use the same failing check, tests/real/check_15412.test.py (the upstream regression test). Later runs
 reuse WORKDIR. Commands print with short names: `python` is the virtual environment's. Its last output is in
@@ -16,6 +19,7 @@ docs/runs/pytest.txt (made by tests/real/readme_runs.test.py).
 """
 import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import venv
@@ -31,7 +35,7 @@ SHORT = {str(WHITTLE): 'whittle.py', str(CHECK): 'tests/real/check_15412.test.py
 
 
 def run(*cmd, **kw):
-    print('$', ' '.join(SHORT.get(str(c), str(c)) for c in cmd), flush=True)
+    print('$', ' '.join(shlex.quote(SHORT.get(str(c), str(c))) for c in cmd), flush=True)  # as typed in a shell
     return subprocess.run([str(c) for c in cmd], **kw)
 
 
@@ -56,8 +60,9 @@ def main():
     finally:
         run('git', 'bisect', 'reset', check=True, capture_output=True)  # back to the branch (it has no --quiet)
     run('git', 'show', '--stat', '--format=git bisect: first bad commit %h "%s"', culprit)
-    for good, bad in ((GOOD, BAD), (culprit + '^', culprit)):
-        run(python, WHITTLE, 'diff', good, bad, '--', python, CHECK)
+    run(python, WHITTLE, 'diff', GOOD, BAD, '--', python, CHECK)
+    run(python, WHITTLE, 'diff', culprit + '^', culprit, '--match', 'must support abs', '--', python, CHECK)
+    run(python, WHITTLE, 'diff', culprit + '^', culprit, '--', python, CHECK)
 
 
 if __name__ == '__main__':

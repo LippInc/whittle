@@ -216,9 +216,11 @@ class DiffTest(CliTest):
         self.assertEqual(out.count('bad.py:'), 1, out)  # one hunk: the lines go in at one place
 
     def test_a_run_that_changes_its_tree_does_not_leak_into_the_next(self):
-        # The program consumes its input file, as a job would. With -j 1 every run shares one folder; GOOD must be
-        # written in full each time, or the second run finds no inbox.txt and BAD looks flaky.
+        # The program consumes its input file and rewrites its config at the same size, as a job might. With -j 1
+        # every run shares one folder; each file a run changed must be written again before the next run, or the
+        # next run finds no inbox.txt, or reads mode=fast in GOOD's config (only the modification time shows that).
         run = ('import os\nconf = open("app.conf").read()\nos.remove("inbox.txt")\n'
+               'open("app.conf", "w").write(conf.replace("slow", "fast"))\n'
                'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
         for side, conf in (('good', 'mode=slow\nlevel=1\nname=a\n'), ('bad', 'mode=fast\nlevel=2\nname=b\n')):
             self.write(f'{side}/run.py', run)

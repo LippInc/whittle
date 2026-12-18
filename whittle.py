@@ -83,7 +83,7 @@ class Runner:
 
     def __init__(self, cmd, args):
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
-        self.args, self.timeout, self.runs = args, args.timeout, []
+        self.args, self.timeout, self.runs, self.staged = args, args.timeout, [], {}
         self.pool, self.temp = concurrent.futures.ThreadPoolExecutor(args.jobs), tempfile.mkdtemp(prefix='whittle-')
 
     def run(self, arg=None, cwd=None, env=None):
@@ -95,10 +95,9 @@ class Runner:
             proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
                                     stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
             self.runs.append(proc)
-            try:
-                code = proc.wait(self.timeout)
-            except subprocess.TimeoutExpired:
-                code = None
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(self.timeout)
+            code = proc.poll()  # None: still running when the timeout came
             if code is None or os.name != 'nt':  # on Windows only a hung run: taskkill per run would be slow
                 kill_tree(proc)
             out.seek(max(0, os.fstat(out.fileno()).st_size - 65536))  # the last 64 KB hold any traceback
@@ -154,7 +153,7 @@ def ddmin(units, fails, runner, on_better):
     while units:  # the empty set goes first in every round: tested once, then answered by the cache
         size = len(units)
         chunks = [units[i * size // n:(i + 1) * size // n] for i in range(n)] if size > 1 else []
-        rests = [tuple(u for chunk in chunks[:i] + chunks[i + 1:] for u in chunk) for i in range(n)] if n > 2 else []
+        rests = [units[:i * size // n] + units[(i + 1) * size // n:] for i in range(n)] if n > 2 else []  # complements
         hit = first_failing([()] + chunks + rests)
         if hit is not None:
             on_better(hit)
@@ -176,10 +175,9 @@ def reduce(runner, rounds, kept, fails_on, save):
     def pick(chosen):  # the units of every fixed group and of the chosen (a set) removable ones, in order
         return [u for i, (units, removable) in enumerate(groups) if not removable or i in chosen for u in units]
 
-    def better(chosen):
+    def better(chosen):  # a smaller failing case: it becomes `kept`, and is saved at once
         nonlocal kept
-        kept = pick(set(chosen))
-        save(kept)
+        save(kept := pick(set(chosen)))
 
     try:
         for regroup in rounds:
@@ -213,19 +211,23 @@ def trust(runner, args, what, attempt, candidate):
 def stage(runner, files, seed=None):
     """Write a candidate's files ({relative path: bytes}, None deletes) into this worker thread's own folder.
 
-    Parallel runs never see each other's candidates. Tree modes write all of GOOD (`seed`) before every run, so a
-    file that one run changed (a test that rewrites its fixture) cannot change the next run's answer; files a run
-    creates do stay. Every file is closed before the run starts (Windows will not let a program open a file that is
-    still open for writing).
+    Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
+    test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
+    A file counts as changed when its modification time is not the one it had right after whittle wrote it (as make
+    decides): checking 629 files of pytest that way takes 0.02 s, writing them all before every run took 0.4 s.
+    Files a run creates do stay. Every file is closed before the run starts (Windows will not let a program open a
+    file that is still open for writing).
     """
     folder = os.path.join(runner.temp, str(threading.get_ident()))
     os.makedirs(folder, exist_ok=True)
     for path, data in {**(seed or {}), **files}.items():
         target = pathlib.Path(folder, *path.split('/'))
-        target.unlink(missing_ok=True)
-        if data is not None:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+        if runner.staged.get(target) != (data, target.exists() and target.stat().st_mtime_ns):
+            target.unlink(missing_ok=True)
+            if data is not None:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            runner.staged[target] = data, target.exists() and target.stat().st_mtime_ns  # what this folder holds
     return folder
 
 
@@ -344,12 +346,12 @@ def plan(good, bad):
 
 def refine(edit):
     """Split a block edit into single-line edits, so the answer is 1-minimal line by line (pytest #15412: the 15 lines
-    of one new method, out of a 186-line commit). Equal-sized blocks pair old and new line by line; others delete
-    and insert. Each piece keeps its line's place in BAD, for showing the answer."""
+    of one new method, out of 186 one-line changes in its commit). Equal-sized blocks pair old and new line by line;
+    others delete and insert. Each piece keeps its line's place in BAD, for showing the answer."""
     s, kind, i1, i2, new, at = edit
-    if kind != 'lines':  # a one-line edit comes back from the next lines unchanged
+    if kind != 'lines':  # a rename or a whole-file change cannot be split
         return [edit]
-    if len(new) == i2 - i1:
+    if len(new) == i2 - i1:  # replaced line by line (a one-line edit comes back as it was)
         return [(s, kind, i1 + k, i1 + k + 1, (line,), at + k) for k, line in enumerate(new)]
     gone = [(s, kind, j, j + 1, (), at) for j in range(i1, i2)]
     return gone + [(s, kind, i2, i2, (line,), at + k) for k, line in enumerate(new)]
@@ -452,7 +454,7 @@ def parse(argv):
     p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    p.add_argument('--max-runs', type=int, help='stop after this many runs and report the best so far')
+    p.add_argument('--max-runs', type=int, default=0, help='stop after N runs, report the best so far (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
     args, takes = p.parse_intermixed_args(argv[:cut]), {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}
@@ -460,8 +462,8 @@ def parse(argv):
         p.error(f'{args.mode} takes {takes[args.mode] or "no inputs"} before the --')
     if not argv[cut + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
-    if args.runs < 1 or args.jobs < 1:
-        p.error('--runs and -j must be at least 1')
+    if args.runs < 1 or args.jobs < 1 or args.max_runs < 0 or args.timeout is not None and args.timeout <= 0:
+        p.error('--runs and -j must be at least 1, --max-runs 0 or more, --timeout more than 0')
     return args, argv[cut + 1:]
 
 

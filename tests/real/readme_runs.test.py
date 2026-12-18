@@ -45,7 +45,7 @@ RUNS = {
 KEEP = {'tests': 3, 'pytest': '$ python whittle.py'}  # README shows only the last N lines, or from the last line
 # that starts with this text (unittest prints a dot per test; the pytest script prints a clone, a bisect and two runs)
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
-FACTS = {'300', '2002', '2026', '3.9', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0'}  # not results:
+FACTS = {'300', '2002', '2026', '3.9', '3.10', '3.12', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0'}  # not results:
 # the line limit, the paper's year, the oldest Python, the default --runs, issue numbers, git's rename rule
 NUMBER = re.compile(r'(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![\w])')
 

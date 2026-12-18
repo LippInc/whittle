@@ -22,8 +22,8 @@ WHITTLE, TEST = HERE.parents[1] / 'whittle.py', HERE.parent / 'fixtures' / 'git_
 
 
 def save_env(path):
-    """One KEY=VALUE per line; a value with a line break of any kind (\\r too, for splitlines) is left out."""
-    lines = [f'{k}={v}\n' for k, v in os.environ.items() if len(v.splitlines()) <= 1]
+    """One KEY=VALUE per line; a value with a line break (\\n or \\r, a trailing one too) is left out."""
+    lines = [f'{k}={v}\n' for k, v in os.environ.items() if '\n' not in v and '\r' not in v]
     path.write_text(''.join(lines), encoding='utf-8')
 
 

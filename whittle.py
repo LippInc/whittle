@@ -17,19 +17,44 @@ running, fingerprinting, searching, caching and checking are shared. Standard li
 The file reads top to bottom: running a command and naming its failure, the search, the shrink mode, the diff
 modes, then the command line.
 """
-import argparse, contextlib, difflib, io, os, pathlib, re, shutil, signal
-import subprocess, sys, tarfile, tempfile, threading, time, concurrent.futures
+import argparse
+import collections
+import concurrent.futures
+import contextlib
+import difflib
+import io
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
 
-NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+if os.name == 'nt':
+    NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
+else:
+    NEW_GROUP = {'start_new_session': True}
+
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # what an exception's name looks like
-EXCEPTION, SAID = re.compile(rf'\b{NAME}\b'), re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # E pytest
+EXCEPTION = re.compile(rf'\b{NAME}\b')
+SAID = re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # "Name: message"; pytest starts it with "E"
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
-VOLATILE = [(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'), (r'0x[0-9a-f]+', '<hex>'),  # in this order
-            (r'\B(\'[^\'\n]*\'|"[^"\n]*")\B', '<str>'), (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'), (r'\d+', 'N')]
+VOLATILE = [  # what mask() blanks out, in this order
+    (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
+    (r'0x[0-9a-f]+', '<hex>'),
+    (r'\B(\'[^\'\n]*\'|"[^"\n]*")\B', '<str>'),
+    (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'),
+    (r'\d+', 'N'),
+]
 
 
 class Stop(Exception):
@@ -57,8 +82,11 @@ def signature(text):
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
     kind = [f'{name}: {mask(said)[:120]}' for name, said in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:]
     parts = kind + ['in ' + f for f in frames] + sorted(set(FAILED_TEST.findall(text)))
+    if parts:
+        return ' '.join(parts)
     lines = [line.strip() for line in mask(text).splitlines() if line.strip()] or ['(no output)']
-    return ' '.join(parts) or next((line for line in reversed(lines) if ERRORISH.search(line)), lines[-1])[:200]
+    last_error = next((line for line in reversed(lines) if ERRORISH.search(line)), lines[-1])
+    return last_error[:200]
 
 
 def kill_tree(proc):
@@ -83,8 +111,12 @@ class Runner:
 
     def __init__(self, cmd, args):
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
-        self.args, self.timeout, self.runs, self.staged = args, args.timeout, [], {}
-        self.pool, self.temp = concurrent.futures.ThreadPoolExecutor(args.jobs), tempfile.mkdtemp(prefix='whittle-')
+        self.args = args
+        self.timeout = args.timeout
+        self.runs = []
+        self.staged = {}  # per file written by stage(): (its bytes, its mtime right after writing)
+        self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
+        self.temp = tempfile.mkdtemp(prefix='whittle-')
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
@@ -107,9 +139,14 @@ class Runner:
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part."""
         if self.args.match:
             return 'output matches' if self.args.match.search(text) else 'no match'
-        if code in (None, 0) or self.args.any_failure:
-            return {None: 'timeout', 0: 'pass'}.get(code, 'failure')
-        return f'{"exit" if code > 0 else "signal"} {abs(code)}: {signature(text)}'
+        if code is None:
+            return 'timeout'
+        if code == 0:
+            return 'pass'
+        if self.args.any_failure:
+            return 'failure'
+        how = 'exit' if code > 0 else 'signal'  # a negative code is the signal that ended the run (POSIX)
+        return f'{how} {abs(code)}: {signature(text)}'
 
     def repeat(self, attempt, candidate):
         """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
@@ -149,7 +186,8 @@ def ddmin(units, fails, runner, on_better):
             batch = [c for c in dict.fromkeys(candidates) if c not in cache][:runner.args.jobs]
             cache.update(zip(batch, runner.pool.map(fails, batch)))
 
-    units, n = tuple(units), 2
+    units = tuple(units)
+    n = 2  # how many chunks the units are split into
     while units:  # the empty set goes first in every round: tested once, then answered by the cache
         size = len(units)
         chunks = [units[i * size // n:(i + 1) * size // n] for i in range(n)] if size > 1 else []
@@ -157,7 +195,8 @@ def ddmin(units, fails, runner, on_better):
         hit = first_failing([()] + chunks + rests)
         if hit is not None:
             on_better(hit)
-            units, n = hit, 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
+            n = 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
+            units = hit
         elif n < size:
             n = min(2 * n, size)
         else:
@@ -172,17 +211,28 @@ def reduce(runner, rounds, kept, fails_on, save):
     lines, tokens; diff: files, hunks, blocks, lines); only removable groups can go. Every smaller failing case is
     saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
     """
-    def pick(chosen):  # the units of every fixed group and of the chosen (a set) removable ones, in order
-        return [u for i, (units, removable) in enumerate(groups) if not removable or i in chosen for u in units]
+    def pick(chosen):
+        """The units of every fixed group and of the chosen removable ones (a set of group numbers), in order."""
+        picked = []
+        for i, (units, removable) in enumerate(groups):
+            if not removable or i in chosen:
+                picked.extend(units)
+        return picked
 
-    def better(chosen):  # a smaller failing case: it becomes `kept`, and is saved at once
+    def fails(chosen):
+        return fails_on(pick(set(chosen)))
+
+    def better(chosen):
+        """A smaller failing case: it becomes `kept`, and is saved at once."""
         nonlocal kept
-        save(kept := pick(set(chosen)))
+        kept = pick(set(chosen))
+        save(kept)
 
     try:
         for regroup in rounds:
             groups = regroup(kept)
-            better(ddmin([i for i, g in enumerate(groups) if g[1]], lambda c: fails_on(pick(set(c))), runner, better))
+            removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
+            better(ddmin(removable, fails, runner, better))
     except (Stop, KeyboardInterrupt):
         runner.stop_all()
         print('stopped early: reporting the smallest failing case found so far')
@@ -204,7 +254,8 @@ def trust(runner, args, what, attempt, candidate):
     if len(outcomes) > 1:
         raise SystemExit(f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
                          'see `whittle check` for how often each happens, or use --match or --any-failure')
-    runner.timeout = runner.timeout or 3 * max(s for _, s in results) + 1  # later runs: 3x the slowest, plus 1 s
+    if runner.timeout is None:
+        runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
     return outcomes.pop()
 
 
@@ -248,7 +299,9 @@ def blocks(units, level, line=lambda unit: unit):
     Single lines are left to the line pass. Diffs use it too, so an added `if` and its body can go in one step
     (without it, pytest #15412 kept `if ...:` `raise TypeError(` `)` skeletons: each line alone was needed).
     """
-    lines, groups, i = [line(unit) for unit in units], [], 0
+    lines = [line(unit) for unit in units]
+    groups = []
+    i = 0
     while i < len(lines):
         j = i + 1
         if indent(lines[i]) == level and lines[i].lstrip()[:1] not in b')]}':
@@ -276,20 +329,42 @@ def shrink(args, runner):
     There is no byte round: on the JSON fixture it removed nothing and cost 13 % of the runs (measured 2026-12-18).
     The answer goes to FILE.whittled.EXT: FILE.min.EXT is often a real minified file that must not be overwritten.
     """
-    original, name = pathlib.Path(args.inputs[0]).read_bytes(), os.path.basename(args.inputs[0])
-    glue = (lambda u: b''.join(u)) if DANGLING.search(original) else lambda u: DANGLING.sub(rb'\1', b''.join(u))
-    attempt = lambda data: runner.run(os.path.join(stage(runner, {name: data}), name))
-    target = trust(runner, args, args.inputs[0], attempt, original)
+    path = args.inputs[0]
+    original = pathlib.Path(path).read_bytes()
+    name = os.path.basename(path)
+    keep_commas = bool(DANGLING.search(original))
+    stem, ext = os.path.splitext(path)
+    out = pathlib.Path(f'{stem}.whittled{ext}')  # crash.json -> crash.whittled.json
+
+    def glue(units):
+        """A candidate's bytes from its units, without the dangling commas a removal left behind."""
+        data = b''.join(units)
+        return data if keep_commas else DANGLING.sub(rb'\1', data)
+
+    def attempt(data):
+        folder = stage(runner, {name: data})
+        return runner.run(os.path.join(folder, name))
+
+    def tokens(kept):
+        """The last round: every word, run of spaces or single symbol is a unit."""
+        return each(re.findall(rb'\w+|\s+|[^\w\s]', glue(kept)))
+
+    def fails(kept):
+        return attempt(glue(kept))[0] == target
+
+    def save(kept):
+        out.write_bytes(glue(kept))
+
+    target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
-    out = pathlib.Path('{0}.whittled{1}'.format(*os.path.splitext(args.inputs[0])))  # crash.json -> crash.whittled.json
-    rounds = nested(original.splitlines(True)) + [each, lambda kept: each(re.findall(rb'\w+|\s+|[^\w\s]', glue(kept)))]
-    data = glue(reduce(runner, rounds, original.splitlines(True), lambda kept: attempt(glue(kept))[0] == target,
-                       lambda kept: out.write_bytes(glue(kept))))
+    lines = original.splitlines(True)
+    data = glue(reduce(runner, nested(lines) + [each, tokens], lines, fails, save))
     out.write_bytes(data)
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
-    print('---\n' + data.decode('utf-8', 'replace') if len(data) <= 400 else '')
+    if len(data) <= 400:
+        print('---\n' + data.decode('utf-8', 'replace'))
     return 0 if confirmed == args.runs else 1
 
 
@@ -304,8 +379,10 @@ def load(spec, name=None):
     if os.path.isdir(spec):
         return {p.relative_to(spec).as_posix(): p.read_bytes() for p in sorted(pathlib.Path(spec).rglob('*'))
                 if p.is_file() and '.git' not in p.relative_to(spec).parts}
-    tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True) if spec[:1] != '-' else None
-    if not tar or tar.returncode:
+    tar = None
+    if not spec.startswith('-'):  # git would read it as an option
+        tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True)
+    if tar is None or tar.returncode:
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
     with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
         if any(m.name.startswith('/') or '..' in m.name.split('/') for m in t.getmembers()):
@@ -322,25 +399,40 @@ def plan(good, bad):
     every import that follows it. An edit is (slot, kind, first line, end line, new lines, where the new lines start
     in BAD): positions count from 0 in GOOD's file, except the last, which is only for showing the answer.
     """
-    is_text = lambda data: data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
+    def is_text(data):
+        return data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
+
+    def likeness(old, new):
+        """How alike GOOD's `old` and BAD's `new` are, from 0 to 1; 0 unless both are text."""
+        if not (is_text(good[old]) and is_text(bad[new])):
+            return 0
+        return difflib.SequenceMatcher(None, good[old].splitlines(), bad[new].splitlines(), autojunk=False).ratio()
+
     gone = [p for p in sorted(good) if p not in bad]
     pairs = [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
     for path in sorted(set(bad) - set(good)):
-        score = lambda old: is_text(good[old]) and is_text(bad[path]) and difflib.SequenceMatcher(
-            None, good[old].splitlines(), bad[path].splitlines(), autojunk=False).ratio()
-        old = max((g for g in gone if score(g) >= 0.5), key=score, default=None)
+        scores = {old: likeness(old, path) for old in gone}
+        old = max((g for g in gone if scores[g] >= 0.5), key=scores.get, default=None)  # the file it was renamed from
         pairs.append((old, path))
         gone = [g for g in gone if g != old]
-    slots = [(old, new, not (is_text(good.get(old)) and is_text(bad.get(new))))
-             for old, new in pairs + [(p, None) for p in gone]]
+    slots = []
+    for old, new in pairs + [(p, None) for p in gone]:
+        whole = not (is_text(good.get(old)) and is_text(bad.get(new)))  # added, deleted or binary
+        slots.append((old, new, whole))
 
     def edits(s, old, new, whole):
         if whole:
             return [(s, 'whole', 0, 0, (), 0)]
-        before, after = good[old].splitlines(True), bad[new].splitlines(True)
-        ops = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-        return [(s, 'move', 0, 0, (), 0)] * (old != new) + [
-            (s, 'lines', i1, i2, tuple(after[j1:j2]), j1) for tag, i1, i2, j1, j2 in ops if tag != 'equal']
+        found = []
+        if old != new:
+            found.append((s, 'move', 0, 0, (), 0))
+        before = good[old].splitlines(True)
+        after = bad[new].splitlines(True)
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes():
+            if tag != 'equal':
+                found.append((s, 'lines', i1, i2, tuple(after[j1:j2]), j1))
+        return found
+
     return slots, [edits(s, *slot) for s, slot in enumerate(slots)]
 
 
@@ -359,22 +451,41 @@ def refine(edit):
 
 def coarse(partition):
     """A diff round whose groups are the parts of `partition` (a file's edits, or one block's), as far as kept."""
-    return lambda kept: [(part, True) for part in ([edit for edit in p if edit in kept] for p in partition) if part]
+    def regroup(kept):
+        kept = set(kept)
+        groups = []
+        for part in partition:
+            left = [edit for edit in part if edit in kept]
+            if left:
+                groups.append((left, True))
+        return groups
+    return regroup
 
 
 def materialize(slots, chosen, good, bad):
     """The files of one candidate: every changed slot written as GOOD plus the chosen edits (None = absent)."""
     files = {}
     for s, (old, new, whole) in enumerate(slots):
-        mine = sorted((e for e in chosen if e[0] == s), key=lambda e: (e[2], e[3], e[5]))  # inserts at one place: in BAD order
-        files.update({p: None for p in (old, new) if p})
-        if whole and (new if mine else old):  # the side to show exists (not added, not deleted)
-            files[new if mine else old] = bad[new] if mine else good[old]
-        elif not whole:
-            lines, out, pos = good[old].splitlines(True), [], 0
-            for _, kind, i1, i2, added, _ in (e for e in mine if e[1] == 'lines'):
-                out, pos = out + lines[pos:i1] + list(added), max(pos, i2)
-            files[new if any(e[1] == 'move' for e in mine) else old] = b''.join(out + lines[pos:])
+        # this slot's edits in GOOD's line order; lines inserted at one place keep their order in BAD
+        mine = sorted((e for e in chosen if e[0] == s), key=lambda e: (e[2], e[3], e[5]))
+        for path in (old, new):
+            if path:
+                files[path] = None  # absent, unless written below
+        if whole:
+            if mine and new:  # BAD's version, unless BAD deleted the file
+                files[new] = bad[new]
+            elif not mine and old:  # GOOD's version, unless the file is new in BAD
+                files[old] = good[old]
+            continue
+        lines = good[old].splitlines(True)
+        out = []
+        pos = 0  # how far into GOOD's lines the candidate has got
+        for _, kind, i1, i2, added, _ in mine:
+            if kind == 'lines':
+                out += lines[pos:i1] + list(added)
+                pos = max(pos, i2)
+        moved = any(e[1] == 'move' for e in mine)
+        files[new if moved else old] = b''.join(out + lines[pos:])
     return files
 
 
@@ -383,12 +494,25 @@ def describe(edit, slots, good, before=None):
     (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
     s, kind, i1, i2, new, at = edit
     old, path, _ = slots[s]
-    if kind != 'lines':
-        return f'  {old} -> {path} (renamed)\n' if kind == 'move' else f'  {path or old}: ' + (
-            'added' if not old else 'deleted' if not path else 'binary content changed') + '\n'
-    text = lambda lines, sign: ''.join(f'    {sign} {line.decode("utf-8", "replace").rstrip()}\n' for line in lines)
-    where = '' if before and before[:2] == (s, kind) and before[3] == i1 else f'  {path}:{at + 1}\n'
-    return where + text(good[old].splitlines(True)[i1:i2], '-') + text(new, '+')
+    if kind == 'move':
+        return f'  {old} -> {path} (renamed)\n'
+    if kind == 'whole':
+        if not old:
+            change = 'added'
+        elif not path:
+            change = 'deleted'
+        else:
+            change = 'binary content changed'
+        return f'  {path or old}: {change}\n'
+
+    def show(lines, sign):
+        return ''.join(f'    {sign} {line.decode("utf-8", "replace").rstrip()}\n' for line in lines)
+
+    if before and before[:2] == (s, kind) and before[3] == i1:  # goes on where the edit above ended
+        where = ''
+    else:
+        where = f'  {path}:{at + 1}\n'
+    return where + show(good[old].splitlines(True)[i1:i2], '-') + show(new, '+')
 
 
 def read_env(path):
@@ -402,19 +526,34 @@ def read_env(path):
 def diff(args, runner):
     """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways."""
     if args.env:
-        good, bad = read_env(args.inputs[0]), read_env(args.inputs[1])
-        edits, base = [k for k in sorted(set(good) | set(bad)) if good.get(k) != bad.get(k)], {**os.environ, **good}
-        rounds, show = [each], lambda k, _: f'  {k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}\n'
-        attempt = lambda keys: runner.run(env={k: v for k, v in {**base, **{e: (bad if e in keys else good).get(e)
-                                                                             for e in edits}}.items() if v is not None})
+        good = read_env(args.inputs[0])
+        bad = read_env(args.inputs[1])
+        edits = [key for key in sorted(set(good) | set(bad)) if good.get(key) != bad.get(key)]
+        rounds = [each]
+        base = {**os.environ, **good}
+
+        def show(key, before):
+            return f'  {key}: {good.get(key, "(unset)")} -> {bad.get(key, "(unset)")}\n'
+
+        def attempt(keys):  # GOOD's environment with BAD's value of each chosen variable
+            env = dict(base)
+            for key in edits:
+                env[key] = bad.get(key) if key in keys else good.get(key)
+            return runner.run(env={key: value for key, value in env.items() if value is not None})  # None: unset
     else:
         single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
-        good, bad = load(args.inputs[0], single), load(args.inputs[1])
+        good = load(args.inputs[0], single)
+        bad = load(args.inputs[1])
         slots, groups = plan(good, bad)
         by_file = [[line for e in group for line in refine(e)] for group in groups]
-        edits, show = [e for part in by_file for e in part], lambda e, before: describe(e, slots, good, before)
-        rounds = [coarse(by_file), coarse([refine(e) for group in groups for e in group])]  # files, hunks, then
-        rounds += [*nested(edits, lambda e: (e[4] or [b''])[0]), each]  # blocks of the lines put in, then lines
+        by_hunk = [refine(e) for group in groups for e in group]
+        edits = [e for part in by_file for e in part]
+        rounds = [coarse(by_file), coarse(by_hunk)]
+        rounds += nested(edits, lambda e: (e[4] or [b''])[0])  # then blocks of the lines put in
+        rounds.append(each)  # then single lines
+
+        def show(edit, before):
+            return describe(edit, slots, good, before)
 
         def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
             folder = stage(runner, materialize(slots, chosen, good, bad), good)
@@ -438,10 +577,11 @@ def check(args, runner):
     """Run the command --runs times and show every distinct way it ended: how often, and how long the runs took.
     Exits 1 when there is more than one, so a flaky test fails the check."""
     results = runner.repeat(lambda _: runner.run(), None)
-    for fp in sorted({fp for fp, _ in results}, key=lambda f: (-sum(r[0] == f for r in results), f)):
+    counts = collections.Counter(fp for fp, _ in results)
+    for fp in sorted(counts, key=lambda f: (-counts[f], f)):  # the most common first, ties by name
         secs = sorted(s for f, s in results if f == fp)
         print(f'  {len(secs):3}x  {fp}  ({secs[0]:.2f}-{secs[-1]:.2f} s)')
-    return 0 if len({fp for fp, _ in results}) == 1 else 1
+    return 0 if len(counts) == 1 else 1
 
 
 def parse(argv):
@@ -457,9 +597,10 @@ def parse(argv):
     p.add_argument('--max-runs', type=int, default=0, help='stop after N runs, report the best so far (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
-    args, takes = p.parse_intermixed_args(argv[:cut]), {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}
-    if len(args.inputs) != len(takes[args.mode].split()):
-        p.error(f'{args.mode} takes {takes[args.mode] or "no inputs"} before the --')
+    args = p.parse_intermixed_args(argv[:cut])
+    wanted = {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}[args.mode]
+    if len(args.inputs) != len(wanted.split()):
+        p.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
     if not argv[cut + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
     if args.runs < 1 or args.jobs < 1 or args.max_runs < 0 or args.timeout is not None and args.timeout <= 0:
@@ -479,8 +620,9 @@ def parse(argv):
 def main(argv=None):
     args, cmd = parse(sys.argv[1:] if argv is None else argv)
     runner = Runner(cmd, args)
+    modes = {'shrink': shrink, 'diff': diff, 'check': check}
     try:
-        return {'shrink': shrink, 'diff': diff, 'check': check}[args.mode](args, runner)
+        return modes[args.mode](args, runner)
     except OSError as error:  # a missing or unwritable file, or a command that cannot start
         raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}')
     except KeyboardInterrupt:

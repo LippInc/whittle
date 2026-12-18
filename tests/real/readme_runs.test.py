@@ -24,7 +24,6 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 README, RUNS_DIR = ROOT / 'README.md', ROOT / 'docs' / 'runs'
 RUNS = {
-    'lines': ['python3 sprint_count.py'],
     'tests': ['python3 -m unittest discover -s tests'],
     'prices': ['python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.test.py {}'],
     'mailbox': ['python3 tests/fixtures/make_mailbox.test.py list.mbox',

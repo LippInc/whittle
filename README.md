@@ -201,12 +201,10 @@ whittle: error: put the command to run after `--`, e.g. whittle shrink crash.jso
 
 TODO before submission: written by the team at the code walk-through (rule R7).
 
-## Tests and line count
+## Tests
 
 The suite runs with the standard library only. The real-world scripts in `tests/real/` need git and network.
-The files in `tests/fixtures/` are the small broken programs the examples run against, not tests. They are named
-`*.test.py` because the line counter, on Windows, does not see the `tests/` folder (it splits git's `/` paths on
-`\`); the name keeps them out of the count there too.
+The files in `tests/fixtures/` are the small broken programs the examples run against, not tests.
 Every output in this README is regenerated from the current code by `python3 tests/real/readme_runs.test.py`, which
 also fails if a number in the text was not printed by one of those runs.
 
@@ -214,8 +212,3 @@ also fails if a number in the text was not printed by one of those runs.
 ```
 ```
 <!-- end tests -->
-
-<!-- run lines -->
-```
-```
-<!-- end lines -->

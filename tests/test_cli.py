@@ -81,6 +81,19 @@ class ShrinkTest(CliTest):
                                capture_output=True, text=True)
         self.assertIn('in parse_price', crash.stderr)
 
+    def test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts(self):
+        path = os.path.join(self.dir, 'list.mbox')
+        subprocess.run([PY, fixture('make_mailbox.test.py'), path, '200'], check=True)
+        code, out = whittle('shrink', path, '--', PY, fixture('mailstats.test.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: IndexError in startswith_fws', out)
+        result = read(os.path.join(self.dir, 'list.min.mbox'))
+        self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
+        self.assertLess(len(result), 120)
+        code, out = whittle('shrink', path, '--any-failure', '-o', os.path.join(self.dir, 'any.mbox'), '--',
+                            PY, fixture('mailstats.test.py'), '{}')
+        self.assertEqual(read(os.path.join(self.dir, 'any.mbox')), b'')  # an empty archive: ZeroDivisionError
+
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())
         code, out = whittle('shrink', path, '--any-failure', '-o', os.path.join(self.dir, 'drift.json'), '--',

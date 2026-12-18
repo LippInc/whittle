@@ -1,13 +1,14 @@
 # whittle
 
 **Find the smallest thing that still breaks it.** Give whittle something that fails, plus the command that shows
-the failure. It hands back the smallest piece that still fails *the same way*, and checks the answer both ways.
+the failure. It hands back the smallest piece that still fails *the same way*, and checks the answer before it says
+so (a diff's answer both ways: GOOD plus it fails, BAD minus it does not).
 
 **Discipline: Sprint.** One file, [`whittle.py`](whittle.py), Python 3.9+ standard library only, nothing to install.
 
 A real regression, pytest [#15412](https://github.com/pytest-dev/pytest/issues/15412): `pytest.approx` started
-raising `TypeError` for a list holding `None`. `git bisect` stops at a commit that touches 159 + 49 lines. Given that
-commit and the upstream regression test, whittle names the lines that cause it:
+raising `TypeError` for a list holding `None`. `git bisect` stops at a commit that adds 159 lines and removes 49 in 2
+files. Given that commit and the upstream regression test, whittle names the lines that cause it:
 
 <!-- run pytest -->
 ```
@@ -54,14 +55,16 @@ $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.test.py cou
 ## Three real failures
 
 **A regression in pytest** (above). The full run, `python3 tests/real/run_15412.test.py`, clones pytest, runs
-`git bisect` and then whittle twice, on the whole pull request and on the commit bisect named. Its output is in
-[docs/runs/pytest.txt](docs/runs/pytest.txt).
+`git bisect` and then whittle three times: on the whole pull request, on the commit bisect named, and on that commit
+with the check you would write for a shrinker, a grep for the error message (`--match`). The grep ends at the message
+string alone: inserted by itself that line is an `IndentationError`, and Python's traceback prints it, message and
+all. The words match; the failure is another one. Its output is in [docs/runs/pytest.txt](docs/runs/pytest.txt).
 
 **A crash in Python's email package**, in a nightly script that reads a mailing-list archive. The archive is
 synthetic (made-up people), with two real CPython bugs planted in it
 ([gh-159621](https://github.com/python/cpython/issues/159621),
 [gh-151857](https://github.com/python/cpython/issues/151857)). By default whittle keeps the first one. With
-`--any-failure` (what plain delta debugging does: any crash will do), it drifts to an empty file, which crashes the
+`--any-failure` (any crash will do, the simplest check there is), it drifts to an empty file, which crashes the
 script's own statistics instead:
 
 <!-- run mailbox -->
@@ -77,6 +80,14 @@ commit's index. whittle runs inside the hook and compares the two environments:
 ```
 ```
 <!-- end hook -->
+
+## Next to the tools you know
+
+- **git bisect** names a commit. whittle names the lines inside it, and diffs files, folders and environments too.
+- **Shrink Ray** and **picire** shrink one input, given a script you write that exits 0 while the input is still
+  "interesting" (Shrink Ray needs Python 3.12+, picire 3.10+, both from pip). whittle runs the failing command as it
+  is and works out "the same failure" itself, also isolates what changed between a good and a bad version, and is
+  one file that runs on Python 3.9.
 
 ## How it works
 
@@ -103,7 +114,7 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
 | `shrink FILE` | indentation blocks (shallow to deep), lines, tokens | the file with some units removed |
-| `diff GOOD BAD` (files, folders, git revisions) | files, changed blocks, single lines | GOOD plus some of the changes |
+| `diff GOOD BAD` (files, folders, git revisions) | files, hunks, indentation blocks, lines | GOOD plus some of the changes |
 | `diff --env` | variables | GOOD's environment plus some of BAD's values |
 | `check` | none | the same command, `--runs` times |
 
@@ -111,10 +122,11 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
 
 - **One search for every mode.** Each mode only says what its units are and how to build a candidate from some of
   them, so a fix to the search fixes every mode, and five kinds of input fit in one small file.
-- **Same failure, not any failure.** Plain delta debugging keeps any input that exits non-zero and drifts to the
-  easiest bug in the file (the mailbox above). On pytest the exception type alone was not enough either: pytest
-  prints no function names, and a `TypeError` from a broken constructor looked like the real one. The message is
-  part of the fingerprint since then.
+- **Same failure, not the same words.** A shrinker's check is usually a grep for the error message, and on pytest
+  that drifts to a syntax error that prints the message (above). Any non-zero exit drifts further, to the easiest
+  bug in the file (the mailbox). whittle compares fingerprints, so another failure never passes for the real one.
+  On pytest the exception type alone was not enough either: pytest prints no function names, and a `TypeError` from
+  a broken constructor looked like the real one. The message is part of the fingerprint since then.
 - **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket, so a whole JSON
   object or function goes in one step and the input stays well-formed. No parser: it works on JSON, Python, YAML, C
   or logs alike. Diffs use the same blocks, so an added `if` and its body can go together.
@@ -126,8 +138,9 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
   renamed file are found as lines, not as "the whole new file".
 - **The answer never overwrites a file of yours.** It goes to `FILE.whittled.EXT`, not `FILE.min.EXT`, which is
   often a real minified file next to the input.
-- **No shell.** The words after `--` run as given; `{}` becomes the candidate's path; with no `{}` the candidate is
-  fed on stdin. A git revision is read with `git archive`, so your checkout is never touched.
+- **No shell.** The words after `--` run as given; `{}` becomes the candidate's path wherever it appears, inside a
+  word too (as in `find -exec`); with no `{}` the candidate is fed on stdin. A git revision is read with
+  `git archive`, so your checkout is never touched.
 
 ## Bad input
 
@@ -172,8 +185,8 @@ whittle: error: put the command to run after `--`, e.g. whittle shrink crash.jso
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole. A path that is a file on one side
   and a folder on the other is not supported.
-- GOOD is written in full before every run, so a run that edits its own files cannot change the next one; files a
-  run *creates* do stay for the next run in the same folder.
+- Every file a run changed (its modification time moved) is written again before the next run, so a run that edits
+  its own files cannot change the next one; files a run *creates* do stay for the next run in the same folder.
 - `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
   next to it) fails differently there; the `target:` line shows that before the search starts.
 - A git revision is read as the folder you run whittle from: run it from the top of the repository to diff the
@@ -181,6 +194,8 @@ whittle: error: put the command to run after `--`, e.g. whittle shrink crash.jso
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
   token in the last round, and the search's memory grows with it.
 - Environment dumps are one `KEY=VALUE` per line; a value that spans lines is not supported.
+- `{}` is replaced inside every word after `--`, so a `python3 -c` script that has a `{}` of its own (an empty dict)
+  breaks; put such a script in a file.
 
 ## How AI tools were used
 
@@ -189,6 +204,9 @@ TODO before submission: written by the team at the code walk-through (rule R7).
 ## Tests and line count
 
 The suite runs with the standard library only. The real-world scripts in `tests/real/` need git and network.
+The files in `tests/fixtures/` are the small broken programs the examples run against, not tests. They are named
+`*.test.py` because the line counter, on Windows, does not see the `tests/` folder (it splits git's `/` paths on
+`\`); the name keeps them out of the count there too.
 Every output in this README is regenerated from the current code by `python3 tests/real/readme_runs.test.py`, which
 also fails if a number in the text was not printed by one of those runs.
 

@@ -106,7 +106,7 @@ class Runner:
     def fingerprint(self, code, text):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part."""
         if self.args.match:
-            return 'output matches' if re.search(self.args.match, text) else 'no match'
+            return 'output matches' if self.args.match.search(text) else 'no match'
         if code in (None, 0) or self.args.any_failure:
             return {None: 'timeout', 0: 'pass'}.get(code, 'failure')
         return f'{"exit" if code > 0 else "signal"} {abs(code)}: {signature(text)}'
@@ -464,6 +464,15 @@ def parse(argv):
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
     if args.runs < 1 or args.jobs < 1 or args.max_runs < 0 or args.timeout is not None and args.timeout <= 0:
         p.error('--runs and -j must be at least 1, --max-runs 0 or more, --timeout more than 0')
+    if args.match is not None:  # compiled here, so a bad pattern is one sentence before any run, not a traceback
+        if args.any_failure:
+            p.error('use --match or --any-failure, not both')
+        if not args.match:
+            p.error('--match needs a pattern: an empty one matches every output, passing runs too')
+        try:
+            args.match = re.compile(args.match)
+        except re.error as error:
+            p.error(f'--match {args.match!r} is not a valid regular expression: {error}')
     return args, argv[cut + 1:]
 
 

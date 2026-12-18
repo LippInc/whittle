@@ -366,10 +366,22 @@ class HostileTest(CliTest):
 
     def test_usage_errors(self):
         for argv in (['shrink', '--', PY], ['shrink', 'a', 'b', '--', PY], ['diff', 'a', '--', PY], ['check', 'x', '--', PY],
-                     ['check'], ['check', '--runs', '0', '--', PY], ['check', '-j', '0', '--', PY]):
+                     ['check'], ['check', '--runs', '0', '--', PY], ['check', '-j', '0', '--', PY],
+                     ['check', '--timeout', '0', '--', PY], ['check', '--timeout', '-1', '--', PY],
+                     ['check', '--max-runs', '-1', '--', PY]):
             code, out = whittle(*argv)
             self.assertEqual(code, 2, (argv, out))
             self.assertCleanExit(out)
+
+    def test_bad_match_patterns_are_one_sentence(self):
+        for pattern, said in (('[', 'is not a valid regular expression'), ('', 'needs a pattern')):
+            code, out = whittle('check', '--match', pattern, '--', PY, '-c', 'pass')
+            self.assertEqual(code, 2, out)
+            self.assertIn(said, out)
+            self.assertCleanExit(out)
+        code, out = whittle('check', '--match', 'x', '--any-failure', '--', PY, '-c', 'pass')
+        self.assertEqual(code, 2, out)
+        self.assertIn('not both', out)
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 """
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -184,6 +185,8 @@ class SignatureTest(unittest.TestCase):
 
 class FingerprintTest(unittest.TestCase):
     def fingerprint(self, code, text='', **options):
+        if options.get('match'):  # parse() hands the runner a compiled pattern
+            options['match'] = re.compile(options['match'])
         args = SimpleNamespace(**dict(dict(jobs=1, timeout=None, match=None, any_failure=False), **options))
         runner = whittle.Runner([sys.executable], args)
         try:

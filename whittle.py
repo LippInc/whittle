@@ -366,7 +366,7 @@ def materialize(slots, chosen, good, bad):
     """The files of one candidate: every changed slot written as GOOD plus the chosen edits (None = absent)."""
     files = {}
     for s, (old, new, whole) in enumerate(slots):
-        mine = sorted((e for e in chosen if e[0] == s), key=lambda e: e[2:4])
+        mine = sorted((e for e in chosen if e[0] == s), key=lambda e: (e[2], e[3], e[5]))  # inserts at one place: in BAD order
         files.update({p: None for p in (old, new) if p})
         if whole and (new if mine else old):  # the side to show exists (not added, not deleted)
             files[new if mine else old] = bad[new] if mine else good[old]

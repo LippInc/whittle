@@ -1,0 +1,58 @@
+"""Run whittle on a real regression, pytest issue #15412, next to what git bisect finds on it.
+
+    python3 tests/real/run_15412.test.py [WORKDIR]
+
+The first run clones pytest into WORKDIR (default: ./pytest-15412, about 20 MB) and makes a virtual environment there
+with pytest's own dependencies (not pytest itself; this needs network and Python 3.10+, which pytest 9 requires).
+Then, inside the clone, it runs:
+
+  1. git bisect between 2eac0d6c (pytest before pull request #14647) and 32e3ddb2 (its merge): the first bad commit.
+  2. whittle on the whole pull request (76 changed spots in 8 files, one file renamed): the lines that cause it.
+  3. whittle on the commit git bisect named: the same lines from inside that commit.
+
+Both tools use the same failing check, tests/real/check_15412.test.py (the upstream regression test). Later runs
+reuse WORKDIR. Output in docs/real-15412.txt was made by this script.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import venv
+
+HERE = pathlib.Path(__file__).resolve().parent
+WHITTLE, CHECK = HERE.parents[1] / 'whittle.py', HERE / 'check_15412.test.py'
+GOOD, BAD = '2eac0d6cfe0be3d2d49b86c3860ee00f60517813', '32e3ddb2379865c24201f9391086bfefd940b8e8'
+DEPS = ["colorama>=0.4; sys_platform=='win32'", "exceptiongroup>=1; python_version<'3.11'", 'iniconfig>=1.0.1',
+        'packaging>=22', 'pluggy>=1.5,<2', 'pygments>=2.7.2', "tomli>=1; python_version<'3.11'"]
+
+
+def run(*cmd, **kw):
+    print('$', ' '.join(str(c) for c in cmd), flush=True)
+    return subprocess.run([str(c) for c in cmd], **kw)
+
+
+def main():
+    if sys.version_info < (3, 10):
+        sys.exit('pytest 9 needs Python 3.10 or newer for this example (whittle itself runs on 3.9)')
+    work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'pytest-15412').resolve()
+    clone, env = work / 'pytest', work / 'venv'
+    if not clone.exists():
+        run('git', 'clone', '--quiet', 'https://github.com/pytest-dev/pytest', clone, check=True)
+    python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not python.exists():
+        venv.create(env, with_pip=True)
+        run(python, '-m', 'pip', 'install', '--quiet', *DEPS, check=True)
+    os.chdir(clone)
+    run('git', 'bisect', 'start', BAD, GOOD, check=True, stdout=subprocess.DEVNULL)
+    try:
+        run('git', 'bisect', 'run', python, CHECK, stdout=subprocess.DEVNULL)
+        culprit = subprocess.run(['git', 'rev-parse', 'refs/bisect/bad'], capture_output=True, text=True).stdout.strip()
+    finally:
+        run('git', 'bisect', 'reset', '--quiet')
+    run('git', 'show', '--stat', '--format=git bisect: first bad commit %h "%s"', culprit)
+    for good, bad in ((GOOD, BAD), (culprit + '^', culprit)):
+        run(python, WHITTLE, 'diff', good, bad, '--', python, CHECK)
+
+
+if __name__ == '__main__':
+    main()

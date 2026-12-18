@@ -132,16 +132,37 @@ class SignatureTest(unittest.TestCase):
     def test_same_failure_with_different_paths_numbers_and_times(self):
         one = whittle.signature(self.trace())
         two = whittle.signature(self.trace(path='C:\\Users\\x\\AppData\\Local\\Temp\\whittle-9\\123', line=77,
-                                           hex='0xdeadbeef', when='2027-01-02 03:04:05,999'))
+                                           hex='0xdeadbeef', when='2027-01-02T03:04:05.999'))
         self.assertEqual(one, two)
-        self.assertEqual(one, 'ValueError in parse_price')
+        self.assertEqual(one, 'ValueError: bad value at <hex> (N-N-NTN:N:N.N) in parse_price')
+
+    def test_different_message_is_a_different_failure(self):
+        self.assertNotEqual(whittle.signature(self.trace()),
+                            whittle.signature(self.trace().replace('ValueError: bad value', 'ValueError: no value')))
+
+    def test_pytest_traceback_without_function_names(self):
+        # pytest prints no 'File ..., in f' lines, so the message is what tells two TypeErrors apart (pytest #15412)
+        out = ('    def test_rel():\n>       approx([1.0, None], rel=1e-6)\n\nsrc/_pytest/approx.py:452: in __init__\n'
+               'E   TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType\n'
+               'src/_pytest/approx.py:452: TypeError\nFAILED testing/test_x.py::test_rel\n')
+        drift = out.replace('expected value must support abs(...) when relative tolerance is used, got NoneType',
+                            'ApproxScalar.__init__() takes 1 positional argument but 5 were given')
+        self.assertEqual(whittle.signature(out), 'TypeError: expected value must support abs(...) when relative '
+                         'tolerance is used, got NoneType testing/test_x.py::test_rel')
+        self.assertNotEqual(whittle.signature(out), whittle.signature(drift))
+
+    def test_quoted_values_and_module_prefix(self):
+        one = whittle.signature("json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 9 (char 8)\n")
+        two = whittle.signature('json.decoder.JSONDecodeError: Expecting "," delimiter: line 4 column 2 (char 70)\n')
+        self.assertEqual(one, two)
+        self.assertEqual(one, 'JSONDecodeError: Expecting <str> delimiter: line N column N (char N)')
 
     def test_different_innermost_function_is_a_different_failure(self):
         self.assertNotEqual(whittle.signature(self.trace()), whittle.signature(self.trace(func='load')))
 
     def test_javascript_stack_names_the_first_frame(self):
         js = 'TypeError: x is undefined\n    at parsePrice (/app/p.js:3:9)\n    at main (/app/m.js:1:1)\n'
-        self.assertEqual(whittle.signature(js), 'TypeError in parsePrice')
+        self.assertEqual(whittle.signature(js), 'TypeError: x is undefined in parsePrice')
 
     def test_failed_tests_are_part_of_it(self):
         out = 'FAILED tests/test_a.py::test_one - AssertionError\nFAILED tests/test_b.py::test_two\n'
@@ -157,6 +178,8 @@ class SignatureTest(unittest.TestCase):
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
+        self.assertEqual(whittle.mask("can't read 'x' or \"y\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("['git', '-C']"), "[<str>, <str>]")
 
 
 class FingerprintTest(unittest.TestCase):
@@ -171,7 +194,7 @@ class FingerprintTest(unittest.TestCase):
     def test_kinds(self):
         self.assertEqual(self.fingerprint(0), 'pass')
         self.assertEqual(self.fingerprint(None), 'timeout')
-        self.assertEqual(self.fingerprint(1, 'ValueError: x\n'), 'exit 1: ValueError')
+        self.assertEqual(self.fingerprint(1, 'ValueError: x\r\n'), 'exit 1: ValueError: x')  # \r: Windows output
         self.assertEqual(self.fingerprint(-11, ''), 'signal 11: (no output)')
 
     def test_any_failure_and_match(self):
@@ -182,32 +205,37 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual(self.fingerprint(1, 'other', match='segfault'), 'no match')
 
 
+def joined(groups):
+    """blocks() groups lines; joined back into text they are easy to read in a test."""
+    return [([b''.join(units)], removable) for units, removable in groups]
+
+
 class BlocksTest(unittest.TestCase):
     def test_json_blocks_keep_their_closers(self):
         data = b'{\n  "a": {\n    "x": 1\n  },\n  "b": [\n    2\n  ]\n}\n'
-        self.assertEqual(whittle.blocks(data, 2), [([b'{\n'], False), ([b'  "a": {\n    "x": 1\n  },\n'], True),
+        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 2)), [([b'{\n'], False), ([b'  "a": {\n    "x": 1\n  },\n'], True),
                                                    ([b'  "b": [\n    2\n  ]\n'], True), ([b'}\n'], False)])
-        self.assertEqual(whittle.blocks(data, 0), [([data], True)])
+        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [([data], True)])
 
     def test_python_definitions(self):
         data = b'import os\n\ndef f():\n    return 1\n\ndef g():\n    pass\n'
-        groups = whittle.blocks(data, 0)
+        groups = joined(whittle.blocks(data.splitlines(True), 0))
         self.assertEqual([g[0][0] for g in groups], [b'import os\n\n', b'def f():\n    return 1\n\n',
                                                       b'def g():\n    pass\n'])
         self.assertEqual(b''.join(g[0][0] for g in groups), data)
 
     def test_else_stays_with_its_if(self):
         data = b'if (a) {\n  x();\n} else {\n  y();\n}\nz();\n'
-        self.assertEqual(whittle.blocks(data, 0), [([b'if (a) {\n  x();\n} else {\n  y();\n}\n'], True), ([b'z();\n'], False)])
+        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [([b'if (a) {\n  x();\n} else {\n  y();\n}\n'], True), ([b'z();\n'], False)])
 
     def test_yaml_list_items(self):
         data = b'items:\n  - name: a\n    price: 1\n  - name: b\n'
-        self.assertEqual(whittle.blocks(data, 2), [([b'items:\n'], False), ([b'  - name: a\n    price: 1\n'], True),
+        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 2)), [([b'items:\n'], False), ([b'  - name: a\n    price: 1\n'], True),
                                                    ([b'  - name: b\n'], False)])
 
     def test_crlf_and_no_final_newline_are_kept_byte_exact(self):
         data = b'a:\r\n  b\r\nc'
-        self.assertEqual(b''.join(g[0][0] for g in whittle.blocks(data, 0)), data)
+        self.assertEqual(b''.join(g[0][0] for g in joined(whittle.blocks(data.splitlines(True), 0))), data)
 
 
 class DiffPlanTest(unittest.TestCase):
@@ -236,19 +264,29 @@ class DiffPlanTest(unittest.TestCase):
         self.assertEqual(whittle.materialize(slots, line, self.GOOD, self.BAD)['old.py'], b'x\ny\nZ\nw\n')
 
     def test_refine_splits_blocks_into_lines(self):
-        self.assertEqual(whittle.refine((0, 'lines', 2, 4, (b'A\n', b'B\n'))),
-                         [(0, 'lines', 2, 3, (b'A\n',)), (0, 'lines', 3, 4, (b'B\n',))])
-        self.assertEqual(whittle.refine((0, 'lines', 2, 3, (b'A\n', b'B\n'))),
-                         [(0, 'lines', 2, 3, ()), (0, 'lines', 3, 3, (b'A\n',)), (0, 'lines', 3, 3, (b'B\n',))])
-        single = (0, 'lines', 5, 6, (b'C\n',))
+        self.assertEqual(whittle.refine((0, 'lines', 2, 4, (b'A\n', b'B\n'), 9)),
+                         [(0, 'lines', 2, 3, (b'A\n',), 9), (0, 'lines', 3, 4, (b'B\n',), 10)])
+        self.assertEqual(whittle.refine((0, 'lines', 2, 3, (b'A\n', b'B\n'), 9)),
+                         [(0, 'lines', 2, 3, (), 9), (0, 'lines', 3, 3, (b'A\n',), 9), (0, 'lines', 3, 3, (b'B\n',), 10)])
+        single = (0, 'lines', 5, 6, (b'C\n',), 7)
         self.assertEqual(whittle.refine(single), [single])
 
     def test_describe(self):
         slots, edits = self.edits()
-        text = '\n'.join(whittle.describe(e, slots, self.GOOD) for e in edits)
-        for expected in ['a.py:2\n    - 2\n    + TWO', 'old.py -> new.py (renamed)', 'img.bin: binary content changed',
-                         'added.txt: added', 'gone.txt: deleted']:
+        text = ''.join(whittle.describe(e, slots, self.GOOD) for e in edits)
+        for expected in ['  a.py:2\n    - 2\n    + TWO\n', '  old.py -> new.py (renamed)\n', '  img.bin: binary content changed\n',
+                         '  added.txt: added\n', '  gone.txt: deleted\n']:
             self.assertIn(expected, text)
+
+    def test_neighbouring_lines_read_as_one_hunk(self):
+        good, bad = {'f.py': b'a\nb\nc\nd\n'}, {'f.py': b'a\nnew\nB\nC\nd\n'}  # in BAD: line 2 put in, 3-4 changed
+        slots, groups = whittle.plan(good, bad)
+        edits = [line for edit in groups[0] for line in whittle.refine(edit)]
+        shown = ''.join(whittle.describe(e, slots, good, before) for before, e in zip([None] + edits, edits))
+        self.assertEqual(shown.count('f.py:'), 1, shown)
+        self.assertTrue(shown.startswith('  f.py:2\n'), shown)  # where it is in BAD
+        lone = whittle.describe(edits[-1], slots, good)
+        self.assertTrue(lone.startswith('  f.py:4\n'), lone)
 
 
 class InputTest(unittest.TestCase):

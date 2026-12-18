@@ -21,13 +21,14 @@ import argparse, contextlib, difflib, io, os, pathlib, re, shutil, signal
 import subprocess, sys, tarfile, tempfile, threading, time, concurrent.futures
 
 NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
-EXCEPTION = re.compile(r'\b([A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault))\b')
+NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # an exception, and the line that says what it is:
+EXCEPTION, SAID = re.compile(rf'\b{NAME}\b'), re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # E: pytest
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
-VOLATILE = [(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'), (r'0x[0-9a-f]+', '<hex>'),  # in this order:
-            (r'\d{4}-\d\d-\d\d[T ][\d:.,]+', '<time>'), (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'), (r'\d+', 'N')]
+VOLATILE = [(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'), (r'0x[0-9a-f]+', '<hex>'),  # in this order
+            (r'\B(\'[^\'\n]*\'|"[^"\n]*")\B', '<str>'), (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'), (r'\d+', 'N')]
 
 
 class Stop(Exception):
@@ -35,21 +36,26 @@ class Stop(Exception):
 
 
 def mask(text):
-    """Blank out what changes from run to run (paths, temp folders included, ids, times, addresses, numbers)."""
+    """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
+    included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value."""
     for pattern, placeholder in VOLATILE:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     return text
 
 
 def signature(text):
-    """Name a failure by what survives any change to the input: exception type, innermost function, failed tests.
+    """Name a failure by what survives any change to the input: the exception and its message (masked), the
+    innermost function, the failed tests.
 
     Without this, plain delta debugging drifts: shrinking a crash in a JSON parser happily ends at an empty file,
-    which also exits 1, but with a syntax error, a different and much easier bug. Programs that print none of these
-    get their last error-looking line instead, masked, so a path or a number in it cannot split one failure in two.
+    which also exits 1, but with a syntax error, a different and much easier bug. The message matters where no
+    function is printed (pytest's tracebacks): there "TypeError" alone let a diff drift from the real check to
+    `__init__() takes 1 positional argument` (measured on pytest #15412). Programs that print none of these get
+    their last error-looking line instead, masked, so a path or a number in it cannot split one failure in two.
     """
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
-    parts = EXCEPTION.findall(text)[-1:] + ['in ' + f for f in frames] + sorted(set(FAILED_TEST.findall(text)))
+    kind = [f'{name}: {mask(said)[:120]}' for name, said in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:]
+    parts = kind + ['in ' + f for f in frames] + sorted(set(FAILED_TEST.findall(text)))
     lines = [line.strip() for line in mask(text).splitlines() if line.strip()] or ['(no output)']
     return ' '.join(parts) or next((line for line in reversed(lines) if ERRORISH.search(line)), lines[-1])[:200]
 
@@ -196,8 +202,7 @@ def trust(runner, args, what, attempt, candidate):
     if len(outcomes) > 1:
         raise SystemExit(f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
                          'see `whittle check` for how often each happens, or use --match or --any-failure')
-    if runner.timeout is None:  # later runs get 3x the slowest of these runs, plus a second
-        runner.timeout = 3 * max(s for _, s in results) + 1
+    runner.timeout = runner.timeout or 3 * max(s for _, s in results) + 1  # later runs: 3x the slowest, plus 1 s
     return outcomes.pop()
 
 
@@ -222,29 +227,38 @@ def stage(runner, files, seed=None):
 
 
 def indent(line):
+    """How far a line is indented; None for a blank line, which belongs to whatever block surrounds it."""
     return len(line) - len(line.lstrip()) if line.strip() else None
 
 
-def blocks(data, level):
-    """Groups where each multi-line block at this indentation level is one removable piece.
+def blocks(units, level, line=lambda unit: unit):
+    """Groups of `units` (lines, or diff edits with `line` giving each one's line) where each multi-line block at
+    this indentation level is one removable piece.
 
     Grammar-free hierarchical delta debugging: a block is a line, every deeper-indented line after it, and a closing
     line at its own indent that starts with ) ] or } (JSON, C and JS close that way; Python and YAML do not; so
     `} else {` keeps an if and its else together). Removing
     a block removes its whole subtree, so a 300-line function or JSON object goes in one step and the input stays
     well-formed far more often than when lines are cut at random. Works on any indented text, no parser needed.
-    Single lines are left to the line pass.
+    Single lines are left to the line pass. Diffs use it too, so an added `if` and its body can go in one step
+    (without it, pytest #15412 kept `if ...:` `raise TypeError(` `)` skeletons: each line alone was needed).
     """
-    lines, groups, i = data.splitlines(keepends=True), [], 0
+    lines, groups, i = [line(unit) for unit in units], [], 0
     while i < len(lines):
         j = i + 1
         if indent(lines[i]) == level and lines[i].lstrip()[:1] not in b')]}':
             while j < len(lines) and (indent(lines[j]) is None or indent(lines[j]) > level
                                       or indent(lines[j]) == level and lines[j].lstrip()[:1] in b')]}'):
                 j += 1
-        groups.append(([b''.join(lines[i:j])], j - i > 1))
+        groups.append((units[i:j], j - i > 1))
         i = j
     return groups
+
+
+def nested(units, line=lambda unit: unit):
+    """One round per indentation level found in `units`, shallow to deep: the block rounds of shrink and diff."""
+    levels = sorted({indent(line(unit)) for unit in units} - {None})
+    return [lambda kept, level=level: blocks(kept, level, line) for level in levels]
 
 
 def shrink(args, runner):
@@ -257,11 +271,10 @@ def shrink(args, runner):
     attempt = lambda data: runner.run(os.path.join(stage(runner, {name: data}), name))
     target = trust(runner, args, args.inputs[0], attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
-    out = pathlib.Path(args.output or '{0}.min{1}'.format(*os.path.splitext(args.inputs[0])))
-    levels = sorted({indent(line) for line in original.splitlines()} - {None})
-    rounds = [lambda kept, level=level: blocks(b''.join(kept), level) for level in levels]
-    rounds += [lambda kept, p=p: each(re.findall(p, b''.join(kept))) for p in (rb'.*\n|.+', rb'\w+|\s+|[^\w\s]')]
-    data = b''.join(reduce(runner, rounds, [original], lambda kept: attempt(b''.join(kept))[0] == target,
+    out = pathlib.Path('{0}.min{1}'.format(*os.path.splitext(args.inputs[0])))  # crash.json -> crash.min.json
+    rounds = nested(original.splitlines(True)) + [each]  # blocks by indentation, then lines, then tokens
+    rounds += [lambda kept: each(re.findall(rb'\w+|\s+|[^\w\s]', b''.join(kept)))]
+    data = b''.join(reduce(runner, rounds, original.splitlines(True), lambda kept: attempt(b''.join(kept))[0] == target,
                            lambda kept: out.write_bytes(b''.join(kept))))
     out.write_bytes(data)
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
@@ -291,18 +304,16 @@ def load(spec, name=None):
         return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 
 
-def is_text(data):
-    return data is not None and b'\0' not in data[:8192]
-
-
 def plan(good, bad):
     """Slots (one per changed file: old path, new path, whole-file?) and the edits of each slot.
 
     Text files get one edit per changed block of lines; added, deleted and binary files get one whole-file edit.
     A deleted and an added text file that are at least 50 % alike are a rename (git's own rule): one 'move' edit
     plus line edits against the old content, so the culprit lines can be found without dragging in the rename and
-    every import that follows it. An edit is (slot, kind, first line, end line, new lines), in GOOD's numbering.
+    every import that follows it. An edit is (slot, kind, first line, end line, new lines, where the new lines start
+    in BAD): positions count from 0 in GOOD's file, except the last, which is only for showing the answer.
     """
+    is_text = lambda data: data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
     gone = [p for p in sorted(good) if p not in bad]
     pairs = [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
     for path in sorted(set(bad) - set(good)):
@@ -316,31 +327,30 @@ def plan(good, bad):
 
     def edits(s, old, new, whole):
         if whole:
-            return [(s, 'whole', 0, 0, ())]
+            return [(s, 'whole', 0, 0, (), 0)]
         before, after = good[old].splitlines(True), bad[new].splitlines(True)
         ops = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-        return [(s, 'move', 0, 0, ())] * (old != new) + [
-            (s, 'lines', i1, i2, tuple(after[j1:j2])) for tag, i1, i2, j1, j2 in ops if tag != 'equal']
+        return [(s, 'move', 0, 0, (), 0)] * (old != new) + [
+            (s, 'lines', i1, i2, tuple(after[j1:j2]), j1) for tag, i1, i2, j1, j2 in ops if tag != 'equal']
     return slots, [edits(s, *slot) for s, slot in enumerate(slots)]
 
 
 def refine(edit):
-    """Split a block edit into single-line edits, so the answer is 1-minimal line by line (the 5 lines that matter,
-    not the 28-line block around them). Equal-sized blocks pair old and new line by line; others delete and insert."""
-    s, kind, i1, i2, new = edit
+    """Split a block edit into single-line edits, so the answer is 1-minimal line by line (pytest #15412: the 15 lines
+    of one new method, out of a 186-line commit). Equal-sized blocks pair old and new line by line; others delete
+    and insert. Each piece keeps its line's place in BAD, for showing the answer."""
+    s, kind, i1, i2, new, at = edit
     if kind != 'lines' or len(new) + i2 - i1 <= 2 and len(new) == i2 - i1:
         return [edit]
     if len(new) == i2 - i1:
-        return [(s, kind, i1 + k, i1 + k + 1, (line,)) for k, line in enumerate(new)]
-    return [(s, kind, j, j + 1, ()) for j in range(i1, i2)] + [(s, kind, i2, i2, (line,)) for line in new]
+        return [(s, kind, i1 + k, i1 + k + 1, (line,), at + k) for k, line in enumerate(new)]
+    gone = [(s, kind, j, j + 1, (), at) for j in range(i1, i2)]
+    return gone + [(s, kind, i2, i2, (line,), at + k) for k, line in enumerate(new)]
 
 
 def coarse(partition):
     """A diff round whose groups are the parts of `partition` (a file's edits, or one block's), as far as kept."""
-    def regroup(kept):
-        kept = set(kept)
-        return [(part, True) for part in ([edit for edit in p if edit in kept] for p in partition) if part]
-    return regroup
+    return lambda kept: [(part, True) for part in ([edit for edit in p if edit in kept] for p in partition) if part]
 
 
 def materialize(slots, chosen, good, bad):
@@ -353,21 +363,23 @@ def materialize(slots, chosen, good, bad):
             files[new if mine else old] = bad[new] if mine else good[old]
         elif not whole:
             lines, out, pos = good[old].splitlines(True), [], 0
-            for _, kind, i1, i2, added in (e for e in mine if e[1] == 'lines'):
+            for _, kind, i1, i2, added, _ in (e for e in mine if e[1] == 'lines'):
                 out, pos = out + lines[pos:i1] + list(added), max(pos, i2)
             files[new if any(e[1] == 'move' for e in mine) else old] = b''.join(out + lines[pos:])
     return files
 
 
-def describe(edit, slots, good):
-    """One edit as a person reads a diff: where, what went, what came."""
-    s, kind, i1, i2, new = edit
+def describe(edit, slots, good, before=None):
+    """One edit as a person reads a diff: where in BAD, what went, what came. An edit that goes on where `before`
+    (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
+    s, kind, i1, i2, new, at = edit
     old, path, _ = slots[s]
     if kind != 'lines':
-        return f'{old} -> {path} (renamed)' if kind == 'move' else f'{path or old}: ' + (
-            'added' if not old else 'deleted' if not path else 'binary content changed')
+        return f'  {old} -> {path} (renamed)\n' if kind == 'move' else f'  {path or old}: ' + (
+            'added' if not old else 'deleted' if not path else 'binary content changed') + '\n'
     text = lambda lines, sign: ''.join(f'    {sign} {line.decode("utf-8", "replace").rstrip()}\n' for line in lines)
-    return f'{path}:{i1 + 1}\n' + text(good[old].splitlines(True)[i1:i2], '-') + text(new, '+').rstrip()
+    where = '' if before and before[:2] == (s, kind) and before[3] == i1 else f'  {path}:{at + 1}\n'
+    return where + text(good[old].splitlines(True)[i1:i2], '-') + text(new, '+')
 
 
 def read_env(path):
@@ -383,7 +395,7 @@ def diff(args, runner):
     if args.env:
         good, bad = read_env(args.inputs[0]), read_env(args.inputs[1])
         edits, base = [k for k in sorted(set(good) | set(bad)) if good.get(k) != bad.get(k)], {**os.environ, **good}
-        rounds, show = [each], lambda k: f'{k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}'
+        rounds, show = [each], lambda k, _: f'  {k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}\n'
         attempt = lambda keys: runner.run(env={k: v for k, v in {**base, **{k: bad.get(k) for k in keys}}.items()
                                                if v is not None})
     else:
@@ -391,8 +403,9 @@ def diff(args, runner):
         good, bad = load(args.inputs[0], single), load(args.inputs[1])
         slots, groups = plan(good, bad)
         by_file = [[line for e in group for line in refine(e)] for group in groups]
-        rounds = [coarse(by_file), coarse([refine(e) for group in groups for e in group]), each]
-        edits, show = [e for part in by_file for e in part], lambda e: describe(e, slots, good)
+        edits, show = [e for part in by_file for e in part], lambda e, before: describe(e, slots, good, before)
+        rounds = [coarse(by_file), coarse([refine(e) for group in groups for e in group])]  # files, hunks, then
+        rounds += [*nested(edits, lambda e: (e[4] or [b''])[0]), each]  # blocks of the lines put in, then lines
 
         def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
             folder = stage(runner, materialize(slots, chosen, good, bad), good)
@@ -404,7 +417,7 @@ def diff(args, runner):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it')
     found = reduce(runner, rounds, edits, lambda chosen: attempt(chosen)[0] == target, lambda chosen: None)
     print(f'{len(found)} of {len(edits)} changes cause it ({len(runner.runs)} runs):')
-    print('\n'.join('  ' + show(e) for e in found))
+    print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     yes = sum(fp == target for fp, _ in runner.repeat(attempt, found))
     back = sum(fp == target for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
     print(f'verified: GOOD + these fails as the target {yes}/{args.runs}; BAD - these fails that way {back}/{args.runs}'
@@ -433,7 +446,6 @@ def parse(argv):
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
     p.add_argument('--max-runs', type=int, help='stop after this many runs and report the best so far')
-    p.add_argument('-o', '--output', help='shrink: where to write the result (default FILE.min.EXT)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
     args, takes = p.parse_intermixed_args(argv[:cut]), {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}

@@ -72,7 +72,7 @@ class ShrinkTest(CliTest):
         path = self.write('prices.json', price_list())
         code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn('target: exit 1: ValueError in parse_price', out)
+        self.assertRegex(out, r'target: exit 1: ValueError: .+ in parse_price')
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         result = read(os.path.join(self.dir, 'prices.min.json'))
         self.assertLess(len(result), 60)
@@ -86,32 +86,29 @@ class ShrinkTest(CliTest):
         subprocess.run([PY, fixture('make_mailbox.test.py'), path, '200'], check=True)
         code, out = whittle('shrink', path, '--', PY, fixture('mailstats.test.py'), '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn('target: exit 1: IndexError in startswith_fws', out)
+        self.assertRegex(out, r'target: exit 1: IndexError: .+ in startswith_fws')
         result = read(os.path.join(self.dir, 'list.min.mbox'))
         self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
         self.assertLess(len(result), 120)
-        code, out = whittle('shrink', path, '--any-failure', '-o', os.path.join(self.dir, 'any.mbox'), '--',
-                            PY, fixture('mailstats.test.py'), '{}')
-        self.assertEqual(read(os.path.join(self.dir, 'any.mbox')), b'')  # an empty archive: ZeroDivisionError
+        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.test.py'), '{}')
+        self.assertEqual(read(os.path.join(self.dir, 'list.min.mbox')), b'')  # an empty archive: ZeroDivisionError
 
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())
-        code, out = whittle('shrink', path, '--any-failure', '-o', os.path.join(self.dir, 'drift.json'), '--',
-                            PY, fixture('price.test.py'), '{}')
+        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('price.test.py'), '{}')
         self.assertEqual(code, 0, out)
-        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'drift.json')],
+        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.min.json')],
                                capture_output=True, text=True)
         self.assertNotEqual(crash.returncode, 0)
         self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
 
     def test_same_answer_with_one_or_four_jobs(self):
-        path = self.write('prices.json', price_list(items=12, bad_at=7))
         results = []
         for jobs in ('1', '4'):
-            out_path = os.path.join(self.dir, f'j{jobs}.json')
-            code, out = whittle('shrink', path, '-j', jobs, '-o', out_path, '--', PY, fixture('price.test.py'), '{}')
+            path = self.write(f'j{jobs}.json', price_list(items=12, bad_at=7))
+            code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.test.py'), '{}')
             self.assertEqual(code, 0, out)
-            results.append(read(out_path))
+            results.append(read(os.path.join(self.dir, f'j{jobs}.min.json')))
         self.assertEqual(results[0], results[1])
 
     def test_raw_bytes_survive_byte_exact(self):
@@ -151,7 +148,7 @@ class ShrinkTest(CliTest):
     def test_output_flood_reads_only_the_tail(self):
         start = time.monotonic()
         code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.test.py'))
-        self.assertIn('2x  exit 1: RuntimeError in explode', out)
+        self.assertIn('2x  exit 1: RuntimeError: after the flood in explode', out)
         self.assertLess(time.monotonic() - start, 30)
 
 
@@ -167,6 +164,22 @@ class DiffTest(CliTest):
         self.assertIn('bad.toml:8\n    - key7 = 7\n    + key7 = -7', out)
         self.assertIn('BAD - these fails that way 0/3\nso reverting just these fixes it', out)
 
+    def test_diff_drops_a_whole_added_if_block(self):
+        # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
+        # `if not isinstance(...)`, `raise TypeError(` and `)` each look needed (any one alone breaks the code);
+        # the block rounds remove the whole first `if` at once.
+        good = self.write('good.py', 'def check(x, limit=None):\n    return x\n\n\nprint(check(5, 3))\n')
+        body = ('    if limit is not None:\n        if not isinstance(limit, int):\n            raise TypeError(\n'
+                '                "limit must be an int"\n            )\n        if x > limit:\n'
+                '            raise ValueError(\n                f"{x} is over the limit"\n            )\n')
+        bad = self.write('bad.py', 'def check(x, limit=None):\n' + body + '    return x\n\n\nprint(check(5, 3))\n')
+        code, out = whittle('diff', good, bad, '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: ValueError: N is over the limit in check', out)
+        self.assertIn('4 of 9 changes cause it', out)
+        self.assertNotIn('TypeError', out)
+        self.assertEqual(out.count('bad.py:'), 1, out)  # one hunk: the lines go in at one place
+
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
         self.write('good/pkg/util.py', util)
@@ -180,9 +193,9 @@ class DiffTest(CliTest):
         self.write('bad/README.txt', 'version 2\n')
         code, out = whittle('diff', 'good', 'bad', '--', PY, 'main.py', cwd=self.dir)
         self.assertEqual(code, 0, out)
-        self.assertIn('target: exit 1: TypeError in <module>', out)
+        self.assertRegex(out, r'target: exit 1: TypeError: .+ in <module>')
         self.assertIn('pkg/helpers.py:11\n    -     return x + 3\n    +     return x + 3 if x else None', out)
-        self.assertIn('main.py:2', out)
+        self.assertIn('    + print(f3(0) + 1)\n', out)  # the call that passes 0, shown in main.py's one hunk
         self.assertNotIn('README', out)
         self.assertNotIn('# one', out)
         self.assertIn('so reverting just these fixes it', out)
@@ -231,7 +244,7 @@ class CheckTest(CliTest):
         counter = os.path.join(self.dir, 'count')
         code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
         self.assertEqual(code, 1, out)
-        for line in ('2x  pass', '2x  exit 1: KeyError in <module>', '2x  exit 1: TimeoutError in <module>'):
+        for line in ('2x  pass', '2x  exit 1: KeyError: <str> in <module>', '2x  exit 1: TimeoutError: upstream slow in <module>'):
             self.assertIn(line, out)
 
     def test_check_of_a_stable_command(self):

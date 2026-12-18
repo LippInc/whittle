@@ -1,6 +1,6 @@
 """Fixture: writes a synthetic mailing-list archive (mbox) with two real CPython email bugs planted in it.
 
-Usage: make_mailbox.test.py OUT.mbox [MESSAGES]   (default 1000 messages, about 1.4 MB; the same bytes every time)
+Usage: make_mailbox.test.py OUT.mbox [MESSAGES]   (default 1000 messages, 1,163,446 bytes; the same bytes every time)
 
 Everyone in it is made up (userNNN at example domains): a real archive would republish real people's mail.
 Planted, each in one message among hundreds of ordinary ones:

@@ -44,7 +44,7 @@ A test that fails only sometimes. `check` runs it and lists every way it ended, 
 
 <!-- run check -->
 ```
-$ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.test.py counter.txt
+$ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
     4x  exit 1: TimeoutError: upstream slow in <module>  (0.17-0.24 s)
     4x  pass  (0.05-0.12 s)
     4x  exit 1: KeyError: <str> in <module>  (0.14-0.20 s)
@@ -54,7 +54,7 @@ $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.test.py cou
 
 ## Three real failures
 
-**A regression in pytest** (above). The full run, `python3 tests/real/run_15412.test.py`, clones pytest, runs
+**A regression in pytest** (above). The full run, `python3 tests/real/run_15412.py`, clones pytest, runs
 `git bisect` and then whittle three times: on the whole pull request, on the commit bisect named, and on that commit
 with the check you would write for a shrinker, a grep for the error message (`--match`). The grep ends at the message
 string alone: inserted by itself that line is an `IndentationError`, and Python's traceback prints it, message and
@@ -148,21 +148,21 @@ Every one of these ends in one sentence (or the usage), never a traceback:
 
 <!-- run bad -->
 ```
-$ python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.test.py {}
+$ python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.py {}
 whittle: No such file or directory: missing.json
 [0.1 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
 [0.2 s, exit 1]
-$ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.test.py counter.txt
+$ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: <str> in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
 [0.2 s, exit 1]
-$ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.test.py {}
+$ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
 target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (BAD fails this way 3/3; GOOD: exit 1: ValueError: could not convert string to float: <str> in parse_price)
 whittle: GOOD fails the same way too, so the difference is not what causes it
 [0.3 s, exit 1]
-$ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.test.py {}
+$ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 [0.1 s, exit 1]
 $ python3 whittle.py check -- no-such-program
@@ -205,7 +205,7 @@ TODO before submission: written by the team at the code walk-through (rule R7).
 
 The suite runs with the standard library only. The real-world scripts in `tests/real/` need git and network.
 The files in `tests/fixtures/` are the small broken programs the examples run against, not tests.
-Every output in this README is regenerated from the current code by `python3 tests/real/readme_runs.test.py`, which
+Every output in this README is regenerated from the current code by `python3 tests/real/readme_runs.py`, which
 also fails if a number in the text was not printed by one of those runs.
 
 <!-- run tests -->

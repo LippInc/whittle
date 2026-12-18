@@ -83,7 +83,7 @@ class ShrinkTest(CliTest):
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
         minified = self.write('prices.min.json', 'a real minified file, which whittle must never overwrite')
-        code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
+        code, out = whittle('shrink', path, '--', PY, fixture('price.py'), '{}')
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: ValueError: .+ in parse_price')
         self.assertIn('verified: fails as the target in 3/3 runs', out)
@@ -91,27 +91,27 @@ class ShrinkTest(CliTest):
         self.assertEqual(result, b'{"items":[{"price":""}]}')  # a dangling comma never blocks the last item's removal
         json.loads(result)  # the default fingerprint keeps the JSON valid: only then does parse_price crash
         self.assertEqual(read(minified), b'a real minified file, which whittle must never overwrite')
-        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.whittled.json')],
+        crash = subprocess.run([PY, fixture('price.py'), os.path.join(self.dir, 'prices.whittled.json')],
                                capture_output=True, text=True)
         self.assertIn('in parse_price', crash.stderr)
 
     def test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts(self):
         path = os.path.join(self.dir, 'list.mbox')
-        subprocess.run([PY, fixture('make_mailbox.test.py'), path, '200'], check=True)
-        code, out = whittle('shrink', path, '--', PY, fixture('mailstats.test.py'), '{}')
+        subprocess.run([PY, fixture('make_mailbox.py'), path, '200'], check=True)
+        code, out = whittle('shrink', path, '--', PY, fixture('mailstats.py'), '{}')
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: IndexError: .+ in startswith_fws')
         result = read(os.path.join(self.dir, 'list.whittled.mbox'))
         self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
         self.assertLess(len(result), 120)
-        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.test.py'), '{}')
+        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.py'), '{}')
         self.assertEqual(read(os.path.join(self.dir, 'list.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
 
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())
-        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('price.test.py'), '{}')
+        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('price.py'), '{}')
         self.assertEqual(code, 0, out)
-        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.whittled.json')],
+        crash = subprocess.run([PY, fixture('price.py'), os.path.join(self.dir, 'prices.whittled.json')],
                                capture_output=True, text=True)
         self.assertNotEqual(crash.returncode, 0)
         self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
@@ -120,7 +120,7 @@ class ShrinkTest(CliTest):
         results = []
         for jobs in ('1', '4'):
             path = self.write(f'j{jobs}.json', price_list(items=12, bad_at=7))
-            code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.test.py'), '{}')
+            code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.py'), '{}')
             self.assertEqual(code, 0, out)
             results.append(read(os.path.join(self.dir, f'j{jobs}.whittled.json')))
         self.assertEqual(results[0], results[1])
@@ -135,13 +135,13 @@ class ShrinkTest(CliTest):
         self.assertIn(b'(1,)', read(os.path.join(self.dir, 'values.whittled.py')))
 
     def test_nothing_to_remove_reads_100_percent(self):
-        code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.test.py'), '{}', 'BOOM')
+        code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
 
     def test_raw_bytes_survive_byte_exact(self):
         filler = b''.join(b'line %d \xe9t\xe9\r\n' % i for i in range(30))  # Latin-1: invalid UTF-8 on purpose
         path = self.write('raw.bin', filler + b'\x00\xff\xfe BOOM\r\n' + filler)
-        code, out = whittle('shrink', path, '--', PY, fixture('contains.test.py'), '{}', r'\xff\xfe', 'BOOM', r'\r\n')
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', r'\xff\xfe', 'BOOM', r'\r\n')
         self.assertEqual(code, 0, out)
         result = read(os.path.join(self.dir, 'raw.whittled.bin'))
         for needle in (b'\xff\xfe', b'BOOM', b'\r\n'):
@@ -157,7 +157,7 @@ class ShrinkTest(CliTest):
 
     def test_max_runs_writes_the_best_so_far(self):
         path = self.write('prices.json', price_list(items=60))
-        code, out = whittle('shrink', path, '--max-runs', '40', '-j', '2', '--', PY, fixture('price.test.py'), '{}')
+        code, out = whittle('shrink', path, '--max-runs', '40', '-j', '2', '--', PY, fixture('price.py'), '{}')
         self.assertIn('stopped early', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         result = read(os.path.join(self.dir, 'prices.whittled.json'))
@@ -165,7 +165,7 @@ class ShrinkTest(CliTest):
 
     def test_timeout_is_a_failure_and_kills_the_whole_tree(self):
         path, pids = self.write('in.txt', 'a\nb\nloop\nc\n'), os.path.join(self.dir, 'pid')
-        code, out = whittle('check', '--runs', '2', '--timeout', '3', '--', PY, fixture('hang.test.py'), path, pids)
+        code, out = whittle('check', '--runs', '2', '--timeout', '3', '--', PY, fixture('hang.py'), path, pids)
         self.assertIn('2x  timeout', out)
         time.sleep(0.5)
         children = [int(read(os.path.join(self.dir, name))) for name in os.listdir(self.dir) if name.startswith('pid.')]
@@ -182,7 +182,7 @@ class ShrinkTest(CliTest):
 
     def test_output_flood_reads_only_the_tail(self):
         start = time.monotonic()
-        code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.test.py'))
+        code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.py'))
         self.assertIn('2x  exit 1: RuntimeError: after the flood in explode', out)
         self.assertLess(time.monotonic() - start, 30)
 
@@ -193,7 +193,7 @@ class DiffTest(CliTest):
 
     def test_diff_two_files_finds_the_one_line(self):
         good, bad = self.write('good.toml', self.config(7)), self.write('bad.toml', self.config(-7, key20=200))
-        code, out = whittle('diff', good, bad, '--', PY, fixture('config.test.py'), '{}')
+        code, out = whittle('diff', good, bad, '--', PY, fixture('config.py'), '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('bad.toml:8\n    - key7 = 7\n    + key7 = -7', out)
@@ -258,7 +258,7 @@ class DiffTest(CliTest):
         hook = common + ('GIT_INDEX_FILE=/nonexistent/outer/.git/index.lock\nGIT_AUTHOR_NAME=Ada\nGIT_EDITOR=:\n'
                          'GIT_AUTHOR_DATE=@1766080800 +0000\nGIT_PREFIX=\n')
         good, bad = self.write('terminal.env', common), self.write('hook.env', hook)
-        code, out = whittle('diff', good, bad, '--env', '--', PY, fixture('git_commit.test.py'))
+        code, out = whittle('diff', good, bad, '--env', '--', PY, fixture('git_commit.py'))
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 5 changes cause it', out)
         self.assertIn('GIT_INDEX_FILE: (unset) -> /nonexistent/outer/.git/index.lock', out)
@@ -302,7 +302,7 @@ class DiffTest(CliTest):
 class CheckTest(CliTest):
     def test_check_lists_every_outcome(self):
         counter = os.path.join(self.dir, 'count')
-        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1, out)
         lines = ['2x  exit 1: KeyError: <str> in <module>', '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
         self.assertEqual([out.find(line) for line in lines], sorted(out.find(line) for line in lines), out)  # ties: by name
@@ -325,13 +325,13 @@ class HostileTest(CliTest):
 
     def test_input_that_does_not_fail(self):
         path = self.write('ok.json', price_list(items=3, bad_at=99))
-        code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
+        code, out = whittle('shrink', path, '--', PY, fixture('price.py'), '{}')
         self.assertEqual(code, 1)
         self.assertIn('passes in all 3 runs, so there is nothing to find', out)
         self.assertCleanExit(out)
 
     def test_empty_input(self):
-        code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.test.py'), '{}', 'x')
+        code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.py'), '{}', 'x')
         self.assertEqual(code, 1)
         self.assertIn('passes in all 3 runs, so there is nothing to find', out)
         self.assertCleanExit(out)
@@ -344,21 +344,21 @@ class HostileTest(CliTest):
 
     def test_flaky_input_is_refused(self):
         counter = os.path.join(self.dir, 'count')
-        code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
+        code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1)
         self.assertIn('ends in more than one way', out)
         self.assertCleanExit(out)
 
     def test_good_equal_to_bad(self):
         path = self.write('same.toml', self.config_text())
-        code, out = whittle('diff', path, path, '--', PY, fixture('config.test.py'), '{}')
+        code, out = whittle('diff', path, path, '--', PY, fixture('config.py'), '{}')
         self.assertEqual(code, 1)
         self.assertIn('GOOD fails the same way too', out)
         self.assertCleanExit(out)
 
     def test_good_fails_too(self):
         good, bad = self.write('g.toml', self.config_text()), self.write('b.toml', self.config_text() + 'extra = 1\n')
-        code, out = whittle('diff', good, bad, '--', PY, fixture('config.test.py'), '{}')
+        code, out = whittle('diff', good, bad, '--', PY, fixture('config.py'), '{}')
         self.assertEqual(code, 1)
         self.assertIn('GOOD fails the same way too', out)
         self.assertCleanExit(out)

@@ -1,7 +1,7 @@
 """Fixture: a mailing-list statistics script, the kind of nightly job that dies on one odd message in thousands.
 
-Usage: mailstats.test.py ARCHIVE.mbox. Prints messages per sender domain, the attachment count and the average size.
-It is ordinary code; the crashes come from the standard library's email package (see make_mailbox.test.py), and an
+Usage: mailstats.py ARCHIVE.mbox. Prints messages per sender domain, the attachment count and the average size.
+It is ordinary code; the crashes come from the standard library's email package (see make_mailbox.py), and an
 empty archive crashes it too (ZeroDivisionError), which is the easy failure a reducer can drift to.
 """
 import collections

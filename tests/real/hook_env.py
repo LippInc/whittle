@@ -1,8 +1,8 @@
 """A real failure that only happens in one environment: a test passes in the terminal and fails inside a git hook.
 
-    python3 tests/real/hook_env.test.py
+    python3 tests/real/hook_env.py
 
-tests/fixtures/git_commit.test.py makes its own throwaway repository and commits to it, as many test suites do. Run
+tests/fixtures/git_commit.py makes its own throwaway repository and commits to it, as many test suites do. Run
 from a pre-commit hook under `git commit -a`, it fails, because git exports GIT_INDEX_FILE (and more) to hooks and
 the inner `git add` then writes into the outer commit's index, whose files the inner repository does not have.
 
@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-WHITTLE, TEST = HERE.parents[1] / 'whittle.py', HERE.parent / 'fixtures' / 'git_commit.test.py'
+WHITTLE, TEST = HERE.parents[1] / 'whittle.py', HERE.parent / 'fixtures' / 'git_commit.py'
 
 
 def save_env(path):
@@ -60,7 +60,7 @@ def main():
         outer = subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit',
                                 '-q', '-a', '-m', 'second'], capture_output=True, text=True)
         print('$ git commit -a  (the outer commit, in the scratch repository)\n' + outer.stderr.strip())
-        print('$ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.test.py  (in the hook)')
+        print('$ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)')
         print((work / 'whittle.txt').read_text(encoding='utf-8'), end='')
 
 

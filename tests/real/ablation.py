@@ -1,6 +1,6 @@
 """Measure what each design decision in whittle buys, by running whittle with that one decision undone.
 
-    python3 tests/real/ablation.test.py [PYTEST_WORKDIR]
+    python3 tests/real/ablation.py [PYTEST_WORKDIR]
 
 Each row runs whittle.py in its own process. A variant that undoes a decision imports whittle and replaces one name
 before calling main(), so the code under test is the shipped file; nothing is copied or edited:
@@ -13,7 +13,7 @@ before calling main(), so the code under test is the shipped file; nothing is co
   -j 1              one run at a time: the answer must be identical, only the time changes
 
 Targets: the price list (tests/fixtures), the synthetic mailbox (made here, then removed) and, when PYTEST_WORKDIR
-(default ../pytest-15412, made by run_15412.test.py) exists, the pytest commit that git bisect names. Prints one row
+(default ../pytest-15412, made by run_15412.py) exists, the pytest commit that git bisect names. Prints one row
 per run: what was kept, how many runs it took, the time, and the failure it ended on.
 """
 import os
@@ -54,15 +54,15 @@ def row(target, variant, result):
 
 def main():
     py = sys.executable
-    prices = [str(FIXTURES / 'prices.json'), '--', py, str(FIXTURES / 'price.test.py'), '{}']
+    prices = [str(FIXTURES / 'prices.json'), '--', py, str(FIXTURES / 'price.py'), '{}']
     for variant in ('as shipped', 'no blocks', 'no comma tidy', 'type only'):
         row('prices', variant, whittle(variant, ['shrink'] + prices))
     row('prices', '--any-failure', whittle('', ['shrink', '--any-failure'] + prices))
     row('prices', '-j 1', whittle('', ['shrink', '-j', '1'] + prices))
     mbox = ROOT / 'ablation.mbox'
-    subprocess.run([py, str(FIXTURES / 'make_mailbox.test.py'), str(mbox)], check=True, capture_output=True)
+    subprocess.run([py, str(FIXTURES / 'make_mailbox.py'), str(mbox)], check=True, capture_output=True)
     try:
-        mail = [str(mbox), '--', py, str(FIXTURES / 'mailstats.test.py'), '{}']
+        mail = [str(mbox), '--', py, str(FIXTURES / 'mailstats.py'), '{}']
         for variant in ('as shipped', 'no blocks', 'type only'):
             row('mailbox', variant, whittle(variant, ['shrink'] + mail))
         row('mailbox', '--any-failure', whittle('', ['shrink', '--any-failure'] + mail))
@@ -74,9 +74,9 @@ def main():
     work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT.parent / 'pytest-15412').resolve()
     venv_py = work / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not venv_py.exists():
-        print(f'pytest rows skipped: no {work} (run tests/real/run_15412.test.py first)')
+        print(f'pytest rows skipped: no {work} (run tests/real/run_15412.py first)')
         return 0
-    check = [str(ROOT / 'tests' / 'real' / 'check_15412.test.py')]
+    check = [str(ROOT / 'tests' / 'real' / 'check_15412.py')]
     for variant in ('as shipped', 'no blocks', 'type only'):
         row('pytest', variant, whittle(variant, ['diff', CULPRIT + '^', CULPRIT, '--', str(venv_py)] + check,
                                        cwd=work / 'pytest', python=str(venv_py)))

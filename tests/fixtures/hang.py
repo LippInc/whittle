@@ -1,6 +1,6 @@
 """Fixture: hangs when its input contains the word 'loop', after starting a child that would outlive a naive kill.
 
-Usage: hang.test.py INPUT [PIDFILE]. The child's process id goes to PIDFILE.<this run's pid> (one file per run:
+Usage: hang.py INPUT [PIDFILE]. The child's process id goes to PIDFILE.<this run's pid> (one file per run:
 appends from parallel runs can be lost on Windows), so a test can check that whittle's timeout killed the whole
 process tree and left no orphan behind.
 """

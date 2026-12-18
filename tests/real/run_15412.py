@@ -1,6 +1,6 @@
 """Run whittle on a real regression, pytest issue #15412, next to what git bisect finds on it.
 
-    python3 tests/real/run_15412.test.py [WORKDIR]
+    python3 tests/real/run_15412.py [WORKDIR]
 
 The first run clones pytest into WORKDIR (default: ./pytest-15412, about 20 MB) and makes a virtual environment there
 with pytest's own dependencies (not pytest itself; this needs network and Python 3.10+, which pytest 9 requires).
@@ -13,9 +13,9 @@ Then, inside the clone, it runs:
      prints that line: the words match, the failure is another one.
   4. whittle on the commit git bisect named: the same lines as in 2, from inside that commit.
 
-Both tools use the same failing check, tests/real/check_15412.test.py (the upstream regression test). Later runs
+Both tools use the same failing check, tests/real/check_15412.py (the upstream regression test). Later runs
 reuse WORKDIR. Commands print with short names: `python` is the virtual environment's. Its last output is in
-docs/runs/pytest.txt (made by tests/real/readme_runs.test.py).
+docs/runs/pytest.txt (made by tests/real/readme_runs.py).
 """
 import os
 import pathlib
@@ -25,13 +25,13 @@ import sys
 import venv
 
 HERE = pathlib.Path(__file__).resolve().parent
-WHITTLE, CHECK = HERE.parents[1] / 'whittle.py', HERE / 'check_15412.test.py'
+WHITTLE, CHECK = HERE.parents[1] / 'whittle.py', HERE / 'check_15412.py'
 GOOD, BAD = '2eac0d6cfe0be3d2d49b86c3860ee00f60517813', '32e3ddb2379865c24201f9391086bfefd940b8e8'
 DEPS = ["colorama>=0.4; sys_platform=='win32'", "exceptiongroup>=1; python_version<'3.11'", 'iniconfig>=1.0.1',
         'packaging>=22', 'pluggy>=1.5,<2', 'pygments>=2.7.2', "tomli>=1; python_version<'3.11'"]
 
 
-SHORT = {str(WHITTLE): 'whittle.py', str(CHECK): 'tests/real/check_15412.test.py'}  # long paths, printed short
+SHORT = {str(WHITTLE): 'whittle.py', str(CHECK): 'tests/real/check_15412.py'}  # long paths, printed short
 
 
 def run(*cmd, **kw):

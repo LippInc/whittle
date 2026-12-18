@@ -1,8 +1,8 @@
 """Re-run every command whose output README.md quotes, on the code as it is now, and put the real output back in.
 
-    python3 tests/real/readme_runs.test.py              run every block, rewrite README.md, then check its numbers
-    python3 tests/real/readme_runs.test.py prices hook  run only the named blocks (the others keep their last output)
-    python3 tests/real/readme_runs.test.py --check      run nothing; only check the numbers
+    python3 tests/real/readme_runs.py              run every block, rewrite README.md, then check its numbers
+    python3 tests/real/readme_runs.py prices hook  run only the named blocks (the others keep their last output)
+    python3 tests/real/readme_runs.py --check      run nothing; only check the numbers
 
 A quoted run in README.md sits between `<!-- run NAME -->` and `<!-- end NAME -->`. NAME's commands (RUNS below) run
 from the repository root, one after another, without a shell; the block becomes a code block holding each command
@@ -25,19 +25,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 README, RUNS_DIR = ROOT / 'README.md', ROOT / 'docs' / 'runs'
 RUNS = {
     'tests': ['python3 -m unittest discover -s tests'],
-    'prices': ['python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.test.py {}'],
-    'mailbox': ['python3 tests/fixtures/make_mailbox.test.py list.mbox',
-                'python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.test.py {}',
-                'python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.test.py {}'],
-    'hook': ['python3 tests/real/hook_env.test.py'],
-    'pytest': ['python3 tests/real/run_15412.test.py ../pytest-15412'],
-    'check': ['python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.test.py counter.txt'],
-    'bad': ['python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.test.py {}',
+    'prices': ['python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}'],
+    'mailbox': ['python3 tests/fixtures/make_mailbox.py list.mbox',
+                'python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}',
+                'python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}'],
+    'hook': ['python3 tests/real/hook_env.py'],
+    'pytest': ['python3 tests/real/run_15412.py ../pytest-15412'],
+    'check': ['python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt'],
+    'bad': ['python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.py {}',
             'python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass',
-            'python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.test.py counter.txt',
+            'python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt',
             'python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json '
-            '-- python3 tests/fixtures/price.test.py {}',
-            'python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.test.py {}',
+            '-- python3 tests/fixtures/price.py {}',
+            'python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}',
             'python3 whittle.py check -- no-such-program',
             'python3 whittle.py shrink tests/fixtures/prices.json'],
 }

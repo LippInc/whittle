@@ -14,33 +14,20 @@ One algorithm does all of it: delta debugging (Zeller and Hildebrandt, "Simplify
 Input", 2002). Each mode only turns its input into units and knows how to build a candidate from some of them;
 running, fingerprinting, searching, caching and checking are shared. Standard library only, Python 3.9+.
 
-The file reads top to bottom: running a command and naming its failure, the search, the work folders, the shrink
-mode, the diff modes, then the command line.
+The file reads top to bottom: running a command and naming its failure, the search, the shrink mode, the diff
+modes, then the command line.
 """
-import argparse
-import difflib
-import io
-import os
-import re
-import shutil
-import signal
-import subprocess
-import sys
-import tarfile
-import tempfile
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
+import argparse, contextlib, difflib, io, os, pathlib, re, shutil, signal
+import subprocess, sys, tarfile, tempfile, threading, time, concurrent.futures
 
-TAIL = 65536  # bytes of a run's output we read: enough for any traceback, safe against a program that floods
+NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
 EXCEPTION = re.compile(r'\b([A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault))\b')
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
-VOLATILE = [(re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', re.I), '<uuid>'),
-            (re.compile(r'\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.,\d]*'), '<time>'), (re.compile(r'0x[0-9a-f]+', re.I), '<hex>'),
-            (re.compile(r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+'), '<path>'), (re.compile(r'\d+'), 'N')]
+VOLATILE = [(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'), (r'0x[0-9a-f]+', '<hex>'),  # in this order:
+            (r'\d{4}-\d\d-\d\d[T ][\d:.,]+', '<time>'), (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'), (r'\d+', 'N')]
 
 
 class Stop(Exception):
@@ -48,11 +35,9 @@ class Stop(Exception):
 
 
 def mask(text):
-    """Blank out what changes from run to run (temp paths, ids, times, addresses, numbers) and keep the words."""
-    for form in {tempfile.gettempdir(), tempfile.gettempdir().replace('\\', '/')}:
-        text = text.replace(form, '<tmp>')
+    """Blank out what changes from run to run (paths, temp folders included, ids, times, addresses, numbers)."""
     for pattern, placeholder in VOLATILE:
-        text = pattern.sub(placeholder, text)
+        text = re.sub(pattern, placeholder, text, flags=re.I)
     return text
 
 
@@ -74,10 +59,8 @@ def kill_tree(proc):
     if os.name == 'nt':
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
     else:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # each run leads its own process group (start_new_session)
-        except OSError:
-            pass
+        with contextlib.suppress(OSError):  # each run leads its own process group (start_new_session)
+            os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
 
 
@@ -85,57 +68,59 @@ class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
-    `{}` a candidate file is fed on stdin. Output goes to a temp file of which only the last 64 KB are read.
+    `{}` a candidate file is fed on stdin. Output goes to a temp file of which only the last 64 KB are read (a run
+    that floods the terminal cannot fill memory). Every
+    run is kept in `runs` (list.append is atomic, so worker threads need no lock), which is also the run count.
     """
 
     def __init__(self, cmd, args):
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
-        self.args, self.timeout, self.count, self.live, self.lock = args, args.timeout, 0, set(), threading.Lock()
-        self.pool = ThreadPoolExecutor(args.jobs)
+        self.args, self.timeout, self.runs = args, args.timeout, []
+        self.pool, self.temp = concurrent.futures.ThreadPoolExecutor(args.jobs), tempfile.mkdtemp(prefix='whittle-')
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
-        group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+        env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1')  # a stale .pyc must never hide a candidate's edit
         with tempfile.TemporaryFile() as out, open(arg if feed else os.devnull, 'rb') as stdin:
             start = time.monotonic()
-            try:
-                proc = subprocess.Popen([w.replace('{}', arg or '{}') for w in self.cmd], stdin=stdin, stdout=out,
-                                        stderr=out, cwd=cwd, env=dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1'), **group)
-            except OSError as error:
-                raise SystemExit(f'whittle: cannot run {self.cmd[0]!r}: {error.strerror or error}')
-            with self.lock:
-                self.count += 1
-                self.live.add(proc)
+            proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
+                                    stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
+            self.runs.append(proc)
             try:
                 code = proc.wait(self.timeout)
             except subprocess.TimeoutExpired:
                 kill_tree(proc)
                 code = None
-            with self.lock:
-                self.live.discard(proc)
-            out.seek(max(0, os.fstat(out.fileno()).st_size - TAIL))
+            out.seek(max(0, os.fstat(out.fileno()).st_size - 65536))  # the last 64 KB hold any traceback
             return self.fingerprint(code, out.read().decode('utf-8', 'replace')), time.monotonic() - start
 
     def fingerprint(self, code, text):
-        """pass, timeout, or exit/signal plus the failure's signature; --match and --any-failure replace the last part."""
+        """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part."""
         if self.args.match:
             return 'output matches' if re.search(self.args.match, text) else 'no match'
-        if code is None or code == 0:
-            return 'timeout' if code is None else 'pass'
-        kind = f'signal {-code}' if code < 0 else f'exit {code}'
-        return 'failure' if self.args.any_failure else f'{kind}: {signature(text)}'
+        if code in (None, 0) or self.args.any_failure:
+            return {None: 'timeout', 0: 'pass'}.get(code, 'failure')
+        return f'{"exit" if code > 0 else "signal"} {abs(code)}: {signature(text)}'
+
+    def repeat(self, attempt, candidate):
+        """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
+        return list(self.pool.map(lambda _: attempt(candidate), range(self.args.runs)))
 
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
-        with self.lock:
-            live = list(self.live)
-        for proc in live:
+        for proc in [p for p in self.runs if p.poll() is None]:
             kill_tree(proc)
 
+    def close(self):
+        """Cancel what is queued, kill what still runs, delete the work folders."""
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.stop_all()
+        shutil.rmtree(self.temp, ignore_errors=True)
 
-class Search:
-    """Delta debugging (ddmin) over a list of units, with a cache and parallel runs.
+
+def ddmin(units, fails, runner, on_better):
+    """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
 
     ddmin splits the units into n chunks and tests each chunk, then each complement. The first candidate that still
     fails becomes the new set; when none fails it splits twice as fine, and it stops when no single unit can go, so
@@ -143,130 +128,97 @@ class Search:
     original indices, so the cache knows a subset however ddmin reached it. A round's candidates run in parallel, but
     the winner is always the first failing one in list order: the answer never depends on -j or on timing.
     """
+    cache = {}
 
-    def __init__(self, fails, pool, on_better):
-        self.fails, self.pool, self.on_better, self.cache, self.best = fails, pool, on_better, {}, None
-
-    def first_failing(self, candidates):
-        """Return the first candidate in list order that still fails, running only as many as that takes."""
+    def first_failing(candidates):
+        """The first candidate in list order that fails, running only as many as it takes to know which."""
         while True:
-            for candidate in candidates:
-                if candidate not in self.cache:
-                    break
-                if self.cache[candidate]:
-                    if self.best is None or len(candidate) < len(self.best):
-                        self.best = candidate
-                        self.on_better(candidate)
-                    return candidate
-            else:
-                return None
-            batch = [c for c in dict.fromkeys(candidates) if c not in self.cache][:self.pool._max_workers]
-            self.cache.update(zip(batch, self.pool.map(self.fails, batch)))
+            first = next((c for c in candidates if cache.get(c, True)), None)  # untested, or known to fail
+            if first is None or first in cache:
+                return first
+            if runner.args.max_runs and len(runner.runs) >= runner.args.max_runs:
+                raise Stop
+            batch = [c for c in dict.fromkeys(candidates) if c not in cache][:runner.args.jobs]
+            cache.update(zip(batch, runner.pool.map(fails, batch)))
 
-    def ddmin(self, units):
-        """Return a 1-minimal failing subset of `units` (which must fail as a whole)."""
-        units, n = tuple(units), 2
-        if self.first_failing([()]) is not None:
-            return ()
-        while len(units) >= 2:
-            size = len(units)
-            chunks = [units[i * size // n:(i + 1) * size // n] for i in range(n)]
-            rests = [tuple(u for chunk in chunks[:i] + chunks[i + 1:] for u in chunk) for i in range(n)] if n > 2 else []
-            hit = self.first_failing(chunks + rests)
-            if hit is not None:
-                units, n = hit, 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
-            elif n < size:
-                n = min(2 * n, size)
-            else:
-                break
-        return units
+    units, n = tuple(units), 2
+    while units:  # the empty set goes first in every round: tested once, then answered by the cache
+        size = len(units)
+        chunks = [units[i * size // n:(i + 1) * size // n] for i in range(n)] if size > 1 else []
+        rests = [tuple(u for chunk in chunks[:i] + chunks[i + 1:] for u in chunk) for i in range(n)] if n > 2 else []
+        hit = first_failing([()] + chunks + rests)
+        if hit is not None:
+            on_better(hit)
+            units, n = hit, 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
+        elif n < size:
+            n = min(2 * n, size)
+        else:
+            break
+    return units
 
 
-def reduce(args, runner, rounds, fails_on, save):
-    """Run ddmin once per round. Each round regroups what the last one kept into (group, removable) pairs, finer
-    each time (shrink: blocks, lines, tokens, bytes; diff: files, hunks, lines). Fixed groups are always kept.
-    Every smaller failing candidate is saved at once, so Ctrl-C or --max-runs still leaves the best answer so far."""
-    best = [None]
+def reduce(runner, rounds, kept, fails_on, save):
+    """Run ddmin once per round and return the units kept at the end.
 
-    def better(kept):
-        best[0] = kept
+    Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
+    lines, tokens, bytes; diff: files, blocks, lines); only removable groups can go. Every smaller failing case is
+    saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
+    """
+    def pick(chosen):  # the units of every fixed group and of the chosen (a set) removable ones, in order
+        return [u for i, (units, removable) in enumerate(groups) if not removable or i in chosen for u in units]
+
+    def better(chosen):
+        nonlocal kept
+        kept = pick(set(chosen))
         save(kept)
 
     try:
         for regroup in rounds:
-            groups = regroup(best[0])
-            pick = lambda keep, g=groups: [u for i, (group, removable) in enumerate(g) if not removable or i in keep for u in group]
-            test = lambda keep, pick=pick: budget(runner, args) or fails_on(pick(set(keep)))
-            search = Search(test, runner.pool, lambda keep, pick=pick: better(pick(set(keep))))
-            better(pick(set(search.ddmin(i for i, (_, removable) in enumerate(groups) if removable))))
+            groups = regroup(kept)
+            better(ddmin([i for i, g in enumerate(groups) if g[1]], lambda c: fails_on(pick(set(c))), runner, better))
     except (Stop, KeyboardInterrupt):
         runner.stop_all()
         print('stopped early: reporting the smallest failing case found so far')
-    return best[0]
+    return kept
 
 
-def budget(runner, args):
-    if args.max_runs and runner.count >= args.max_runs:
-        raise Stop
-    return False
-
-
-def table(results):
-    """Print each distinct outcome once: how often, and how long the runs took."""
-    for fp in sorted({fp for fp, _ in results}, key=lambda f: -sum(r[0] == f for r in results)):
-        secs = sorted(s for f, s in results if f == fp)
-        print(f'  {len(secs):3}x  {fp}  ({secs[0]:.2f}-{secs[-1]:.2f} s)')
-
-
-def repeat(runner, args, attempt, candidate):
-    return list(runner.pool.map(lambda _: attempt(candidate), range(args.runs)))
+def each(units):
+    """A round in which every unit is a removable group of its own."""
+    return [([unit], True) for unit in units]
 
 
 def trust(runner, args, what, attempt, candidate):
     """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case."""
-    results = repeat(runner, args, attempt, candidate)
+    results = runner.repeat(attempt, candidate)
     outcomes = {fp for fp, _ in results}
     if outcomes <= {'pass', 'no match'}:
-        raise SystemExit(f'whittle: {what} does not fail ({args.runs}/{args.runs} runs pass), so there is nothing to find')
+        raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find')
     if len(outcomes) > 1:
-        table(results)
-        raise SystemExit(f'whittle: {what} does not fail the same way every time; try `whittle check`, --match or --any-failure')
-    if runner.timeout is None and outcomes != {'timeout'}:  # later runs get 3x the slowest first run, plus a second
+        raise SystemExit(f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
+                         'see `whittle check` for how often each happens, or use --match or --any-failure')
+    if runner.timeout is None:  # later runs get 3x the slowest of these runs, plus a second
         runner.timeout = 3 * max(s for _, s in results) + 1
     return outcomes.pop()
 
 
-class Workspace:
-    """One private temp folder per worker thread, so parallel runs never see each other's candidates.
+def stage(runner, files, seed=None):
+    """Write a candidate's files ({relative path: bytes}, None deletes) into this worker thread's own folder.
 
-    Tree modes copy GOOD into each folder once; after that a candidate only rewrites the files the diff touches.
+    Parallel runs never see each other's candidates. Tree modes copy GOOD (`seed`) into a folder on its first use;
+    after that a candidate only rewrites the files the diff touches. Every file is closed before the run starts
+    (Windows will not let a program open a file that is still open for writing).
     """
-
-    def __init__(self, seed=None):
-        self.local, self.dirs, self.seed = threading.local(), [], seed or {}
-
-    def dir(self):
-        if not hasattr(self.local, 'dir'):
-            self.local.dir = tempfile.mkdtemp(prefix='whittle-')
-            self.dirs.append(self.local.dir)
-            self.write(self.seed)
-        return self.local.dir
-
-    def write(self, files):
-        """Write {relative path: bytes}; None deletes. Files are closed before the run (Windows locks open files)."""
-        for path, data in files.items():
-            full = os.path.join(self.dir(), *path.split('/'))
-            if data is None:
-                os.path.exists(full) and os.remove(full)
-            else:
-                os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, 'wb') as f:
-                    f.write(data)
-        return self.dir()
-
-    def clean(self):
-        for d in self.dirs:
-            shutil.rmtree(d, ignore_errors=True)
+    folder = os.path.join(runner.temp, str(threading.get_ident()))
+    if not os.path.isdir(folder):
+        os.mkdir(folder)
+        files = {**(seed or {}), **files}
+    for path, data in files.items():
+        target = pathlib.Path(folder, *path.split('/'))
+        target.unlink(missing_ok=True)
+        if data is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    return folder
 
 
 def indent(line):
@@ -274,71 +226,62 @@ def indent(line):
 
 
 def blocks(data, level):
-    """Pieces where each block at this indentation level is one removable piece.
+    """Groups where each multi-line block at this indentation level is one removable piece.
 
     Grammar-free hierarchical delta debugging: a block is a line, every deeper-indented line after it, and a closing
-    line at its own indent that starts with ) ] or } (JSON, C and JS close that way; Python and YAML do not). Removing
+    line at its own indent that starts with ) ] or } (JSON, C and JS close that way; Python and YAML do not; so
+    `} else {` keeps an if and its else together). Removing
     a block removes its whole subtree, so a 300-line function or JSON object goes in one step and the input stays
     well-formed far more often than when lines are cut at random. Works on any indented text, no parser needed.
+    Single lines are left to the line pass.
     """
-    lines, pieces, i = data.splitlines(keepends=True), [], 0
+    lines, groups, i = data.splitlines(keepends=True), [], 0
     while i < len(lines):
         j = i + 1
         if indent(lines[i]) == level and lines[i].lstrip()[:1] not in b')]}':
-            while j < len(lines) and (indent(lines[j]) is None or indent(lines[j]) > level):
+            while j < len(lines) and (indent(lines[j]) is None or indent(lines[j]) > level
+                                      or indent(lines[j]) == level and lines[j].lstrip()[:1] in b')]}'):
                 j += 1
-            j += j < len(lines) and indent(lines[j]) == level and lines[j].lstrip()[:1] in b')]}'
-        pieces.append(([b''.join(lines[i:j])], j - i > 1))
+        groups.append(([b''.join(lines[i:j])], j - i > 1))
         i = j
-    return pieces
+    return groups
 
 
 def shrink(args, runner):
-    """Shrink one input file. Passes go from coarse to fine (blocks by level, lines, tokens, bytes below a size),
-    each working on what the last one kept; the candidate keeps the original file name, extension included."""
-    name, ws = os.path.basename(args.file), Workspace()
-    with open(args.file, 'rb') as f:
-        original = f.read()
-    attempt = lambda data: runner.run(ws.write({name: data}) and os.path.join(ws.dir(), name))
-    target = trust(runner, args, args.file, attempt, original)
+    """Shrink one input file. Rounds go from coarse to fine (blocks by indentation level, shallow to deep, then lines,
+    then tokens), each working on what the last one kept; the candidate keeps the file's name, extension included.
+
+    There is no byte round: on the JSON fixture it removed nothing and cost 13 % of the runs (measured 2026-12-18).
+    """
+    original, name = pathlib.Path(args.inputs[0]).read_bytes(), os.path.basename(args.inputs[0])
+    attempt = lambda data: runner.run(os.path.join(stage(runner, {name: data}), name))
+    target = trust(runner, args, args.inputs[0], attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
-    out = args.output or '{0}.min{1}'.format(*os.path.splitext(args.file))
+    out = pathlib.Path(args.output or '{0}.min{1}'.format(*os.path.splitext(args.inputs[0])))
     levels = sorted({indent(line) for line in original.splitlines()} - {None})
-    rounds = [lambda kept, lv=lv: blocks(b''.join(kept or [original]), lv) for lv in levels] + [
-        lambda kept: [([line], True) for line in b''.join(kept).splitlines(keepends=True)],
-        lambda kept: [([token], True) for token in re.findall(rb'\w+|\s+|[^\w\s]', b''.join(kept))],
-        lambda kept: [([b''.join(kept)[i:i + 1]], True) for i in range(len(b''.join(kept)) * (len(b''.join(kept)) <= args.byte_limit))]]
-    data = b''.join(reduce(args, runner, rounds, lambda kept: attempt(b''.join(kept))[0] == target,
-                           lambda kept: save(out, b''.join(kept))) or [original])
-    save(out, data)
-    confirmed = [fp for fp, _ in repeat(runner, args, attempt, data)].count(target)
+    rounds = [lambda kept, level=level: blocks(b''.join(kept), level) for level in levels]
+    rounds += [lambda kept, p=p: each(re.findall(p, b''.join(kept))) for p in (rb'.*\n|.+', rb'\w+|\s+|[^\w\s]')]
+    data = b''.join(reduce(runner, rounds, [original], lambda kept: attempt(b''.join(kept))[0] == target,
+                           lambda kept: out.write_bytes(b''.join(kept))))
+    out.write_bytes(data)
+    confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.2g} %) in '
-          f'{runner.count} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
+          f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
     print('---\n' + data.decode('utf-8', 'replace') if len(data) <= 400 else '')
     return 0 if confirmed == args.runs else 1
 
 
-def save(path, data):
-    try:
-        with open(path, 'wb') as f:
-            f.write(data)
-    except OSError as error:
-        raise SystemExit(f'whittle: cannot write {path}: {error.strerror}')
-
-
-def load(spec):
-    """One side of a diff as {path: bytes}: a file, a directory, or a git revision of the current repository.
+def load(spec, name=None):
+    """One side of a diff as {path: bytes}: a file (stored under `name` if given), a directory, or a git revision.
 
     Revisions are read with `git archive` into memory, so no checkout is touched; member names that would land
     outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else.
     """
     if os.path.isfile(spec):
-        with open(spec, 'rb') as f:
-            return {os.path.basename(spec): f.read()}
+        return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
-        return {os.path.relpath(os.path.join(d, f), spec).replace(os.sep, '/'): open(os.path.join(d, f), 'rb').read()
-                for d, dirs, files in os.walk(spec) if not dirs.__setitem__(slice(None), [x for x in dirs if x != '.git'])
-                for f in files}
+        return {p.relative_to(spec).as_posix(): p.read_bytes() for p in sorted(pathlib.Path(spec).rglob('*'))
+                if p.is_file() and '.git' not in p.relative_to(spec).parts}
     tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True) if spec[:1] != '-' else None
     if not tar or tar.returncode:
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
@@ -352,10 +295,6 @@ def is_text(data):
     return data is not None and b'\0' not in data[:8192]
 
 
-def similar(a, b):
-    return difflib.SequenceMatcher(None, a.splitlines(), b.splitlines(), autojunk=False).ratio()
-
-
 def plan(good, bad):
     """Slots (one per changed file: old path, new path, whole-file?) and the edits of each slot.
 
@@ -364,19 +303,25 @@ def plan(good, bad):
     plus line edits against the old content, so the culprit lines can be found without dragging in the rename and
     every import that follows it. An edit is (slot, kind, first line, end line, new lines), in GOOD's numbering.
     """
-    gone, slots = [p for p in sorted(good) if p not in bad], [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
-    for path in sorted(p for p in bad if p not in good):
-        old = max((g for g in gone if is_text(good[g]) and is_text(bad[path])), key=lambda g: similar(good[g], bad[path]), default=None)
-        if old and similar(good[old], bad[path]) >= 0.5:
-            gone.remove(old)
-        slots.append((old if old and similar(good[old], bad[path]) >= 0.5 else None, path))
-    slots = [(old, new, not (is_text(good.get(old)) and is_text(bad.get(new)))) for old, new in slots + [(p, None) for p in gone]]
-    groups = []
-    for s, (old, new, whole) in enumerate(slots):
-        matcher = None if whole else difflib.SequenceMatcher(None, good[old].splitlines(True), bad[new].splitlines(True), autojunk=False)
-        groups.append([(s, 'whole', 0, 0, ())] if whole else [(s, 'move', 0, 0, ())] * (old != new) + [
-            (s, 'lines', i1, i2, tuple(bad[new].splitlines(True)[j1:j2])) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != 'equal'])
-    return slots, groups
+    gone = [p for p in sorted(good) if p not in bad]
+    pairs = [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
+    for path in sorted(set(bad) - set(good)):
+        score = lambda old: is_text(good[old]) and is_text(bad[path]) and difflib.SequenceMatcher(
+            None, good[old].splitlines(), bad[path].splitlines(), autojunk=False).ratio()
+        old = max((g for g in gone if score(g) >= 0.5), key=score, default=None)
+        pairs.append((old, path))
+        gone = [g for g in gone if g != old]
+    slots = [(old, new, not (is_text(good.get(old)) and is_text(bad.get(new))))
+             for old, new in pairs + [(p, None) for p in gone]]
+
+    def edits(s, old, new, whole):
+        if whole:
+            return [(s, 'whole', 0, 0, ())]
+        before, after = good[old].splitlines(True), bad[new].splitlines(True)
+        ops = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+        return [(s, 'move', 0, 0, ())] * (old != new) + [
+            (s, 'lines', i1, i2, tuple(after[j1:j2])) for tag, i1, i2, j1, j2 in ops if tag != 'equal']
+    return slots, [edits(s, *slot) for s, slot in enumerate(slots)]
 
 
 def refine(edit):
@@ -388,6 +333,14 @@ def refine(edit):
     if len(new) == i2 - i1:
         return [(s, kind, i1 + k, i1 + k + 1, (line,)) for k, line in enumerate(new)]
     return [(s, kind, j, j + 1, ()) for j in range(i1, i2)] + [(s, kind, i2, i2, (line,)) for line in new]
+
+
+def coarse(partition):
+    """A diff round whose groups are the parts of `partition` (a file's edits, or one block's), as far as kept."""
+    def regroup(kept):
+        kept = set(kept)
+        return [(part, True) for part in ([edit for edit in p if edit in kept] for p in partition) if part]
+    return regroup
 
 
 def materialize(slots, chosen, good, bad):
@@ -420,88 +373,76 @@ def describe(edit, slots, good):
 def read_env(path):
     """KEY=VALUE lines as `env` or Windows `set` print them (blank lines, # comments and `export ` are skipped).
     Keys are case-insensitive on Windows, like the environment itself (Path and PATH are one variable there)."""
-    pairs = {}
-    with open(path, encoding='utf-8', errors='replace') as f:
-        for line in f.read().splitlines():
-            if line.strip() and not line.lstrip().startswith('#') and '=' in line:
-                key, value = re.sub(r'^\s*export\s+', '', line).split('=', 1)
-                pairs[key.upper() if os.name == 'nt' else key] = value
-    return pairs
+    text = pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
+    pairs = re.findall(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', text, re.M)
+    return {key.upper() if os.name == 'nt' else key: value for key, value in pairs}
 
 
 def diff(args, runner):
     """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways."""
     if args.env:
-        good, bad = read_env(args.good), read_env(args.bad)
-        edits = [k for k in sorted(set(good) | set(bad)) if good.get(k) != bad.get(k)]
-        base = dict(os.environ, **good)
-        attempt = lambda keys: runner.run(env={k: v for k, v in dict(base, **{k: bad.get(k) for k in keys}).items() if v is not None})
-        rounds, show = [lambda _: [([k], True) for k in edits]], lambda k: f'{k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}'
+        good, bad = read_env(args.inputs[0]), read_env(args.inputs[1])
+        edits, base = [k for k in sorted(set(good) | set(bad)) if good.get(k) != bad.get(k)], {**os.environ, **good}
+        rounds, show = [each], lambda k: f'{k}: {good.get(k, "(unset)")} -> {bad.get(k, "(unset)")}'
+        attempt = lambda keys: runner.run(env={k: v for k, v in {**base, **{k: bad.get(k) for k in keys}}.items()
+                                               if v is not None})
     else:
-        good, bad = load(args.good), load(args.bad)
-        if (len(good) == 1 == len(bad)) and os.path.isfile(args.good) and os.path.isfile(args.bad):
-            good = {os.path.basename(args.bad): good.popitem()[1]}  # one file: the candidate keeps BAD's name
+        single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
+        good, bad = load(args.inputs[0], single), load(args.inputs[1])
         slots, groups = plan(good, bad)
-        edits, ws = [r for group in groups for e in group for r in refine(e)], Workspace(good)
-        single = os.path.isfile(args.bad) and next(iter(good))
-        attempt = lambda chosen: runner.run(os.path.join(ws.write(materialize(slots, chosen, good, bad)), single or ''),
-                                            cwd=None if single else ws.dir())
-        rounds = [lambda _: [(group, True) for group in groups], lambda kept: [([e], True) for e in kept],
-                  lambda kept: [([r], True) for e in kept for r in refine(e)]]
-        show = lambda e: describe(e, slots, good)
-    if not edits:
-        raise SystemExit('whittle: GOOD and BAD are the same, so no change can cause the failure')
-    target = trust(runner, args, args.bad, attempt, edits)
-    clean = [fp for fp, _ in repeat(runner, args, attempt, [])]
-    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))})')
+        by_file = [[line for e in group for line in refine(e)] for group in groups]
+        rounds = [coarse(by_file), coarse([refine(e) for group in groups for e in group]), each]
+        edits, show = [e for part in by_file for e in part], lambda e: describe(e, slots, good)
+
+        def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
+            folder = stage(runner, materialize(slots, chosen, good, bad), good)
+            return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
+    target = trust(runner, args, 'BAD', attempt, edits)
+    clean = {fp for fp, _ in runner.repeat(attempt, [])}
+    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(clean))})')
     if target in clean:
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it')
-    found = reduce(args, runner, rounds, lambda chosen: attempt(chosen)[0] == target, lambda chosen: None) or edits
-    print(f'{len(found)} of {len(edits)} changes cause it ({runner.count} runs):')
+    found = reduce(runner, rounds, edits, lambda chosen: attempt(chosen)[0] == target, lambda chosen: None)
+    print(f'{len(found)} of {len(edits)} changes cause it ({len(runner.runs)} runs):')
     print('\n'.join('  ' + show(e) for e in found))
-    yes = [fp for fp, _ in repeat(runner, args, attempt, found)].count(target)
-    back = [fp for fp, _ in repeat(runner, args, attempt, [e for e in edits if e not in found])].count(target)
+    yes = sum(fp == target for fp, _ in runner.repeat(attempt, found))
+    back = sum(fp == target for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
     print(f'verified: GOOD + these fails as the target {yes}/{args.runs}; BAD - these fails that way {back}/{args.runs}'
           + ('\nso reverting just these fixes it' if not back else '\nother changes also cause it on their own'))
     return 0 if yes == args.runs else 1
 
 
 def check(args, runner):
-    """Run the command --runs times and show every distinct way it ended (exit 1 when there is more than one)."""
-    results = repeat(runner, args, lambda _: runner.run(), None)
-    table(results)
+    """Run the command --runs times and show every distinct way it ended: how often, and how long the runs took.
+    Exits 1 when there is more than one, so a flaky test fails the check."""
+    results = runner.repeat(lambda _: runner.run(), None)
+    for fp in sorted({fp for fp, _ in results}, key=lambda f: -sum(r[0] == f for r in results)):
+        secs = sorted(s for f, s in results if f == fp)
+        print(f'  {len(secs):3}x  {fp}  ({secs[0]:.2f}-{secs[-1]:.2f} s)')
     return 0 if len({fp for fp, _ in results}) == 1 else 1
 
 
 def parse(argv):
     """Split at `--` (the user's command is never parsed by us), then parse whittle's own options."""
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument('--runs', type=int, default=3, help='runs for each check of an answer, and for check (default 3)')
-    common.add_argument('--timeout', type=float, help='seconds per run (default: 3x the slowest first run + 1)')
-    common.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
-    common.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
-    common.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    common.add_argument('--max-runs', type=int, help='stop after this many runs and report the best so far')
-    p = argparse.ArgumentParser(prog='whittle', description=__doc__.split('\n\n')[0])
-    sub = p.add_subparsers(dest='mode', required=True)
-    s = sub.add_parser('shrink', parents=[common], help='shrink a failing input to the smallest that fails the same way')
-    s.add_argument('file')
-    s.add_argument('-o', '--output', help='where to write the result (default FILE.min.EXT)')
-    s.add_argument('--byte-limit', type=int, default=2048, help='run the byte pass only below this size')
-    d = sub.add_parser('diff', parents=[common], help='find which changes between GOOD and BAD cause the failure')
-    d.add_argument('good', help='a file, a directory, or a git revision')
-    d.add_argument('bad')
-    d.add_argument('--env', action='store_true', help='GOOD and BAD are environment dumps (env > good.env)')
-    sub.add_parser('check', parents=[common], help='run a command --runs times and list every outcome')
+    p = argparse.ArgumentParser('whittle', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('mode', choices=['shrink', 'diff', 'check'])
+    p.add_argument('inputs', nargs='*', help='shrink: FILE; diff: GOOD BAD (files, folders, git revisions, env dumps)')
+    p.add_argument('--runs', type=int, default=3, help='runs for each check of an answer, and for check (default 3)')
+    p.add_argument('--timeout', type=float, help='seconds per run (default: 3x the slowest first run + 1)')
+    p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
+    p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
+    p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
+    p.add_argument('--max-runs', type=int, help='stop after this many runs and report the best so far')
+    p.add_argument('-o', '--output', help='shrink: where to write the result (default FILE.min.EXT)')
+    p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
-    args = p.parse_args(argv[:cut])
+    args, takes = p.parse_intermixed_args(argv[:cut]), {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}
+    if len(args.inputs) != len(takes[args.mode].split()):
+        p.error(f'{args.mode} takes {takes[args.mode] or "no inputs"} before the --')
     if not argv[cut + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
     if args.runs < 1 or args.jobs < 1:
         p.error('--runs and -j must be at least 1')
-    for path in [getattr(args, 'file', None)] + ([args.good, args.bad] if args.mode == 'diff' and args.env else []):
-        if path and not os.path.isfile(path):
-            p.error(f'no such file: {path}')
     return args, argv[cut + 1:]
 
 
@@ -510,12 +451,14 @@ def main(argv=None):
     runner = Runner(cmd, args)
     try:
         return {'shrink': shrink, 'diff': diff, 'check': check}[args.mode](args, runner)
+    except OSError as error:  # a missing or unwritable file, or a command that cannot start
+        raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}')
     except KeyboardInterrupt:
-        runner.stop_all()
         return 130
     finally:
-        runner.pool.shutdown(wait=False)
+        runner.close()
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(errors='backslashreplace')  # show bytes the terminal cannot print instead of crashing
     sys.exit(main())

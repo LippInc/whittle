@@ -1,0 +1,289 @@
+"""End-to-end tests: run whittle.py as a user would, on small fixtures, and check what it prints and writes.
+
+Run from the repository root with only the standard library:   python -m unittest discover -s tests
+The git tests skip themselves when git is not installed.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WHITTLE = os.path.join(os.path.dirname(HERE), 'whittle.py')
+FIXTURES = os.path.join(HERE, 'fixtures')
+PY = sys.executable
+
+
+def fixture(name):
+    return os.path.join(FIXTURES, name)
+
+
+def whittle(*args, cwd=None):
+    """Run whittle; return (exit code, everything it printed)."""
+    done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, timeout=600)
+    return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')
+
+
+def price_list(items=40, bad_at=23):
+    """A JSON price list where one item has the price "1,50" (crashes parse_price; JSON stays valid)."""
+    rows = [{'sku': f'A{i:03}', 'name': f'item {i}', 'price': '1,50' if i == bad_at else i + 0.5, 'tags': ['x', 'y']}
+            for i in range(items)]
+    return json.dumps({'currency': 'EUR', 'items': rows}, indent=2).encode()
+
+
+def read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def alive(pid):
+    if os.name == 'nt':
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='whittle-test-')
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def write(self, name, data):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+        return path
+
+    def assertCleanExit(self, out):
+        self.assertNotIn('Traceback', out, 'whittle must fail with one sentence, never a traceback')
+
+
+class ShrinkTest(CliTest):
+    def test_shrink_keeps_the_real_bug(self):
+        path = self.write('prices.json', price_list())
+        code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: ValueError in parse_price', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        result = read(os.path.join(self.dir, 'prices.min.json'))
+        self.assertLess(len(result), 60)
+        json.loads(result)  # the default fingerprint keeps the JSON valid: only then does parse_price crash
+        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'prices.min.json')],
+                               capture_output=True, text=True)
+        self.assertIn('in parse_price', crash.stderr)
+
+    def test_any_failure_drifts_to_an_easier_bug(self):
+        path = self.write('prices.json', price_list())
+        code, out = whittle('shrink', path, '--any-failure', '-o', os.path.join(self.dir, 'drift.json'), '--',
+                            PY, fixture('price.test.py'), '{}')
+        self.assertEqual(code, 0, out)
+        crash = subprocess.run([PY, fixture('price.test.py'), os.path.join(self.dir, 'drift.json')],
+                               capture_output=True, text=True)
+        self.assertNotEqual(crash.returncode, 0)
+        self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
+
+    def test_same_answer_with_one_or_four_jobs(self):
+        path = self.write('prices.json', price_list(items=12, bad_at=7))
+        results = []
+        for jobs in ('1', '4'):
+            out_path = os.path.join(self.dir, f'j{jobs}.json')
+            code, out = whittle('shrink', path, '-j', jobs, '-o', out_path, '--', PY, fixture('price.test.py'), '{}')
+            self.assertEqual(code, 0, out)
+            results.append(read(out_path))
+        self.assertEqual(results[0], results[1])
+
+    def test_raw_bytes_survive_byte_exact(self):
+        filler = b''.join(b'line %d \xe9t\xe9\r\n' % i for i in range(30))  # Latin-1: invalid UTF-8 on purpose
+        path = self.write('raw.bin', filler + b'\x00\xff\xfe BOOM\r\n' + filler)
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.test.py'), '{}', r'\xff\xfe', 'BOOM', r'\r\n')
+        self.assertEqual(code, 0, out)
+        result = read(os.path.join(self.dir, 'raw.min.bin'))
+        for needle in (b'\xff\xfe', b'BOOM', b'\r\n'):
+            self.assertIn(needle, result)
+        self.assertLessEqual(len(result), 12)
+
+    def test_stdin_is_fed_when_there_is_no_placeholder(self):
+        path = self.write('in.txt', 'a\nb\nneedle\nc\n')
+        code, out = whittle('shrink', path, '--', PY, '-c',
+                            'import sys\nif "needle" in sys.stdin.read(): raise SystemExit("found it")')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.min.txt')), b'needle')
+
+    def test_max_runs_writes_the_best_so_far(self):
+        path = self.write('prices.json', price_list(items=60))
+        code, out = whittle('shrink', path, '--max-runs', '40', '-j', '2', '--', PY, fixture('price.test.py'), '{}')
+        self.assertIn('stopped early', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        result = read(os.path.join(self.dir, 'prices.min.json'))
+        self.assertLess(len(result), len(price_list(items=60)))
+
+    def test_timeout_is_a_failure_and_kills_the_whole_tree(self):
+        path, pids = self.write('in.txt', 'a\nb\nloop\nc\n'), os.path.join(self.dir, 'pid')
+        code, out = whittle('check', '--runs', '2', '--timeout', '3', '--', PY, fixture('hang.test.py'), path, pids)
+        self.assertIn('2x  timeout', out)
+        time.sleep(0.5)
+        children = [int(read(os.path.join(self.dir, name))) for name in os.listdir(self.dir) if name.startswith('pid.')]
+        self.assertEqual(len(children), 2)
+        self.assertFalse(any(alive(pid) for pid in children), 'a grandchild outlived the timeout')
+
+    def test_output_flood_reads_only_the_tail(self):
+        start = time.monotonic()
+        code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.test.py'))
+        self.assertIn('2x  exit 1: RuntimeError in explode', out)
+        self.assertLess(time.monotonic() - start, 30)
+
+
+class DiffTest(CliTest):
+    def config(self, key7, key20=20):
+        return ''.join(f'key{i} = {key7 if i == 7 else key20 if i == 20 else i}\n' for i in range(30))
+
+    def test_diff_two_files_finds_the_one_line(self):
+        good, bad = self.write('good.toml', self.config(7)), self.write('bad.toml', self.config(-7, key20=200))
+        code, out = whittle('diff', good, bad, '--', PY, fixture('config.test.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('bad.toml:8\n    - key7 = 7\n    + key7 = -7', out)
+        self.assertIn('BAD - these fails that way 0/3\nso reverting just these fixes it', out)
+
+    def test_diff_trees_with_a_rename(self):
+        util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
+        self.write('good/pkg/util.py', util)
+        self.write('good/pkg/__init__.py', '')
+        self.write('good/main.py', 'from pkg.util import f3\nprint(f3(1))\n')
+        self.write('good/README.txt', 'version 1\n')
+        self.write('bad/pkg/helpers.py', util.replace('return x + 3', 'return x + 3 if x else None')
+                   .replace('return x + 1', 'return x + 1  # one'))
+        self.write('bad/pkg/__init__.py', '')
+        self.write('bad/main.py', 'from pkg.helpers import f3\nprint(f3(0) + 1)\n')
+        self.write('bad/README.txt', 'version 2\n')
+        code, out = whittle('diff', 'good', 'bad', '--', PY, 'main.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: TypeError in <module>', out)
+        self.assertIn('pkg/helpers.py:11\n    -     return x + 3\n    +     return x + 3 if x else None', out)
+        self.assertIn('main.py:2', out)
+        self.assertNotIn('README', out)
+        self.assertNotIn('# one', out)
+        self.assertIn('so reverting just these fixes it', out)
+
+    def test_diff_environments(self):
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        common = 'LANG=C.UTF-8\nTERM=xterm-256color\nGIT_PAGER=cat\n'
+        hook = common + ('GIT_INDEX_FILE=/nonexistent/outer/.git/index.lock\nGIT_AUTHOR_NAME=Ada\nGIT_EDITOR=:\n'
+                         'GIT_AUTHOR_DATE=@1766080800 +0000\nGIT_PREFIX=\n')
+        good, bad = self.write('terminal.env', common), self.write('hook.env', hook)
+        code, out = whittle('diff', good, bad, '--env', '--', PY, fixture('git_commit.test.py'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 5 changes cause it', out)
+        self.assertIn('GIT_INDEX_FILE: (unset) -> /nonexistent/outer/.git/index.lock', out)
+
+    def test_diff_git_revisions(self):
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        git = lambda *args: subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid',
+                                            *args], check=True, capture_output=True)
+        os.makedirs(repo)
+        git('init', '-q')
+        lines = [f'LIMIT_{i} = {i}\n' for i in range(20)]
+        self.write('repo/settings.py', ''.join(lines))
+        self.write('repo/check.py', 'import settings\nassert settings.LIMIT_12 < 100, "limit too high"\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'v1')
+        git('tag', 'v1')
+        lines[3], lines[12], lines[17] = 'LIMIT_3 = 30\n', 'LIMIT_12 = 120\n', 'LIMIT_17 = 170\n'
+        self.write('repo/settings.py', ''.join(lines))
+        self.write('repo/NEWS.txt', 'v2: bigger limits\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'v2')
+        code, out = whittle('diff', 'v1', 'HEAD', '--', PY, 'check.py', cwd=repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 4 changes cause it', out)
+        self.assertIn('settings.py:13\n    - LIMIT_12 = 12\n    + LIMIT_12 = 120', out)
+        self.assertEqual(subprocess.run(['git', '-C', repo, 'status', '--porcelain'], capture_output=True,
+                                        text=True).stdout, '', 'whittle must never touch the checkout')
+
+
+class CheckTest(CliTest):
+    def test_check_lists_every_outcome(self):
+        counter = os.path.join(self.dir, 'count')
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
+        self.assertEqual(code, 1, out)
+        for line in ('2x  pass', '2x  exit 1: KeyError in <module>', '2x  exit 1: TimeoutError in <module>'):
+            self.assertIn(line, out)
+
+    def test_check_of_a_stable_command(self):
+        code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')
+        self.assertEqual(code, 0, out)
+        self.assertIn('3x  pass', out)
+
+
+class HostileTest(CliTest):
+    """Bad input must end in one clear sentence and a non-zero exit, never a traceback or a hang."""
+
+    def test_command_not_found(self):
+        code, out = whittle('check', '--', 'no-such-command-xyz')
+        self.assertEqual(code, 1)
+        self.assertIn('no-such-command-xyz', out)
+        self.assertCleanExit(out)
+
+    def test_input_that_does_not_fail(self):
+        path = self.write('ok.json', price_list(items=3, bad_at=99))
+        code, out = whittle('shrink', path, '--', PY, fixture('price.test.py'), '{}')
+        self.assertEqual(code, 1)
+        self.assertIn('passes in all 3 runs, so there is nothing to find', out)
+        self.assertCleanExit(out)
+
+    def test_empty_input(self):
+        code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.test.py'), '{}', 'x')
+        self.assertEqual(code, 1)
+        self.assertCleanExit(out)
+
+    def test_missing_input(self):
+        code, out = whittle('shrink', os.path.join(self.dir, 'nope.json'), '--', PY, '-c', 'pass')
+        self.assertEqual(code, 1)
+        self.assertIn('nope.json', out)
+        self.assertCleanExit(out)
+
+    def test_flaky_input_is_refused(self):
+        counter = os.path.join(self.dir, 'count')
+        code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.test.py'), counter)
+        self.assertEqual(code, 1)
+        self.assertIn('ends in more than one way', out)
+        self.assertCleanExit(out)
+
+    def test_good_equal_to_bad(self):
+        path = self.write('same.toml', self.config_text())
+        code, out = whittle('diff', path, path, '--', PY, fixture('config.test.py'), '{}')
+        self.assertEqual(code, 1)
+        self.assertIn('GOOD fails the same way too', out)
+        self.assertCleanExit(out)
+
+    def test_good_fails_too(self):
+        good, bad = self.write('g.toml', self.config_text()), self.write('b.toml', self.config_text() + 'extra = 1\n')
+        code, out = whittle('diff', good, bad, '--', PY, fixture('config.test.py'), '{}')
+        self.assertEqual(code, 1)
+        self.assertIn('GOOD fails the same way too', out)
+
+    def config_text(self):
+        return 'key1 = 1\nkey7 = -7\n'
+
+    def test_usage_errors(self):
+        for argv in (['shrink', '--', PY], ['shrink', 'a', 'b', '--', PY], ['diff', 'a', '--', PY], ['check', 'x', '--', PY],
+                     ['check'], ['check', '--runs', '0', '--', PY], ['check', '-j', '0', '--', PY]):
+            code, out = whittle(*argv)
+            self.assertEqual(code, 2, (argv, out))
+            self.assertCleanExit(out)
+
+
+if __name__ == '__main__':
+    unittest.main()

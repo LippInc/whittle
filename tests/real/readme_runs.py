@@ -40,12 +40,15 @@ RUNS = {
             'python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}',
             'python3 whittle.py check -- no-such-program',
             'python3 whittle.py shrink tests/fixtures/prices.json'],
+    'survey': ['python3 tests/real/hostile_survey.py'],
 }
-KEEP = {'tests': 3, 'pytest': '$ python whittle.py'}  # README shows only the last N lines, or from the last line
+KEEP = {'tests': 3, 'pytest': '$ python whittle.py', 'survey': 1}  # README shows only the last N lines, or from the last line
 # that starts with this text (unittest prints a dot per test; the pytest script prints a clone, a bisect and two runs)
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
-FACTS = {'300', '2002', '2026', '3.9', '3.10', '3.12', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0'}  # not results:
-# the line limit, the paper's year, the oldest Python, the default --runs, issue numbers, git's rename rule
+FACTS = {'300', '2002', '2026', '3.9', '3.10', '3.12', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0',
+         '10', '20', '64', '100', '50,000'}  # not results: the line limit, the paper's year, the oldest Python, the
+# default --runs, issue numbers, git's rename rule; the edge-case table's test sizes (10 units, a 20 MB file, the
+# survey's 50,000 files), the 64 KB output tail and the 100 % a test asserts
 NUMBER = re.compile(r'(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![\w])')
 
 

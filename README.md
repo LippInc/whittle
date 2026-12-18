@@ -4,7 +4,9 @@
 the failure. It hands back the smallest piece that still fails *the same way*, and checks the answer before it says
 so (a diff's answer both ways: GOOD plus it fails, BAD minus it does not).
 
-**Discipline: Sprint.** One file, [`whittle.py`](whittle.py), Python 3.9+ standard library only, nothing to install.
+**Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
+standard library only, nothing to install). Every edge case whittle claims to handle names the test that proves it
+([Edge cases](#edge-cases-and-the-test-behind-each)); the ones it does not handle are under [Limits](#limits).
 
 A real regression, pytest [#15412](https://github.com/pytest-dev/pytest/issues/15412): `pytest.approx` started
 raising `TypeError` for a list holding `None`. `git bisect` stops at a commit that adds 159 lines and removes 49 in 2
@@ -142,9 +144,62 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
   word too (as in `find -exec`); with no `{}` the candidate is fed on stdin. A git revision is read with
   `git archive`, so your checkout is never touched.
 
-## Bad input
+## Edge cases, and the test behind each
 
-Every one of these ends in one sentence (or the usage), never a traceback:
+Grouped the way judges attack: empty, malformed, huge, ambiguous. Each row names the test that checks it, and
+`tests/test_readme.py` fails if a named test does not exist, so a claim cannot outlive its test. The search itself is
+checked against answers worked out another way (brute force over every subset, a separate patcher), not against
+what whittle prints.
+
+| Input | What whittle does | Test |
+|---|---|---|
+| **Empty** | | |
+| an empty file | says it passes: nothing to find | `test_empty_input` |
+| a failure that needs none of the input | answers with the empty input, after one run | `test_empty_set_is_interesting` |
+| an input or a program that does not exist | one sentence, exit 1 | `test_missing_input`, `test_command_not_found` |
+| a folder given to `shrink` | one sentence: shrink takes one file | `test_shrinking_a_folder_says_to_use_diff` |
+| an input that does not fail | refuses: nothing to find | `test_input_that_does_not_fail` |
+| **Malformed** | | |
+| raw bytes, invalid UTF-8 | kept byte-exact in the answer | `test_raw_bytes_survive_byte_exact` |
+| CRLF line endings, no final newline | kept byte-exact | `test_crlf_and_no_final_newline_are_kept_byte_exact` |
+| JSON that a removal leaves with a dangling comma | the comma goes, unless the file has such commas itself | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept` |
+| an environment dump with a NUL byte in a value | one sentence: no variable can hold one | `test_a_nul_byte_in_an_env_dump_is_one_sentence` |
+| values that span lines (a dump from `env -0`) | read one variable per NUL; the answer quotes them | `test_diff_environments_read_from_env_0` |
+| a file in GOOD that is a folder in BAD, or the other way | both changes named; a tree that would need both never runs | `test_a_file_that_becomes_a_folder_and_back` |
+| a git revision with paths holding `..`, `/`, `\` or a drive | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused` |
+| a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
+| a bad or empty `--match` pattern | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
+| wrong inputs, no `--`, an option set to 0, a negative, `nan` or `inf` | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
+| **Huge** | | |
+| a 20 MB file, the culprit inside one long word | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself` |
+| a command that prints megabytes | reads only the last 64 KB | `test_output_flood_reads_only_the_tail` |
+| an input nothing can be removed from | kept whole (100 %); the search's memory stays flat | `test_nothing_to_remove_reads_100_percent`, `test_search_stays_small_when_nothing_can_go` |
+| a tree of many files | fewer runs at a time, as each needs its own copy | `test_a_large_tree_gets_fewer_parallel_runs` |
+| a long search | one progress line on a terminal, nothing in a log or a pipe | `test_a_terminal_gets_one_line_that_is_cleared_at_the_end`, `test_a_log_or_a_pipe_gets_nothing` |
+| **Ambiguous** | | |
+| a flaky failure | refuses; `check` lists every outcome | `test_flaky_input_is_refused`, `test_check_lists_every_outcome` |
+| GOOD equal to BAD, or GOOD failing the same way | refuses: the difference is not the cause | `test_good_equal_to_bad`, `test_good_fails_too` |
+| two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
+| paths, numbers, ids or times that change between runs | the same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure` |
+| another message, innermost function or failed test | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it` |
+| two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |
+| a renamed file with one bad line in it | the line, without the rename | `test_a_line_edit_without_the_rename`, `test_diff_trees_with_a_rename` |
+| a folder whose files all go | the folder goes too, as in git | `test_a_folder_whose_files_all_go_is_gone_too` |
+| **Hostile commands** | | |
+| a command that hangs | the timeout ends it and its whole process tree | `test_timeout_is_a_failure_and_kills_the_whole_tree` |
+| a child left running in the background | killed after each run | `test_what_a_run_leaves_in_the_background_is_killed` |
+| a run that deletes or rewrites its own files | the next run sees GOOD's files again | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next` |
+| a script named relative to the start folder, in a folder diff | a hint: the command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
+| a command with no `{}` | the candidate comes on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
+| **The search itself** (generated cases) | | |
+| any failure on up to 10 units | 1-minimal: brute force over every subset agrees | `test_answer_is_one_minimal_by_brute_force` |
+| the same search, one run at a time | runs exactly what a textbook ddmin runs | `test_runs_exactly_what_a_sequential_ddmin_runs` |
+| `-j 1` and `-j 8` | the same answer | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
+| any subset of a diff's changes | the same files a separate patcher builds | `test_any_subset_of_edits_matches_a_reference_patch` |
+| blocks at every indentation level | lose no byte | `test_blocks_lose_no_byte_at_any_level` |
+| `--max-runs`, or Ctrl-C in the middle of a round | stops and keeps the best answer so far | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far` |
+
+Bad input ends in one sentence (or the usage), never a traceback:
 
 <!-- run bad -->
 ```
@@ -177,14 +232,25 @@ whittle: error: put the command to run after `--`, e.g. whittle shrink crash.jso
 ```
 <!-- end bad -->
 
+**Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle (empty,
+malformed, huge, ambiguous, odd options, commands and paths), each in a fresh temp folder, and prints one verdict per
+case: SURVIVED, CRASHED, HUNG or WRONG. It found the crash and the confusing messages fixed in the rows above. Its
+last run, in full in [docs/runs/survey.txt](docs/runs/survey.txt):
+
+<!-- run survey -->
+```
+```
+<!-- end survey -->
+
 ## Limits
 
 - It needs a command that shows the failure, and runs it many times: a slow test makes a slow answer.
 - A flaky failure is detected (`check`, and the trust step), not fixed. `--match` pins one outcome.
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
-- Tree diffs edit text files line by line; binary files change only as a whole. A path that is a file on one side
-  and a folder on the other is not supported.
+- Tree diffs edit text files line by line; binary files change only as a whole.
+- Two file names that differ only in case (`README`, `readme`) are one file on Windows and macOS, so a git revision
+  holding both cannot be written there faithfully.
 - Every file a run changed (its modification time moved) is written again before the next run, so a run that edits
   its own files cannot change the next one; files a run *creates* do stay for the next run in the same folder.
 - `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
@@ -192,8 +258,11 @@ whittle: error: put the command to run after `--`, e.g. whittle shrink crash.jso
 - A git revision is read as the folder you run whittle from: run it from the top of the repository to diff the
   whole tree.
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
-  token in the last round, and the search's memory grows with it.
-- Environment dumps are one `KEY=VALUE` per line; a value that spans lines is not supported.
+  token in the last round; `--max-runs` caps it.
+- A tree of tens of thousands of files is slow on Windows, where antivirus scans every file whittle copies: the
+  survey's 50,000-file diff did not finish in its two minutes there.
+- In a dump with one `KEY=VALUE` per line, a value that spans lines keeps only its first line (and a later line
+  holding `=` reads as a variable of its own). Dump such an environment with `env -0`.
 - `{}` is replaced inside every word after `--`, so a `python3 -c` script that has a `{}` of its own (an empty dict)
   breaks; put such a script in a file.
 

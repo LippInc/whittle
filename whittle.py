@@ -335,20 +335,24 @@ def stage(runner, files, seed=None):
     os.makedirs(folder, exist_ok=True)
     staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, or None; its time)
     times = modified_times(folder)
-    written = []
-    for path, data in {**(seed or {}), **files}.items():
-        if staged.get(path) != (data, times.get(path)):
-            target = os.path.join(folder, *path.split('/'))
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(target)
-            if data is not None:
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                with open(target, 'wb') as f:
-                    f.write(data)
-            written.append((path, data))
-    if written:
+    changed = [(path, data) for path, data in {**(seed or {}), **files}.items() if staged.get(path) != (data, times.get(path))]
+    for path, data in sorted(changed, key=lambda item: item[1] is not None):  # deletions first: GOOD's file conf
+        target = os.path.join(folder, *path.split('/'))                         # must go before BAD's conf/ can come
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(target)
+        if data is None:
+            parent = os.path.dirname(target)
+            with contextlib.suppress(OSError):  # a folder left empty goes too, as git keeps none; stops at one in use
+                while parent != folder:
+                    os.rmdir(parent)
+                    parent = os.path.dirname(parent)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, 'wb') as f:
+                f.write(data)
+    if changed:
         times = modified_times(folder)  # read back the same way they will be checked
-        for path, data in written:
+        for path, data in changed:
             staged[path] = data, times.get(path)
     return folder
 
@@ -416,6 +420,8 @@ def shrink(args, runner):
     The answer goes to FILE.whittled.EXT: FILE.min.EXT is often a real minified file that must not be overwritten.
     """
     path = args.inputs[0]
+    if os.path.isdir(path):
+        raise SystemExit(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
     original = pathlib.Path(path).read_bytes()
     name = os.path.basename(path)
     keep_commas = bool(DANGLING.search(original))
@@ -590,6 +596,28 @@ def materialize(slots, chosen, good, bad):
     return files
 
 
+def clashes(good, bad):
+    """{path: the paths under it} for each path that is a file in one tree and a folder in the other (GOOD's file
+    conf, BAD's conf/main.ini). Almost always empty."""
+    paths = set(good) | set(bad)
+    folders = set()
+    for path in paths:
+        folder = path.rpartition('/')[0]
+        while folder and folder not in folders:
+            folders.add(folder)
+            folder = folder.rpartition('/')[0]
+    return {path: [p for p in paths if p.startswith(path + '/')] for path in paths & folders}
+
+
+def unbuildable(files, good, clash):
+    """Would this candidate hold a file and a folder of one name (GOOD's conf kept, BAD's conf/main.ini added)? No
+    tree can, so it counts as not failing without a run: ddmin's 'unresolved' outcome. The answer is then 1-minimal
+    among the candidates that can be built (here: conf/main.ini added AND conf deleted)."""
+    def present(path):
+        return files[path] is not None if path in files else path in good
+    return any(present(path) and any(map(present, under)) for path, under in clash.items())
+
+
 def describe(edit, slots, good, before=None):
     """One edit as a person reads a diff: where in BAD, what went, what came. An edit that goes on where `before`
     (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
@@ -617,11 +645,28 @@ def describe(edit, slots, good, before=None):
 
 
 def read_env(path):
-    """KEY=VALUE lines as `env` or Windows `set` print them (blank lines, # comments and `export ` are skipped).
-    Keys are case-insensitive on Windows, like the environment itself (Path and PATH are one variable there)."""
+    """KEY=VALUE lines as `env` or Windows `set` print them (blank lines, # comments and `export ` are skipped). A file
+    that ends in a NUL byte is read as `env -0` and /proc/<pid>/environ write it: one variable per NUL, so a value can
+    hold newlines. No environment variable can hold a NUL byte, so one anywhere else is refused. Keys are
+    case-insensitive on Windows, like the environment itself (Path and PATH are one variable there)."""
     text = pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
-    pairs = re.findall(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', text, re.M)
+    if text.endswith('\0'):
+        pairs = [entry.split('=', 1) for entry in text.split('\0') if entry[:1] not in ('', '=') and '=' in entry]
+    else:
+        pairs = re.findall(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', text, re.M)
+    for key, value in pairs:
+        if '\0' in key + value:
+            name = key.replace('\0', '\\0')
+            raise SystemExit(f'whittle: {path}: {name} holds a NUL byte, which no environment variable can carry\n'
+                             'a dump from `env -0` must end in one, as env -0 writes it')
     return {key.upper() if os.name == 'nt' else key: value for key, value in pairs}
+
+
+def shown(value):
+    """An environment value as the answer shows it: (unset), as it is, or quoted when it holds a newline or a tab."""
+    if value is None:
+        return '(unset)'
+    return value if value.isprintable() else repr(value)
 
 
 def diff(args, runner):
@@ -635,7 +680,7 @@ def diff(args, runner):
         base = {**os.environ, **good}
 
         def show(key, before):
-            return f'  {key}: {good.get(key, "(unset)")} -> {bad.get(key, "(unset)")}\n'
+            return f'  {key}: {shown(good.get(key))} -> {shown(bad.get(key))}\n'
 
         def attempt(keys):  # GOOD's environment with BAD's value of each chosen variable
             env = dict(base)
@@ -659,8 +704,13 @@ def diff(args, runner):
         def show(edit, before):
             return describe(edit, slots, good, before)
 
+        clash = clashes(good, bad)
+
         def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
-            folder = stage(runner, materialize(slots, chosen, good, bad), good)
+            files = materialize(slots, chosen, good, bad)
+            if clash and unbuildable(files, good, clash):
+                return 'cannot be built: a file and a folder of one name', 0.0
+            folder = stage(runner, files, good)
             return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
     target = trust(runner, args, 'BAD', attempt, edits)
     clean = {fp for fp, _ in runner.repeat(attempt, [])}

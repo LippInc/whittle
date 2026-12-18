@@ -259,6 +259,44 @@ class DiffTest(CliTest):
         self.assertNotIn('# one', out)
         self.assertIn('so reverting just these ends this failure', out)
 
+    def test_a_file_that_becomes_a_folder_and_back(self):
+        # GOOD's conf is a file and BAD's a folder, then the other way round. A candidate that keeps one and adds the
+        # other cannot be written, so it counts as not failing; -j 1 makes every run reuse one folder.
+        for name, good, bad in (('to-folder', 'conf', 'conf/main.ini'), ('to-file', 'conf/main.ini', 'conf')):
+            with self.subTest(name):
+                self.write(f'{name}/good/{good}', 'mode=old\n')
+                self.write(f'{name}/bad/{bad}', 'mode=new\n')
+                for side in ('good', 'bad'):
+                    self.write(f'{name}/{side}/app.py',
+                               f'import os\nif os.path.isfile({bad!r}):\n    raise ValueError("new layout")\n')
+                code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'app.py', cwd=os.path.join(self.dir, name))
+                self.assertEqual(code, 0, out)
+                self.assertIn('2 of 2 changes cause it', out)
+                self.assertIn(f'  {bad}: added\n', out)
+                self.assertIn(f'  {good}: deleted\n', out)
+                self.assertCleanExit(out)
+
+    def test_a_folder_whose_files_all_go_is_gone_too(self):
+        # git keeps no empty folders, so a candidate that deletes plugins/a.py has no plugins/ at all
+        self.write('good/plugins/a.py', 'x = 1\n')
+        for side, version in (('good', '1'), ('bad', '2')):
+            self.write(f'{side}/version.txt', version)
+            self.write(f'{side}/app.py', 'import os\nif not os.path.isdir("plugins"):\n    raise ValueError("no plugins")\n')
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'app.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('  plugins/a.py: deleted\n', out)
+
+    def test_diff_environments_read_from_env_0(self):
+        # `env -0` and /proc/<pid>/environ end each variable with a NUL byte, so a value can hold newlines
+        good = self.write('good.env', b'LANG=C\0')
+        bad = self.write('bad.env', b'LANG=C\0CERT=-----BEGIN-----\nAAAA\n-----END-----\0PS1=$ \0')
+        app = 'import os\nif "\\n" in os.environ.get("CERT", ""):\n    raise ValueError("a multi-line cert")'
+        code, out = whittle('diff', good, bad, '--env', '--', PY, '-c', app)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn("  CERT: (unset) -> '-----BEGIN-----\\nAAAA\\n-----END-----'\n", out)
+
     def test_diff_environments(self):
         if not shutil.which('git'):
             self.skipTest('git is not installed')
@@ -354,6 +392,29 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.py'), '{}', 'x')
         self.assertEqual(code, 1)
         self.assertIn('passes in all 3 runs, so there is nothing to find', out)
+        self.assertCleanExit(out)
+
+    def test_a_20_mb_file_shrinks_to_its_one_bad_token(self):
+        # 200,000 lines of 87 bytes; line 137,422 holds the culprit inside one long word
+        lines = [b'x' * 86 + b'\n'] * 200000
+        lines[137421] = b'line_137421_BOOM_' + lines[137421]
+        path = self.write('big.txt', b''.join(lines))
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), b'BOOM')
+
+    def test_shrinking_a_folder_says_to_use_diff(self):
+        os.makedirs(os.path.join(self.dir, 'adir'))
+        code, out = whittle('shrink', os.path.join(self.dir, 'adir'), '--', PY, '-c', 'pass')
+        self.assertEqual(code, 1)
+        self.assertIn('is a folder; shrink takes one file', out)
+        self.assertCleanExit(out)
+
+    def test_a_nul_byte_in_an_env_dump_is_one_sentence(self):
+        good, bad = self.write('good.env', b'A=1\n'), self.write('bad.env', b'A=1\nBAD=hi\x00there\nTRIGGER=1\n')
+        code, out = whittle('diff', good, bad, '--env', '--', PY, '-c', 'pass')
+        self.assertEqual(code, 1, out)
+        self.assertIn('BAD holds a NUL byte', out)
         self.assertCleanExit(out)
 
     def test_missing_input(self):

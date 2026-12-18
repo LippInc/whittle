@@ -128,6 +128,28 @@ class DdminTest(unittest.TestCase):
         with self.assertRaises(whittle.Stop):
             search(list(range(64)), lambda s: {3, 60} <= s, jobs=1, max_runs=5)
 
+    def test_an_interrupt_keeps_the_best_answer_so_far(self):
+        # Ctrl-C arrives as KeyboardInterrupt in the middle of a round (here: raised by the sixth run). The runs still
+        # alive are killed, and the answer is the smallest failing case found so far, already saved when found.
+        runner, saved, stopped = fake_runner(jobs=1), [], []
+        runner.stop_all = lambda: stopped.append(True)
+        runner.progress = lambda status=None: None
+
+        def fails_on(units):
+            runner.runs.append(units)
+            if len(runner.runs) == 6:
+                raise KeyboardInterrupt
+            return 37 in units
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kept = whittle.reduce(runner, [whittle.each], list(range(64)), fails_on, saved.append)
+        runner.pool.shutdown()
+        self.assertEqual(kept, saved[-1])
+        self.assertIn(37, kept)
+        self.assertLess(len(kept), 64)
+        self.assertEqual(stopped, [True])
+        self.assertIn('stopped early', out.getvalue())
+
     def test_search_stays_small_when_nothing_can_go(self):
         # the worst case for the search itself: every candidate down to single units runs and passes. Before the
         # fix its own bookkeeping took 235 s and 261 MB for 4,000 units (memory grew with the square of the units,

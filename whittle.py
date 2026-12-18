@@ -26,6 +26,7 @@ import difflib
 import hashlib
 import io
 import itertools
+import math
 import os
 import pathlib
 import re
@@ -369,8 +370,9 @@ def shrink(args, runner):
         return runner.run(os.path.join(folder, name))
 
     def tokens(kept):
-        """The last round: every word, run of spaces or single symbol is a unit."""
-        return each(re.findall(rb'\w+|\s+|[^\w\s]', glue(kept)))
+        """The last round: every run of letters, of digits or of spaces, and every other byte, is a unit (so
+        `line_137421_BOOM_xx` can shrink to `BOOM`; as one word it could only go whole)."""
+        return each(re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', glue(kept)))
 
     def fails(kept):
         return attempt(glue(kept))[0] == target
@@ -640,8 +642,14 @@ def parse(argv):
         p.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
     if not argv[cut + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
-    if args.runs < 1 or args.jobs < 1 or args.max_runs < 0 or args.timeout is not None and args.timeout <= 0:
-        p.error('--runs and -j must be at least 1, --max-runs 0 or more, --timeout more than 0')
+    if args.runs < 1:
+        p.error(f'--runs must be at least 1, not {args.runs}')
+    if args.jobs < 1:
+        p.error(f'-j must be at least 1, not {args.jobs}')
+    if args.max_runs < 0:
+        p.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
+    if args.timeout is not None and not (args.timeout > 0 and math.isfinite(args.timeout)):  # also nan and inf
+        p.error(f'--timeout must be a number of seconds above 0, not {args.timeout}')
     if args.match is not None:  # compiled here, so a bad pattern is one sentence before any run, not a traceback
         if args.any_failure:
             p.error('use --match or --any-failure, not both')

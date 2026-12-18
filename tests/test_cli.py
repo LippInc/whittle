@@ -134,6 +134,14 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn(b'(1,)', read(os.path.join(self.dir, 'values.whittled.py')))
 
+    def test_a_culprit_inside_a_long_word_shrinks_to_itself(self):
+        # letters, digits and _ used to be one token, so the answer kept the whole line around the culprit
+        lines = [f'line_{i:06d}_{"BOOM" if i == 1234 else "ok"}_{"x" * 60}\n' for i in range(3000)]
+        path = self.write('big.txt', ''.join(lines))
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), b'BOOM')
+
     def test_nothing_to_remove_reads_100_percent(self):
         code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
@@ -370,9 +378,20 @@ class HostileTest(CliTest):
         for argv in (['shrink', '--', PY], ['shrink', 'a', 'b', '--', PY], ['diff', 'a', '--', PY], ['check', 'x', '--', PY],
                      ['check'], ['check', '--runs', '0', '--', PY], ['check', '-j', '0', '--', PY],
                      ['check', '--timeout', '0', '--', PY], ['check', '--timeout', '-1', '--', PY],
+                     ['check', '--timeout', 'nan', '--', PY], ['check', '--timeout', 'inf', '--', PY],
+                     ['check', '--timeout', 'soon', '--', PY], ['check', '--runs', '2.5', '--', PY],
                      ['check', '--max-runs', '-1', '--', PY]):
             code, out = whittle(*argv)
             self.assertEqual(code, 2, (argv, out))
+            self.assertCleanExit(out)
+
+    def test_a_bad_number_names_its_option(self):
+        for argv, said in ((['--runs', '0'], '--runs must be at least 1'), (['-j', '-2'], '-j must be at least 1'),
+                           (['--max-runs', '-1'], '--max-runs must be 0'), (['--timeout', 'nan'], '--timeout must be'),
+                           (['--timeout', 'inf'], '--timeout must be'), (['--timeout', '0'], '--timeout must be')):
+            code, out = whittle('check', *argv, '--', PY, '-c', 'pass')
+            self.assertEqual(code, 2, out)
+            self.assertIn(said, out)
             self.assertCleanExit(out)
 
     def test_bad_match_patterns_are_one_sentence(self):

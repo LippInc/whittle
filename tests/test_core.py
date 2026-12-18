@@ -2,8 +2,11 @@
 
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 """
+import io
 import os
 import re
+import subprocess
+import tarfile
 import sys
 import tempfile
 import threading
@@ -12,6 +15,7 @@ import tracemalloc
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import whittle  # noqa: E402
@@ -326,6 +330,35 @@ class InputTest(unittest.TestCase):
     def test_revision_starting_with_a_dash_is_refused(self):
         with self.assertRaises(SystemExit):
             whittle.load('--output=/tmp/evil')
+
+    def test_revision_with_paths_outside_its_tree_is_refused(self):
+        # git itself never stores such names, but a crafted archive could; nothing may be written outside the work folder
+        evil_names = ['../outside.txt', '/etc/whittle-test', 'a/../../outside.txt']
+        if os.name == 'nt':  # names git allows on Linux, which Windows reads as a way out or a drive
+            evil_names += ['a\\..\\..\\outside.txt', 'C:/outside.txt', 'C:outside.txt']
+        for evil in evil_names:
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode='w') as tar:
+                member = tarfile.TarInfo(evil)
+                member.size = 3
+                tar.addfile(member, io.BytesIO(b'bad'))
+            archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
+            with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+                with self.assertRaises(SystemExit) as refused:
+                    whittle.load('v1.0')
+            self.assertIn('paths outside its own tree', str(refused.exception))
+
+    def test_revision_with_ordinary_paths_loads(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w') as tar:
+            for name in ('src/a.py', 'a..b/c.txt', 'top.txt'):  # `..` inside a name is not a way out
+                member = tarfile.TarInfo(name)
+                member.size = len(name)
+                tar.addfile(member, io.BytesIO(name.encode()))
+        archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
+        with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+            files = whittle.load('v1.0')
+        self.assertEqual(files, {'src/a.py': b'src/a.py', 'a..b/c.txt': b'a..b/c.txt', 'top.txt': b'top.txt'})
 
     def test_load_a_folder_skips_git(self):
         with tempfile.TemporaryDirectory() as folder:

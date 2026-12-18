@@ -408,9 +408,23 @@ def load(spec, name=None):
     if tar is None or tar.returncode:
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
     with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
-        if any(m.name.startswith('/') or '..' in m.name.split('/') for m in t.getmembers()):
+        if any(escapes(m.name) for m in t.getmembers()):
             raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
         return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+
+
+def escapes(name):
+    """Would a file of a tree, named `name`, land outside the folder it is written into? Read as a path of this
+    system, as stage() writes it: on Windows `a\\..\\..\\x` gets out too, and a part naming a drive (`C:x`) may."""
+    parts = name.split('/')
+    if name.startswith('/') or any(os.path.splitdrive(part)[0] for part in parts):  # no drives on POSIX
+        return True
+    root = os.path.abspath('whittle-tree')
+    target = os.path.abspath(os.path.join(root, *parts))
+    try:
+        return os.path.commonpath([root, target]) != root
+    except ValueError:  # on another drive
+        return True
 
 
 def plan(good, bad):

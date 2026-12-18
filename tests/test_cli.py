@@ -333,6 +333,7 @@ class HostileTest(CliTest):
     def test_empty_input(self):
         code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.test.py'), '{}', 'x')
         self.assertEqual(code, 1)
+        self.assertIn('passes in all 3 runs, so there is nothing to find', out)
         self.assertCleanExit(out)
 
     def test_missing_input(self):
@@ -360,6 +361,7 @@ class HostileTest(CliTest):
         code, out = whittle('diff', good, bad, '--', PY, fixture('config.test.py'), '{}')
         self.assertEqual(code, 1)
         self.assertIn('GOOD fails the same way too', out)
+        self.assertCleanExit(out)
 
     def config_text(self):
         return 'key1 = 1\nkey7 = -7\n'

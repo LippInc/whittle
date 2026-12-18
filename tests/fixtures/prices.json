@@ -1,0 +1,3606 @@
+{
+  "store": "corner",
+  "currency": "EUR",
+  "items": [
+    {
+      "sku": "A0000",
+      "name": "bread",
+      "price": 8.58,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0001",
+      "name": "tea",
+      "price": 1.58,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0002",
+      "name": "tea",
+      "price": 8.28,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0003",
+      "name": "tea",
+      "price": 4.47,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0004",
+      "name": "tea",
+      "price": 5.41,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0005",
+      "name": "tea",
+      "price": 8.58,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0006",
+      "name": "jam",
+      "price": 1.4,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0007",
+      "name": "milk",
+      "price": 3.32,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0008",
+      "name": "tea",
+      "price": 5.57,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0009",
+      "name": "milk",
+      "price": 3.98,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0010",
+      "name": "tea",
+      "price": 5.95,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0011",
+      "name": "jam",
+      "price": 7.22,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0012",
+      "name": "jam",
+      "price": 3.89,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0013",
+      "name": "milk",
+      "price": 1.65,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0014",
+      "name": "jam",
+      "price": 8.0,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0015",
+      "name": "tea",
+      "price": 1.94,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0016",
+      "name": "bread",
+      "price": 2.22,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0017",
+      "name": "tea",
+      "price": 8.7,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0018",
+      "name": "bread",
+      "price": 3.72,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0019",
+      "name": "jam",
+      "price": 5.64,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0020",
+      "name": "tea",
+      "price": 8.56,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0021",
+      "name": "tea",
+      "price": 1.49,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0022",
+      "name": "jam",
+      "price": 3.28,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0023",
+      "name": "bread",
+      "price": 1.18,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0024",
+      "name": "milk",
+      "price": 5.89,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0025",
+      "name": "milk",
+      "price": 7.15,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0026",
+      "name": "milk",
+      "price": 4.18,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0027",
+      "name": "milk",
+      "price": 4.59,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0028",
+      "name": "jam",
+      "price": 7.91,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0029",
+      "name": "jam",
+      "price": 8.89,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0030",
+      "name": "milk",
+      "price": 1.66,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0031",
+      "name": "milk",
+      "price": 1.1,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0032",
+      "name": "bread",
+      "price": 1.03,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0033",
+      "name": "bread",
+      "price": 5.88,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0034",
+      "name": "tea",
+      "price": 4.65,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0035",
+      "name": "jam",
+      "price": 4.15,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0036",
+      "name": "jam",
+      "price": 1.5,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0037",
+      "name": "jam",
+      "price": 2.3,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0038",
+      "name": "tea",
+      "price": 1.82,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0039",
+      "name": "tea",
+      "price": 8.59,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0040",
+      "name": "milk",
+      "price": 5.91,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0041",
+      "name": "bread",
+      "price": 8.64,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0042",
+      "name": "tea",
+      "price": 1.92,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0043",
+      "name": "jam",
+      "price": 4.87,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0044",
+      "name": "tea",
+      "price": 7.0,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0045",
+      "name": "milk",
+      "price": 5.13,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0046",
+      "name": "bread",
+      "price": 2.17,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0047",
+      "name": "bread",
+      "price": 8.83,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0048",
+      "name": "bread",
+      "price": 5.15,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0049",
+      "name": "milk",
+      "price": 5.26,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0050",
+      "name": "milk",
+      "price": 5.91,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0051",
+      "name": "jam",
+      "price": 6.92,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0052",
+      "name": "jam",
+      "price": 3.84,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0053",
+      "name": "bread",
+      "price": 4.78,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0054",
+      "name": "bread",
+      "price": 4.58,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0055",
+      "name": "tea",
+      "price": 2.76,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0056",
+      "name": "milk",
+      "price": 3.7,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0057",
+      "name": "tea",
+      "price": 4.84,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0058",
+      "name": "tea",
+      "price": 7.68,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0059",
+      "name": "milk",
+      "price": 4.82,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0060",
+      "name": "bread",
+      "price": 1.69,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0061",
+      "name": "jam",
+      "price": 6.95,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0062",
+      "name": "milk",
+      "price": 2.36,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0063",
+      "name": "milk",
+      "price": 5.73,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0064",
+      "name": "milk",
+      "price": 5.89,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0065",
+      "name": "bread",
+      "price": 2.25,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0066",
+      "name": "tea",
+      "price": 7.39,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0067",
+      "name": "milk",
+      "price": 4.47,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0068",
+      "name": "tea",
+      "price": 3.01,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0069",
+      "name": "milk",
+      "price": 7.11,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0070",
+      "name": "jam",
+      "price": 7.67,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0071",
+      "name": "bread",
+      "price": 8.18,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0072",
+      "name": "milk",
+      "price": 5.25,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0073",
+      "name": "milk",
+      "price": 5.87,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0074",
+      "name": "milk",
+      "price": 4.79,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0075",
+      "name": "tea",
+      "price": 3.61,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0076",
+      "name": "tea",
+      "price": 2.99,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0077",
+      "name": "tea",
+      "price": 5.06,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0078",
+      "name": "jam",
+      "price": 3.6,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0079",
+      "name": "bread",
+      "price": 4.62,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0080",
+      "name": "milk",
+      "price": 6.59,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0081",
+      "name": "milk",
+      "price": 7.72,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0082",
+      "name": "tea",
+      "price": 4.14,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0083",
+      "name": "milk",
+      "price": 4.43,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0084",
+      "name": "bread",
+      "price": 7.27,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0085",
+      "name": "bread",
+      "price": 2.14,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0086",
+      "name": "milk",
+      "price": 6.97,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0087",
+      "name": "jam",
+      "price": 2.3,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0088",
+      "name": "jam",
+      "price": 8.95,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0089",
+      "name": "jam",
+      "price": 2.57,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0090",
+      "name": "bread",
+      "price": 1.16,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0091",
+      "name": "tea",
+      "price": 4.07,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0092",
+      "name": "tea",
+      "price": 1.9,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0093",
+      "name": "tea",
+      "price": 3.12,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0094",
+      "name": "bread",
+      "price": 7.05,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0095",
+      "name": "bread",
+      "price": 4.25,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0096",
+      "name": "bread",
+      "price": 1.72,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0097",
+      "name": "milk",
+      "price": 4.4,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0098",
+      "name": "tea",
+      "price": 6.08,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0099",
+      "name": "milk",
+      "price": 1.53,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0100",
+      "name": "tea",
+      "price": 3.71,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0101",
+      "name": "milk",
+      "price": 1.35,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0102",
+      "name": "milk",
+      "price": 3.1,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0103",
+      "name": "bread",
+      "price": 6.03,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0104",
+      "name": "jam",
+      "price": 5.0,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0105",
+      "name": "bread",
+      "price": 7.43,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0106",
+      "name": "tea",
+      "price": 1.15,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0107",
+      "name": "jam",
+      "price": 2.97,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0108",
+      "name": "jam",
+      "price": 6.25,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0109",
+      "name": "bread",
+      "price": 6.5,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0110",
+      "name": "milk",
+      "price": 7.66,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0111",
+      "name": "bread",
+      "price": 8.86,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0112",
+      "name": "tea",
+      "price": 6.0,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0113",
+      "name": "milk",
+      "price": 1.44,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0114",
+      "name": "bread",
+      "price": 5.79,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0115",
+      "name": "jam",
+      "price": 2.48,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0116",
+      "name": "tea",
+      "price": 3.11,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0117",
+      "name": "bread",
+      "price": 2.96,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0118",
+      "name": "bread",
+      "price": 2.46,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0119",
+      "name": "tea",
+      "price": 4.8,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0120",
+      "name": "tea",
+      "price": 1.73,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0121",
+      "name": "jam",
+      "price": 5.69,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0122",
+      "name": "bread",
+      "price": 3.43,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0123",
+      "name": "milk",
+      "price": 6.26,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0124",
+      "name": "jam",
+      "price": 2.2,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0125",
+      "name": "jam",
+      "price": 6.87,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0126",
+      "name": "tea",
+      "price": 7.61,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0127",
+      "name": "tea",
+      "price": 1.33,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0128",
+      "name": "jam",
+      "price": 7.69,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0129",
+      "name": "tea",
+      "price": 6.01,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0130",
+      "name": "bread",
+      "price": 1.03,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0131",
+      "name": "tea",
+      "price": 6.27,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0132",
+      "name": "jam",
+      "price": 3.02,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0133",
+      "name": "milk",
+      "price": 6.83,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0134",
+      "name": "jam",
+      "price": 4.95,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0135",
+      "name": "jam",
+      "price": 8.28,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0136",
+      "name": "milk",
+      "price": 1.62,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0137",
+      "name": "bread",
+      "price": 6.21,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0138",
+      "name": "milk",
+      "price": 1.1,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0139",
+      "name": "bread",
+      "price": 8.78,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0140",
+      "name": "milk",
+      "price": 6.41,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0141",
+      "name": "bread",
+      "price": 4.72,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0142",
+      "name": "milk",
+      "price": 3.49,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0143",
+      "name": "tea",
+      "price": 3.32,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0144",
+      "name": "jam",
+      "price": 8.95,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0145",
+      "name": "milk",
+      "price": 1.6,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0146",
+      "name": "bread",
+      "price": 8.62,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0147",
+      "name": "bread",
+      "price": 8.09,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0148",
+      "name": "jam",
+      "price": 8.18,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0149",
+      "name": "tea",
+      "price": 2.27,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0150",
+      "name": "jam",
+      "price": 4.24,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0151",
+      "name": "bread",
+      "price": 4.01,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0152",
+      "name": "tea",
+      "price": 3.6,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0153",
+      "name": "tea",
+      "price": 8.52,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0154",
+      "name": "tea",
+      "price": 8.21,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0155",
+      "name": "bread",
+      "price": 1.52,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0156",
+      "name": "tea",
+      "price": 3.89,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0157",
+      "name": "tea",
+      "price": 3.25,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0158",
+      "name": "bread",
+      "price": 6.08,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0159",
+      "name": "bread",
+      "price": 4.49,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0160",
+      "name": "bread",
+      "price": 7.28,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0161",
+      "name": "jam",
+      "price": 8.31,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0162",
+      "name": "tea",
+      "price": 1.4,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0163",
+      "name": "milk",
+      "price": 6.16,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0164",
+      "name": "tea",
+      "price": 8.3,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0165",
+      "name": "jam",
+      "price": 4.32,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0166",
+      "name": "bread",
+      "price": 6.91,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0167",
+      "name": "milk",
+      "price": 3.41,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0168",
+      "name": "milk",
+      "price": 6.15,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0169",
+      "name": "jam",
+      "price": 5.4,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0170",
+      "name": "jam",
+      "price": 4.42,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0171",
+      "name": "tea",
+      "price": 2.4,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0172",
+      "name": "milk",
+      "price": 3.95,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0173",
+      "name": "jam",
+      "price": 4.06,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0174",
+      "name": "bread",
+      "price": 3.71,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0175",
+      "name": "bread",
+      "price": 5.59,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0176",
+      "name": "milk",
+      "price": 1.74,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0177",
+      "name": "jam",
+      "price": 6.17,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0178",
+      "name": "tea",
+      "price": 2.02,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0179",
+      "name": "jam",
+      "price": 8.75,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0180",
+      "name": "tea",
+      "price": 4.13,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0181",
+      "name": "milk",
+      "price": 7.26,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0182",
+      "name": "milk",
+      "price": 5.18,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0183",
+      "name": "jam",
+      "price": 1.68,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0184",
+      "name": "milk",
+      "price": 2.86,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0185",
+      "name": "bread",
+      "price": 8.7,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0186",
+      "name": "jam",
+      "price": 6.59,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0187",
+      "name": "tea",
+      "price": 3.4,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0188",
+      "name": "bread",
+      "price": 2.79,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0189",
+      "name": "bread",
+      "price": 8.97,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0190",
+      "name": "milk",
+      "price": 4.8,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0191",
+      "name": "milk",
+      "price": 1.23,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0192",
+      "name": "bread",
+      "price": 1.44,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0193",
+      "name": "jam",
+      "price": 1.65,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0194",
+      "name": "jam",
+      "price": 8.4,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0195",
+      "name": "tea",
+      "price": 6.57,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0196",
+      "name": "jam",
+      "price": 2.58,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0197",
+      "name": "tea",
+      "price": 2.64,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0198",
+      "name": "milk",
+      "price": 2.85,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0199",
+      "name": "bread",
+      "price": 1.87,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0200",
+      "name": "milk",
+      "price": 8.17,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0201",
+      "name": "tea",
+      "price": 8.59,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0202",
+      "name": "tea",
+      "price": 2.7,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0203",
+      "name": "tea",
+      "price": 6.68,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0204",
+      "name": "jam",
+      "price": 8.19,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0205",
+      "name": "tea",
+      "price": 8.98,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0206",
+      "name": "milk",
+      "price": 2.48,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0207",
+      "name": "bread",
+      "price": 6.32,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0208",
+      "name": "bread",
+      "price": 4.54,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0209",
+      "name": "tea",
+      "price": 3.24,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0210",
+      "name": "tea",
+      "price": 5.49,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0211",
+      "name": "bread",
+      "price": 7.15,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0212",
+      "name": "tea",
+      "price": 1.39,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0213",
+      "name": "bread",
+      "price": 5.33,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0214",
+      "name": "bread",
+      "price": 3.91,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0215",
+      "name": "jam",
+      "price": 2.98,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0216",
+      "name": "jam",
+      "price": 1.28,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0217",
+      "name": "bread",
+      "price": 2.56,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0218",
+      "name": "bread",
+      "price": 3.9,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0219",
+      "name": "tea",
+      "price": 3.1,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0220",
+      "name": "bread",
+      "price": 1.03,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0221",
+      "name": "milk",
+      "price": 1.86,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0222",
+      "name": "bread",
+      "price": 8.31,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0223",
+      "name": "jam",
+      "price": 2.46,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0224",
+      "name": "milk",
+      "price": 5.86,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0225",
+      "name": "jam",
+      "price": 3.89,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0226",
+      "name": "milk",
+      "price": 4.13,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0227",
+      "name": "jam",
+      "price": 1.52,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0228",
+      "name": "bread",
+      "price": 2.29,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0229",
+      "name": "tea",
+      "price": 3.12,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0230",
+      "name": "tea",
+      "price": 4.37,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0231",
+      "name": "milk",
+      "price": 2.06,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0232",
+      "name": "milk",
+      "price": 6.98,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0233",
+      "name": "bread",
+      "price": 3.24,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0234",
+      "name": "bread",
+      "price": 6.9,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0235",
+      "name": "milk",
+      "price": 2.49,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0236",
+      "name": "bread",
+      "price": 8.07,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0237",
+      "name": "tea",
+      "price": 4.17,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0238",
+      "name": "milk",
+      "price": 6.2,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0239",
+      "name": "jam",
+      "price": 8.93,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0240",
+      "name": "jam",
+      "price": 8.06,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0241",
+      "name": "bread",
+      "price": 1.32,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0242",
+      "name": "tea",
+      "price": 1.4,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0243",
+      "name": "bread",
+      "price": 5.1,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0244",
+      "name": "bread",
+      "price": 7.2,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0245",
+      "name": "bread",
+      "price": 2.74,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0246",
+      "name": "milk",
+      "price": 1.35,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0247",
+      "name": "milk",
+      "price": 7.52,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0248",
+      "name": "bread",
+      "price": 2.48,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0249",
+      "name": "milk",
+      "price": 1.25,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0250",
+      "name": "jam",
+      "price": 1.51,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0251",
+      "name": "milk",
+      "price": 6.11,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0252",
+      "name": "milk",
+      "price": 4.18,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0253",
+      "name": "bread",
+      "price": 6.34,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0254",
+      "name": "bread",
+      "price": 6.96,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0255",
+      "name": "jam",
+      "price": 1.15,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0256",
+      "name": "milk",
+      "price": 4.13,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0257",
+      "name": "tea",
+      "price": 4.47,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0258",
+      "name": "tea",
+      "price": 7.56,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0259",
+      "name": "bread",
+      "price": 4.69,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0260",
+      "name": "tea",
+      "price": 1.41,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0261",
+      "name": "jam",
+      "price": 1.71,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0262",
+      "name": "milk",
+      "price": 2.17,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0263",
+      "name": "milk",
+      "price": "1,50 EUR",
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0264",
+      "name": "jam",
+      "price": 7.03,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0265",
+      "name": "milk",
+      "price": 7.7,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0266",
+      "name": "bread",
+      "price": 1.43,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0267",
+      "name": "milk",
+      "price": 6.12,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0268",
+      "name": "jam",
+      "price": 5.92,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0269",
+      "name": "milk",
+      "price": 5.52,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0270",
+      "name": "milk",
+      "price": 4.07,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0271",
+      "name": "milk",
+      "price": 8.77,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0272",
+      "name": "tea",
+      "price": 6.34,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0273",
+      "name": "jam",
+      "price": 5.8,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0274",
+      "name": "jam",
+      "price": 3.47,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0275",
+      "name": "jam",
+      "price": 6.27,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0276",
+      "name": "jam",
+      "price": 2.43,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0277",
+      "name": "jam",
+      "price": 4.72,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0278",
+      "name": "jam",
+      "price": 7.69,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0279",
+      "name": "tea",
+      "price": 1.54,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0280",
+      "name": "bread",
+      "price": 1.73,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0281",
+      "name": "tea",
+      "price": 1.33,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0282",
+      "name": "bread",
+      "price": 7.22,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0283",
+      "name": "jam",
+      "price": 6.22,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0284",
+      "name": "tea",
+      "price": 8.97,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0285",
+      "name": "milk",
+      "price": 8.85,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0286",
+      "name": "milk",
+      "price": 6.49,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0287",
+      "name": "bread",
+      "price": 5.88,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0288",
+      "name": "bread",
+      "price": 8.17,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0289",
+      "name": "milk",
+      "price": 3.03,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0290",
+      "name": "bread",
+      "price": 5.93,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0291",
+      "name": "bread",
+      "price": 1.29,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0292",
+      "name": "milk",
+      "price": 6.09,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0293",
+      "name": "bread",
+      "price": 8.16,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0294",
+      "name": "tea",
+      "price": 7.15,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0295",
+      "name": "bread",
+      "price": 8.73,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0296",
+      "name": "tea",
+      "price": 3.02,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0297",
+      "name": "bread",
+      "price": 3.12,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0298",
+      "name": "milk",
+      "price": 3.88,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0299",
+      "name": "milk",
+      "price": 2.41,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0300",
+      "name": "bread",
+      "price": 3.48,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0301",
+      "name": "tea",
+      "price": 6.98,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0302",
+      "name": "bread",
+      "price": 5.93,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0303",
+      "name": "bread",
+      "price": 8.16,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0304",
+      "name": "milk",
+      "price": 5.9,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0305",
+      "name": "tea",
+      "price": 1.02,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0306",
+      "name": "tea",
+      "price": 5.18,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0307",
+      "name": "bread",
+      "price": 5.71,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0308",
+      "name": "jam",
+      "price": 2.27,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0309",
+      "name": "milk",
+      "price": 4.61,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0310",
+      "name": "milk",
+      "price": 7.97,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0311",
+      "name": "bread",
+      "price": 8.74,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0312",
+      "name": "bread",
+      "price": 5.76,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0313",
+      "name": "jam",
+      "price": 2.99,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0314",
+      "name": "tea",
+      "price": 5.25,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0315",
+      "name": "milk",
+      "price": 2.27,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0316",
+      "name": "milk",
+      "price": 2.14,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0317",
+      "name": "jam",
+      "price": 7.51,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0318",
+      "name": "bread",
+      "price": 1.51,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0319",
+      "name": "jam",
+      "price": 6.72,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0320",
+      "name": "jam",
+      "price": 6.96,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0321",
+      "name": "jam",
+      "price": 2.4,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0322",
+      "name": "milk",
+      "price": 6.15,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0323",
+      "name": "bread",
+      "price": 6.69,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0324",
+      "name": "jam",
+      "price": 6.49,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0325",
+      "name": "milk",
+      "price": 1.68,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0326",
+      "name": "bread",
+      "price": 8.24,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0327",
+      "name": "bread",
+      "price": 2.54,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0328",
+      "name": "milk",
+      "price": 4.04,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0329",
+      "name": "tea",
+      "price": 7.86,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0330",
+      "name": "milk",
+      "price": 5.56,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0331",
+      "name": "jam",
+      "price": 5.98,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0332",
+      "name": "milk",
+      "price": 2.16,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0333",
+      "name": "tea",
+      "price": 5.98,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0334",
+      "name": "milk",
+      "price": 6.61,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0335",
+      "name": "milk",
+      "price": 6.54,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0336",
+      "name": "tea",
+      "price": 6.89,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0337",
+      "name": "bread",
+      "price": 2.59,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0338",
+      "name": "jam",
+      "price": 1.86,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0339",
+      "name": "tea",
+      "price": 1.27,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0340",
+      "name": "bread",
+      "price": 4.82,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0341",
+      "name": "milk",
+      "price": 3.36,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0342",
+      "name": "bread",
+      "price": 1.17,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0343",
+      "name": "tea",
+      "price": 6.73,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0344",
+      "name": "jam",
+      "price": 7.81,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0345",
+      "name": "tea",
+      "price": 4.49,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0346",
+      "name": "jam",
+      "price": 6.64,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0347",
+      "name": "tea",
+      "price": 5.6,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0348",
+      "name": "jam",
+      "price": 1.01,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0349",
+      "name": "tea",
+      "price": 1.03,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0350",
+      "name": "jam",
+      "price": 6.56,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0351",
+      "name": "bread",
+      "price": 8.66,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0352",
+      "name": "milk",
+      "price": 3.27,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0353",
+      "name": "milk",
+      "price": 4.99,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0354",
+      "name": "tea",
+      "price": 4.92,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0355",
+      "name": "bread",
+      "price": 3.84,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0356",
+      "name": "tea",
+      "price": 4.38,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0357",
+      "name": "milk",
+      "price": 3.43,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0358",
+      "name": "milk",
+      "price": 4.03,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0359",
+      "name": "milk",
+      "price": 5.25,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0360",
+      "name": "bread",
+      "price": 5.17,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0361",
+      "name": "bread",
+      "price": 2.36,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0362",
+      "name": "bread",
+      "price": 5.63,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0363",
+      "name": "jam",
+      "price": 6.14,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0364",
+      "name": "milk",
+      "price": 3.14,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0365",
+      "name": "milk",
+      "price": 8.8,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0366",
+      "name": "bread",
+      "price": 2.29,
+      "tags": [
+        "sale",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0367",
+      "name": "bread",
+      "price": 8.8,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0368",
+      "name": "tea",
+      "price": 2.56,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0369",
+      "name": "bread",
+      "price": 6.87,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0370",
+      "name": "milk",
+      "price": 1.87,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0371",
+      "name": "milk",
+      "price": 8.08,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0372",
+      "name": "tea",
+      "price": 4.19,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0373",
+      "name": "milk",
+      "price": 5.0,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0374",
+      "name": "tea",
+      "price": 2.13,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0375",
+      "name": "milk",
+      "price": 8.26,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0376",
+      "name": "jam",
+      "price": 7.77,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0377",
+      "name": "milk",
+      "price": 6.13,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0378",
+      "name": "bread",
+      "price": 3.08,
+      "tags": [
+        "eco",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0379",
+      "name": "milk",
+      "price": 7.26,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0380",
+      "name": "jam",
+      "price": 4.86,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0381",
+      "name": "jam",
+      "price": 5.15,
+      "tags": [
+        "new",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0382",
+      "name": "bread",
+      "price": 7.23,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0383",
+      "name": "tea",
+      "price": 1.31,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0384",
+      "name": "milk",
+      "price": 5.15,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0385",
+      "name": "jam",
+      "price": 5.33,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0386",
+      "name": "tea",
+      "price": 6.11,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0387",
+      "name": "bread",
+      "price": 4.28,
+      "tags": [
+        "local",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0388",
+      "name": "milk",
+      "price": 4.14,
+      "tags": [
+        "eco",
+        "sale"
+      ]
+    },
+    {
+      "sku": "A0389",
+      "name": "bread",
+      "price": 6.1,
+      "tags": [
+        "sale",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0390",
+      "name": "jam",
+      "price": 4.2,
+      "tags": [
+        "eco",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0391",
+      "name": "jam",
+      "price": 8.32,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0392",
+      "name": "bread",
+      "price": 1.87,
+      "tags": [
+        "sale",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0393",
+      "name": "jam",
+      "price": 8.52,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0394",
+      "name": "jam",
+      "price": 2.7,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0395",
+      "name": "milk",
+      "price": 4.75,
+      "tags": [
+        "new",
+        "eco"
+      ]
+    },
+    {
+      "sku": "A0396",
+      "name": "bread",
+      "price": 6.33,
+      "tags": [
+        "local",
+        "new"
+      ]
+    },
+    {
+      "sku": "A0397",
+      "name": "bread",
+      "price": 7.08,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0398",
+      "name": "bread",
+      "price": 7.27,
+      "tags": [
+        "new",
+        "local"
+      ]
+    },
+    {
+      "sku": "A0399",
+      "name": "jam",
+      "price": 6.5,
+      "tags": [
+        "local",
+        "sale"
+      ]
+    }
+  ]
+}

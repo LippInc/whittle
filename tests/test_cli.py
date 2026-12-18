@@ -52,6 +52,17 @@ def remove(path):
     shutil.rmtree(path, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
 
 
+def ignores_case(folder):
+    """Does the file system under `folder` read README and readme as one name?"""
+    probe = os.path.join(folder, 'case-probe')
+    with open(probe, 'w'):
+        pass
+    try:
+        return os.path.exists(os.path.join(folder, 'CASE-PROBE'))
+    finally:
+        os.remove(probe)
+
+
 def alive(pid):
     if os.name == 'nt':
         out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
@@ -276,6 +287,18 @@ class DiffTest(CliTest):
                 self.assertIn(f'  {good}: deleted\n', out)
                 self.assertCleanExit(out)
 
+    def test_names_that_differ_only_in_case(self):
+        # GOOD's notes.txt, BAD's NOTES.txt, not alike enough to be a rename. Where names ignore case (Windows, macOS)
+        # no tree can hold both, so the answer needs both changes; elsewhere the new file alone is enough.
+        self.write('good/notes.txt', 'old\n')
+        self.write('bad/NOTES.txt', 'new\n')
+        for side in ('good', 'bad'):
+            self.write(f'{side}/app.py', 'if open("NOTES.txt").read() == "new\\n":\n    raise ValueError("new notes")\n')
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'app.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 2 changes cause it' if ignores_case(self.dir) else '1 of 2 changes cause it', out)
+        self.assertIn('  NOTES.txt: added\n', out)
+
     def test_a_folder_whose_files_all_go_is_gone_too(self):
         # git keeps no empty folders, so a candidate that deletes plugins/a.py has no plugins/ at all
         self.write('good/plugins/a.py', 'x = 1\n')
@@ -402,6 +425,47 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), b'BOOM')
+
+    def test_a_revision_holding_two_names_that_differ_only_in_case(self):
+        # git can hold README and readme side by side; a file system that ignores case cannot, so whittle refuses
+        # there instead of writing one over the other. Elsewhere they are two files like any others.
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(repo)
+
+        def git(*args, **kw):
+            return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *args],
+                                  check=True, capture_output=True, **kw)
+        git('init', '-q')
+        self.write('repo/check.py', 'import sys\nsys.exit(open("v.txt").read() == "2\\n")\n')
+        self.write('repo/v.txt', '1\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'v1')
+        self.write('repo/v.txt', '2\n')
+        git('add', 'v.txt')
+        blob = git('hash-object', '-w', '--stdin', input=b'docs\n').stdout.decode().strip()
+        for name in ('README', 'readme'):  # straight into the index, whatever the file system does with the names
+            git('update-index', '--add', '--cacheinfo', f'100644,{blob},{name}')
+        git('commit', '-q', '-m', 'v2')
+        code, out = whittle('diff', 'HEAD~1', 'HEAD', '--', PY, 'check.py', cwd=repo)
+        if ignores_case(self.dir):
+            self.assertEqual(code, 1, out)
+            self.assertIn('BAD holds README and readme', out)
+        else:
+            self.assertEqual(code, 0, out)
+            self.assertIn('1 of 3 changes cause it', out)
+        self.assertCleanExit(out)
+
+    def test_a_failure_that_needs_no_input_says_so(self):
+        path = self.write('x.txt', 'a\nb\nc\n')
+        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)')
+        self.assertEqual(code, 0, out)
+        self.assertIn('an empty input fails the same way', out)
+        self.assertNotIn('--timeout', out)
+        code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
+        self.assertIn('an empty input fails the same way', out)
+        self.assertIn('raise --timeout', out)
 
     def test_shrinking_a_folder_says_to_use_diff(self):
         os.makedirs(os.path.join(self.dir, 'adir'))

@@ -1,0 +1,5 @@
+$ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
+    5x  exit 1: KeyError: <str> in <module>  (0.13-0.24 s)
+    4x  pass  (0.08-0.15 s)
+    3x  exit 1: TimeoutError: upstream slow in <module>  (0.19-0.22 s)
+[0.4 s, exit 1]

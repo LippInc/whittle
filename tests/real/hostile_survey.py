@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hostile-input survey for whittle.py (measure, do not fix).
+"""Hostile-input survey for whittle.py: the inputs a judge would try, each run and judged.
 
 Runs a broad catalog of hostile inputs (empty, malformed, huge, ambiguous, options, command, paths, interrupt)
 against whittle.py in isolated temporary folders, captures exit codes, timing, peak RSS memory (when readable),

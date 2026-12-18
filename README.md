@@ -14,6 +14,31 @@ files. Given that commit and the upstream regression test, whittle names the lin
 
 <!-- run pytest -->
 ```
+$ python3 tests/real/run_15412.py ../pytest-15412
+...
+$ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
+target: exit 1: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel  (BAD fails this way 3/3; GOOD: pass)
+15 of 186 changes cause it (228 runs):
+  src/_pytest/python_api.py:19
+    + from typing import SupportsAbs
+  src/_pytest/python_api.py:433
+    +     def __init__(
+    +         self,
+    +         expected: ExpectedT,
+    +         rel: float | Decimal | timedelta | None,
+    +         abs: float | Decimal | timedelta | None,
+    +         nan_ok: bool,
+    +     ) -> None:
+    +         if rel is not None:
+    +             if not isinstance(expected, SupportsAbs):
+    +                 raise TypeError(
+    +                     f"expected value must support abs(...) when relative tolerance is used, "
+    +                     f"got {type(expected).__name__}"
+    +                 )
+    +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
+verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
+so reverting just these ends this failure
+[295.3 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -39,6 +64,13 @@ smallest price list that still crashes the script in the same place:
 
 <!-- run prices -->
 ```
+$ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
+target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (the same in 3/3 runs)
+56,555 bytes -> 24 bytes (0.0424 %) in 379 runs; saved to tests\fixtures\prices.whittled.json
+verified: fails as the target in 3/3 runs
+---
+{"items":[{"price":""}]}
+[9.2 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -47,9 +79,9 @@ A test that fails only sometimes. `check` runs it and lists every way it ended, 
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    4x  exit 1: TimeoutError: upstream slow in <module>  (0.17-0.24 s)
-    4x  pass  (0.05-0.12 s)
-    4x  exit 1: KeyError: <str> in <module>  (0.14-0.20 s)
+    5x  exit 1: KeyError: <str> in <module>  (0.13-0.24 s)
+    4x  pass  (0.08-0.15 s)
+    3x  exit 1: TimeoutError: upstream slow in <module>  (0.19-0.22 s)
 [0.4 s, exit 1]
 ```
 <!-- end check -->
@@ -71,6 +103,23 @@ script's own statistics instead:
 
 <!-- run mailbox -->
 ```
+$ python3 tests/fixtures/make_mailbox.py list.mbox
+
+[0.1 s, exit 0]
+$ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
+target: exit 1: IndexError: list index out of range in startswith_fws  (the same in 3/3 runs)
+1,163,446 bytes -> 87 bytes (0.00748 %) in 180 runs; saved to list.whittled.mbox
+verified: fails as the target in 3/3 runs
+---
+From 
+To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
+[9.9 s, exit 0]
+$ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
+target: failure  (the same in 3/3 runs)
+1,163,446 bytes -> 0 bytes (0 %) in 12 runs; saved to list.whittled.mbox
+verified: fails as the target in 3/3 runs
+---
+[2.3 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -80,6 +129,17 @@ commit's index. whittle runs inside the hook and compares the two environments:
 
 <!-- run hook -->
 ```
+$ python3 tests/real/hook_env.py
+$ git commit -a  (the outer commit, in the scratch repository)
+error: invalid object 100644 ce013625030ba8dba906f756967f9e9ca394464a for 'a.txt'
+error: Error building trees
+$ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
+target: exit 1: CalledProcessError: Command '[<str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>]' returned non-zero exit status N. in run  (BAD fails this way 3/3; GOOD: pass)
+1 of 12 changes cause it (11 runs):
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp2ec4eh45/repo/.git/index.lock
+verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
+so reverting just these ends this failure
+[4.3 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -155,7 +215,7 @@ what whittle prints.
 |---|---|---|
 | **Empty** | | |
 | an empty file | says it passes: nothing to find | `test_empty_input` |
-| a failure that needs none of the input | answers with the empty input, after one run | `test_empty_set_is_interesting` |
+| a failure that needs none of the input | answers with the empty input, and says the failure does not depend on it | `test_empty_set_is_interesting`, `test_a_failure_that_needs_no_input_says_so` |
 | an input or a program that does not exist | one sentence, exit 1 | `test_missing_input`, `test_command_not_found` |
 | a folder given to `shrink` | one sentence: shrink takes one file | `test_shrinking_a_folder_says_to_use_diff` |
 | an input that does not fail | refuses: nothing to find | `test_input_that_does_not_fail` |
@@ -166,9 +226,11 @@ what whittle prints.
 | an environment dump with a NUL byte in a value | one sentence: no variable can hold one | `test_a_nul_byte_in_an_env_dump_is_one_sentence` |
 | values that span lines (a dump from `env -0`) | read one variable per NUL; the answer quotes them | `test_diff_environments_read_from_env_0` |
 | a file in GOOD that is a folder in BAD, or the other way | both changes named; a tree that would need both never runs | `test_a_file_that_becomes_a_folder_and_back` |
+| names that differ only in case (`notes.txt`, `NOTES.txt`) | where names ignore case (Windows, macOS), never both in one run; a revision holding both is refused there | `test_names_that_differ_only_in_case`, `test_a_revision_holding_two_names_that_differ_only_in_case` |
 | a git revision with paths holding `..`, `/`, `\` or a drive | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused` |
 | a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
 | a bad or empty `--match` pattern | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
+| a `--timeout` too short for the program to start | the empty answer says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so` |
 | wrong inputs, no `--`, an option set to 0, a negative, `nan` or `inf` | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
 | **Huge** | | |
 | a 20 MB file, the culprit inside one long word | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself` |
@@ -205,30 +267,30 @@ Bad input ends in one sentence (or the usage), never a traceback:
 ```
 $ python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.py {}
 whittle: No such file or directory: missing.json
-[0.1 s, exit 1]
+[0.2 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.2 s, exit 1]
+[0.3 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: <str> in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.2 s, exit 1]
+[0.3 s, exit 1]
 $ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
 target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (BAD fails this way 3/3; GOOD: exit 1: ValueError: could not convert string to float: <str> in parse_price)
 whittle: GOOD fails the same way too, so the difference is not what causes it
-[0.3 s, exit 1]
+[0.4 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
-[0.1 s, exit 1]
+[0.2 s, exit 1]
 $ python3 whittle.py check -- no-such-program
 whittle: The system cannot find the file specified: no-such-program
-[0.1 s, exit 1]
+[0.2 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json
 usage: whittle [-h] [--runs RUNS] [--timeout TIMEOUT] [-j JOBS]
                [--match MATCH] [--any-failure] [--max-runs MAX_RUNS] [--env]
                {shrink,diff,check} [inputs ...]
 whittle: error: put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}
-[0.1 s, exit 2]
+[0.2 s, exit 2]
 ```
 <!-- end bad -->
 
@@ -239,6 +301,9 @@ last run, in full in [docs/runs/survey.txt](docs/runs/survey.txt):
 
 <!-- run survey -->
 ```
+$ python3 tests/real/hostile_survey.py
+...
+[270.5 s, exit 0]
 ```
 <!-- end survey -->
 
@@ -249,8 +314,12 @@ last run, in full in [docs/runs/survey.txt](docs/runs/survey.txt):
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole.
-- Two file names that differ only in case (`README`, `readme`) are one file on Windows and macOS, so a git revision
-  holding both cannot be written there faithfully.
+- A git revision holding two names that differ only in case (`README`, `readme`) is refused on Windows and macOS,
+  which cannot keep them apart; run whittle on Linux or WSL for it.
+- Trees are copied file by file. In a folder a link to a file becomes a copy of it and a link to a folder is
+  skipped; in a git revision every link is skipped. Empty folders are not copied (git keeps none either).
+- Files are copied as bytes, without their permissions. On Linux and macOS a script the command runs directly
+  (`./run.sh`) is not executable in the copies; run it through its interpreter (`sh run.sh`).
 - Every file a run changed (its modification time moved) is written again before the next run, so a run that edits
   its own files cannot change the next one; files a run *creates* do stay for the next run in the same folder.
 - `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
@@ -279,5 +348,10 @@ also fails if a number in the text was not printed by one of those runs.
 
 <!-- run tests -->
 ```
+$ python3 -m unittest discover -s tests
+...
+
+OK (skipped=1)
+[95.0 s, exit 0]
 ```
 <!-- end tests -->

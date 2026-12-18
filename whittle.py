@@ -456,6 +456,10 @@ def shrink(args, runner):
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
+    if not data:  # say so: an answer of nothing reads like a bug in whittle otherwise
+        print('an empty input fails the same way, so this failure does not depend on the input'
+              + (f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
+                 if target == 'timeout' else ''))
     if len(data) <= 400:
         print('---\n' + data.decode('utf-8', 'replace'))
     return 0 if confirmed == args.runs else 1
@@ -596,26 +600,44 @@ def materialize(slots, chosen, good, bad):
     return files
 
 
-def clashes(good, bad):
-    """{path: the paths under it} for each path that is a file in one tree and a folder in the other (GOOD's file
-    conf, BAD's conf/main.ini). Almost always empty."""
-    paths = set(good) | set(bad)
-    folders = set()
+def ignores_case(folder):
+    """Does the file system under `folder` read README and readme as one name? (Windows and macOS do by default.)"""
+    probe = os.path.join(folder, 'case-probe')
+    with open(probe, 'w'):
+        pass
+    try:
+        return os.path.exists(os.path.join(folder, 'CASE-PROBE'))
+    finally:
+        os.remove(probe)
+
+
+def clashes(good, bad, fold):
+    """Pairs of paths that no one tree can hold together: a file in one tree that is a folder in the other (GOOD's
+    file conf, BAD's conf/main.ini), and, where `fold` says the file system ignores case, two names that differ only
+    in case (GOOD's notes.txt, BAD's NOTES.txt). Almost always none."""
+    paths = sorted(set(good) | set(bad))
+    named = collections.defaultdict(list)  # a name as the file system reads it -> the paths that have it
     for path in paths:
-        folder = path.rpartition('/')[0]
+        named[fold(path)].append(path)
+    folders = set()
+    for name in named:
+        folder = name.rpartition('/')[0]
         while folder and folder not in folders:
             folders.add(folder)
             folder = folder.rpartition('/')[0]
-    return {path: [p for p in paths if p.startswith(path + '/')] for path in paths & folders}
+    pairs = [pair for same in named.values() for pair in itertools.combinations(same, 2)]
+    for name in named.keys() & folders:
+        pairs += [(path, inside) for path in named[name] for inside in paths if fold(inside).startswith(name + '/')]
+    return pairs
 
 
-def unbuildable(files, good, clash):
-    """Would this candidate hold a file and a folder of one name (GOOD's conf kept, BAD's conf/main.ini added)? No
-    tree can, so it counts as not failing without a run: ddmin's 'unresolved' outcome. The answer is then 1-minimal
-    among the candidates that can be built (here: conf/main.ini added AND conf deleted)."""
+def unbuildable(files, good, pairs):
+    """Would this candidate hold both paths of a clashing pair (GOOD's conf kept, BAD's conf/main.ini added)? No tree
+    can, so it counts as not failing without a run: ddmin's 'unresolved' outcome. The answer is then 1-minimal among
+    the candidates that can be built (here: conf/main.ini added AND conf deleted)."""
     def present(path):
         return files[path] is not None if path in files else path in good
-    return any(present(path) and any(map(present, under)) for path, under in clash.items())
+    return any(present(one) and present(other) for one, other in pairs)
 
 
 def describe(edit, slots, good, before=None):
@@ -704,7 +726,13 @@ def diff(args, runner):
         def show(edit, before):
             return describe(edit, slots, good, before)
 
-        clash = clashes(good, bad)
+        clash = clashes(good, bad, str.lower if ignores_case(runner.temp) else (lambda path: path))
+        for side, tree in (('GOOD', good), ('BAD', bad)):
+            both = [(one, other) for one, other in clash if one in tree and other in tree]
+            if both:
+                raise SystemExit(f'whittle: {side} holds {both[0][0]} and {both[0][1]}, which this file system cannot '
+                                 'keep apart (it ignores case in names); run whittle where names keep their case '
+                                 '(Linux, WSL)')
 
         def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
             files = materialize(slots, chosen, good, bad)

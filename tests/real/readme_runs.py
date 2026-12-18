@@ -59,7 +59,8 @@ def run_block(name):
         words = [sys.executable if word == 'python3' else word for word in shlex.split(command)]
         start = time.monotonic()
         done = subprocess.run(words, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out = done.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').replace(home, '~').rstrip('\n')
+        out = done.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').replace(home, '~')
+        out = out.replace(home.replace('\\', '/'), '~').rstrip('\n')  # Windows prints it both ways (C:/Users/...)
         parts.append(f'$ {command}\n{out}\n[{time.monotonic() - start:.1f} s, exit {done.returncode}]')
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     (RUNS_DIR / f'{name}.txt').write_text('\n'.join(parts) + '\n', encoding='utf-8')

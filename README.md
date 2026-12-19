@@ -85,8 +85,7 @@ $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.
 
 ## Three real failures
 
-**A regression in pytest** (above). `python3 tests/real/run_15412.py` clones pytest, bisects, then runs whittle on
-the pull request, the commit, and the commit with `--match` for the message: [docs/runs/pytest.txt](docs/runs/pytest.txt).
+**A regression in pytest** (above): the pull request, the commit, and `--match` in [docs/runs/pytest.txt](docs/runs/pytest.txt).
 
 **A crash in Python's email package**: a synthetic mailing-list archive with two real CPython bugs planted ([gh-159621](https://github.com/python/cpython/issues/159621),
 [gh-151857](https://github.com/python/cpython/issues/151857)). whittle keeps the first; `--any-failure` drifts to an
@@ -134,11 +133,6 @@ so reverting just these ends this failure
 ```
 <!-- end hook -->
 
-## Next to the tools you know
-
-- **git bisect** names a commit; whittle, the lines inside it.
-- **Shrink Ray** and **picire** shrink one input via a script you write; whittle runs your command as is, and diffs.
-
 ## How it works
 
 whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing Input", 2002), with a
@@ -157,9 +151,11 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
    fingerprint becomes the new set; else chunks halve to single units (1-minimal).
 4. **Check, strictly** (`checking.py`). `verified`: every check run of the saved answer failed as the target, by fingerprint and
    *whole* error (all lines and causes, 2,000 characters each; paths, ids, numbers masked, plus input copies if what
-   remains of the original's). If only the whole error differs, whittle shows both and searches again by whole errors;
-   still different or flaky: NOT verified, exit 1. A whole error changing between runs is dropped: fingerprints must
-   match. If BAD minus a diff's answer still fails, other changes cause it too.
+   remains of the original's); and, read by no parser, every line it printed is one the original printed (masked
+   alike; source copies, test progress, bracket layout aside), with no new `file:line` outside the input and the
+   original's first error kept. Else whittle shows the difference and searches again with that check added; still
+   different or flaky: NOT verified, exit 1. A whole error changing between runs is dropped: fingerprints must match. If BAD minus a diff's answer still
+   fails, other changes cause it too.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
@@ -174,11 +170,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
   whittle compares fingerprints (step 2).
 - **Blocks before lines.** A block is a line, deeper lines under it, and its closer (a lone `{` on the next line too):
   an object or function goes in one step, well-formed, no parser needed; diffs too. Single-line inputs group brackets.
-- **Bytes only inside long runs** (over 16 letters, digits or blanks): a whole-file byte round removed nothing on prices.
-- **Where the answer goes.** Saved to `FILE.whittled.EXT` (not `FILE.min.EXT`; earlier replaced, said) and verified
-  there; if the tool rejects that name (`javac`, `rustc`), to `STEM.whittled/FILE`; else `NOT verified`.
 - **No shell.** Words after `--` run as given; `{}` becomes the candidate's path, even inside a word (like `find -exec`).
-- **Git revisions read git's objects** byte for byte as committed; your checkout is untouched.
 
 ## Edge cases, and the test behind each
 
@@ -237,11 +229,12 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | paths (relative too, or holding UUID/temp ids), numbers, ids (with or without `0x`), times changing between runs; colour codes | same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure`, `test_colour_codes_are_not_part_of_it`, `test_ids_without_0x_do_not_split_a_failure`, `test_an_id_in_a_message_does_not_stall_a_shrink`, `test_relative_paths_that_change_first_folder_stay_one_failure`, `test_relative_paths_that_change_between_runs_still_shrink`, `test_paths_holding_volatile_ids_collapse_to_one_path` |
 | output holding mask's `<\x00>` or `<\x01>` tag and quotes | tag intact, nothing doubled | `test_mask_keeps_stray_nul_tags_in_the_input`, `test_mask_keeps_a_stray_slot_tag_in_the_input` |
 | backslash escapes (`\z`, `\777`, `\x81\x82`, `\u00e9clair`, `\\`, `\*`, `\N{...}`) | kept intact, not masked as paths | `test_mask_keeps_backslash_escapes_and_masks_real_paths`, `test_backslash_escapes_are_not_masked_as_paths`, `test_mask_keeps_octal_consecutive_and_punctuation_escapes`, `test_octal_and_consecutive_escapes_keep_their_bug`, `test_an_escape_before_a_path_keeps_two_failures_apart` |
-| compiler/linter output (clang, gcc, mypy, rustc/cargo, javac, tsc, csc, ESLint) | first error (coded or plain `error:`), no place, with notes; never the count | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary`, `test_what_a_compiler_prints_under_its_error_counts`, `test_a_rustc_error_keeps_what_it_prints_under_it`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_keeps_its_error_not_its_count`, `test_a_linter_takes_the_first_error_without_its_place`, `test_a_linter_with_two_errors_keeps_the_first`, `test_compiler_first_error_counts_without_a_code`, `test_compiler_shrink_rejects_a_new_plain_error_before_the_target` |
+| compiler/linter output (clang, gcc, mypy, rustc/cargo, javac, tsc, csc, ESLint, ghc); a driver's line (`make: ***`) | first error (coded, plain `error:`, or under its header), no place, with notes; never a count or driver line | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary`, `test_what_a_compiler_prints_under_its_error_counts`, `test_a_rustc_error_keeps_what_it_prints_under_it`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_keeps_its_error_not_its_count`, `test_a_linter_takes_the_first_error_without_its_place`, `test_a_linter_with_two_errors_keeps_the_first`, `test_compiler_first_error_counts_without_a_code`, `test_compiler_shrink_rejects_a_new_plain_error_before_the_target`, `test_a_compiler_error_with_its_message_under_its_header_is_the_first`, `test_a_drivers_line_over_the_error_is_not_the_error` |
 | test runners (unittest, pytest, node, cargo, jest, vitest, mocha, go, rspec, dotnet, JUnit/Maven/Gradle, PHPUnit) | every failing test and its failure; summary and noise ignored | `test_test_runners_name_every_failing_test_and_its_failure`, `test_test_runner_shrink_keeps_every_failing_test_and_its_error` |
-| an exception of any name or language (`NegativeBalance`, JavaScript, Java, Node, C#, PHP, Elixir) | named with its message; never an indented log line (`--- x ---`) or later output | `test_an_exception_of_any_name_keeps_its_message`, `test_an_indented_log_line_is_not_a_stack_frame`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_a_custom_exception_keeps_its_bug`, `test_a_javascript_error_keeps_its_bug`, `test_a_node_assertion_keeps_its_message`, `test_a_java_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_bug` |
+| an exception of any name or language (`NegativeBalance`, JavaScript, Java, Node, C#, PHP, Elixir); aggregates (`ExceptionGroup`, `AggregateError`); a thread's error first; Rust panics | named with its message; never an indented log line (`--- x ---`) or later output; each inner error once (one lost or gained differs); the thread's error too; a panic's program place | `test_an_exception_of_any_name_keeps_its_message`, `test_an_indented_log_line_is_not_a_stack_frame`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_a_custom_exception_keeps_its_bug`, `test_a_javascript_error_keeps_its_bug`, `test_a_node_assertion_keeps_its_message`, `test_a_java_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_bug`, `test_every_inner_error_of_an_aggregate_counts`, `test_a_threads_error_printed_before_the_programs_own_counts`, `test_a_rust_panic_keeps_its_program_place_in_every_form` |
 | another message (any line, past a blank line too, not UTF-8, or exit status), innermost function, program frame line, failed test or cause (CRLF too); weak fallback | another failure; the weak fallback says what was compared | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause`, `test_every_line_of_a_message_counts`, `test_a_message_of_several_lines_keeps_its_reason`, `test_a_python_message_with_a_blank_line_keeps_its_detail`, `test_a_python_message_with_a_blank_line_keeps_its_bug`, `test_a_python_message_runs_on_past_a_blank_line_in_any_wording`, `test_a_message_over_a_blank_line_counts_in_other_languages`, `test_a_message_over_a_blank_line_keeps_its_bug_in_any_wording`, `test_output_that_is_not_utf8_keeps_its_bytes_apart`, `test_a_message_under_a_line_that_ends_in_a_colon_counts`, `test_an_exit_status_in_a_message_is_kept`, `test_an_exit_status_in_a_message_keeps_a_crash_apart`, `test_a_chained_cause_survives_windows_line_ends`, `test_a_shrink_keeps_the_cause_of_a_chained_exception`, `test_check_tells_three_causes_apart` |
 | an answer failing as the target by fingerprint, not by whole error (0 bytes failing on another long key, even one the input names) | says so, shows both, searches again; still different: NOT verified | `test_an_answer_that_fails_on_another_key_is_searched_again`, `test_an_answer_failing_on_another_key_the_input_names_is_searched_again`, `test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again`, `test_a_copy_of_the_input_must_be_what_is_left_of_the_targets`, `test_an_answer_whose_whole_error_differs_again_is_not_verified`, `test_strict_keeps_what_the_signature_cuts`, `test_strict_masks_text_copied_from_the_input`, `test_the_check_searches_again_only_when_each_run_differs_in_full_alone` |
+| an answer printing a line the original never did, a new `file:line` outside the input, or losing the first error | searches again checking lines; still: NOT verified, showing that line | `test_a_new_line_above_the_same_last_line_is_searched_again`, `test_an_answer_that_still_prints_a_new_line_is_not_verified_and_says_which`, `test_a_line_the_original_never_printed_fails_and_a_planted_one_still_does`, `test_a_place_outside_the_input_must_be_one_the_original_named`, `test_an_answer_that_loses_the_first_error_fails`, `test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more` |
 | a whole error changing between runs (or only later); GOOD failing like BAD by fingerprint only | not compared (said): fingerprints must match; GOOD compared by whole error | `test_a_whole_error_that_changes_between_runs_is_not_compared`, `test_a_whole_error_that_changes_between_runs_still_tells_a_key_apart`, `test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too`, `test_good_that_fails_alike_only_by_its_summary_is_told_apart` |
 | C with `{` on its own line; a JSON array of unindented items | the `{` joins the line above; an item ends at its own closer | `test_a_brace_on_its_own_line_goes_with_its_header`, `test_an_item_ends_at_its_own_closer` |
 | two changes failing only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |
@@ -302,7 +295,7 @@ $ python3 tests/real/hostile_survey.py
 - Quoted keys up to 40 characters (missing keys: any length) stay: one changing between runs looks flaky (`--match` pins it). A 1-slash relative path without an extension (`a/b`) keeps its first word, so prose (`int/float`) stays distinct.
 - 1-minimal is not minimal: coupled changes (a rename and its import) both stay. Binary files change whole.
 - Links: to a file, copied as the file; to a folder (or junction), skipped; in a git revision, skipped with submodules.
-- First and last 64 KB per stream only: errors between are missed. Empty folders are not copied.
+- First and last 64 KB per stream, plus error-looking lines between. Empty folders are not copied.
 - Files copy without permissions: run scripts by interpreter (`sh run.sh`).
 - What a run makes goes before the next run; on Windows a same-size rewrite restoring an old mtime is unseen.
 - `shrink` copies the file alone: one needing neighbours fails differently (`target:` shows it).
@@ -313,7 +306,8 @@ $ python3 tests/real/hostile_survey.py
 - `--max-runs` counts every run (`shrink` needs at least 2x `--runs`, `diff` 5x); `-j` changes how far search gets.
 - `KEY=VALUE` dumps break multiline values; use `env -0`.
 - `{}` is replaced inside every word after `--` (whittle warns when code held one).
-- A second search (whole errors differ) can double runs.
+- A second search (whole errors or lines differ) can double runs.
+- The line check is one-way: losing a later line passes it.
 
 ## How AI tools were used
 

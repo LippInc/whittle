@@ -2,6 +2,7 @@
 the progress line; and the helper process in which --match searches the output."""
 import codecs
 import concurrent.futures
+import re
 import contextlib
 import faulthandler
 import locale
@@ -24,6 +25,8 @@ from .workspace import Workspace
 
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
+MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
+ERROR_WORD = re.compile(rb'error|exception|panic|fatal|fail|abort|assert', re.I)  # as output.ERRORISH, in bytes
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 
@@ -42,16 +45,33 @@ class Stop(Exception):
 
 
 def head_and_tail(file):
-    """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64 KB. The last part
-    holds a traceback printed at the end; the first one an error printed before a long dump on the same stream, and the
-    start of a long line (an exception that echoes a big input)."""
+    """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64 KB, and between
+    them the lines of the middle that look like an error (see error_lines_in). The last part holds a traceback printed
+    at the end; the first one an error printed before a long dump on the same stream, and the start of a long line (an
+    exception that echoes a big input)."""
     size = os.fstat(file.fileno()).st_size
     file.seek(0)
     if size <= 2 * KEEP:
         return decoded(file.read())
     head = file.read(KEEP)
+    middle = error_lines_in(file.read(min(size - 2 * KEEP, MIDDLE)))
     file.seek(size - KEEP)
-    return decoded(head, cut_after=True) + '\n...\n' + decoded(file.read(), cut_before=True)
+    return decoded(head, cut_after=True) + '\n...\n' + middle + decoded(file.read(), cut_before=True)
+
+
+def error_lines_in(data):
+    """The lines of a long output's middle that look like an error (100 at most, 2,000 bytes each), each followed by
+    `...`: an error printed between a long banner and a long dump was cut out with the middle."""
+    found, end = [], 0
+    for word in ERROR_WORD.finditer(data):
+        if word.start() < end:
+            continue
+        start, end = data.rfind(b'\n', 0, word.start()) + 1, data.find(b'\n', word.end())
+        end = len(data) if end < 0 else end
+        found.append(decoded(data[start:min(end, start + 2000)]) + '\n...\n')
+        if len(found) == 100:
+            break
+    return ''.join(found)
 
 
 def decoded(data, cut_before=False, cut_after=False):

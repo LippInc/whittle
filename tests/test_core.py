@@ -1254,6 +1254,33 @@ class Round4FormatsTest(unittest.TestCase):
         alone = 'Traceback (most recent call last):\n  File "x.py", line 1, in f\nKeyError: 1\n' * 2  # no hook
         self.assertEqual(signature(alone), 'KeyError: N in f')
 
+    def test_a_drivers_line_over_the_error_is_not_the_error(self):
+        # round 5, class 4: perl -c's `had compilation errors` (tester A t12), make's `*** [..] Error 1` (A t13),
+        # a script's own `ERROR: Failed to ...` (tester B t05, cmd.exe) were taken for the error
+        perl = 'syntax error at /x/in.pl line 26, near "@samples"\n/x/in.pl had compilation errors.\n'
+        self.assertEqual(signature(perl), 'syntax error at <path> line N, near <str>')
+        make = ('cc1: fatal error: missing.c: No such file or directory\ncompilation terminated.\n'
+                'make: *** [in.mk:11: build] Error 1\n')
+        self.assertIn('missing.c', signature(make))
+        batch = 'Loading batch configuration\nDivide by zero error.\nERROR: Failed to calculate shard allocation\n'
+        self.assertEqual(signature(batch), 'Divide by zero error.')
+        self.assertIn('Failed to calculate', signature(batch.replace('Divide by zero error.', 'Missing operand.')))
+        self.assertIn('make: ***', signature('make: *** [in.mk:3: build] Error 127\n'))  # alone, it is all there is
+
+    def test_an_error_line_in_the_middle_of_a_long_output_is_read(self):
+        # round 5, class 7 (tester A t21, audit2): the error lines sat between a 155 KB banner and a 155 KB dump,
+        # outside the first and last 64 KB, and whittle compared the closing count line alone
+        with tempfile.TemporaryFile() as out:
+            out.write(b'banner line\n' * 15000 + b"error: record 17: negative amount: -5\n" + b'dump line\n' * 15000)
+            text = head_and_tail(out)
+        self.assertIn('error: record 17: negative amount: -5', text)
+        self.assertEqual(signature(text + 'audit finished with 1 error(s)\n'), 'error: record N: negative amount: -N')
+        with tempfile.TemporaryFile() as out:  # a long line with no error word is searched once, quickly
+            out.write(b'x' * 10_000_000 + b'\n' + b'error ' * 1000 + b'\n' + b'y' * 200_000)
+            start = time.perf_counter()
+            self.assertEqual(head_and_tail(out).count('\n...\n'), 2)
+            self.assertLess(time.perf_counter() - start, 2)
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

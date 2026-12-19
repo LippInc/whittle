@@ -53,7 +53,8 @@ THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread
 #   program's own: its error is part of the failure (a worker's KeyError under `RuntimeError: N workers failed`)
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
-FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S+)', re.M)  # pytest and unittest summaries (not `FAILED (failures=...)`)
+FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S*(?:::|\.py)\S*|\S+(?= \())', re.M)  # pytest's
+#   (`x.py::t`) and unittest's (`t (mod.T)`) summary lines; not `FAILED (failures=1)`, nor a script's `ERROR: Failed to`
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 SUMMARY = re.compile(
     r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)'
@@ -74,6 +75,12 @@ DIAGNOSTIC = re.compile(
 #    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
 HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error):\s*$')  # ghc's
 #   `x.hs:18:27: error:` with its message on the indented lines under it
+WRAPPER = re.compile(
+    r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)|(?:yarn|pnpm)\b.*\b(?:failed|ERR)'
+    r'|(?:error )?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)'
+    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit',
+    re.I,
+)  # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c, `failed to ...`)
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
@@ -488,8 +495,9 @@ def error_lines(lines):
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
+    real = [i for i in telling if not WRAPPER.search(lines[i])]  # a driver's line over the error is not it
     located = [i for i in written if LOCATED.match(lines[i])][:1]
-    at = (telling or erring or located or written)[-1]
+    at = (real or telling or erring or located or written)[-1]
     kind = 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')

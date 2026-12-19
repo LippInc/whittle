@@ -104,6 +104,7 @@ class Runner:
         self.reaping = as_program and subreaper()  # Linux, as a program only (see reap)
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
+        self.limit = None  # the runs a search may reach, under --max-runs: one with every line in its check
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once: a Ran."""

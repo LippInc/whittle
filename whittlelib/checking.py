@@ -6,6 +6,9 @@ from .fingerprint import Lines, differs, fails_otherwise, in_full, same, same_in
 from .search import search_cap
 
 
+LINED_RUNS = 300  # the fewest runs a search with every line in its check may take (see search_and_check)
+
+
 def trust(runner, args, what, attempt, candidate):
     """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case.
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
@@ -42,11 +45,12 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
     count when alike(target, outcome); `check(answer, strict)`: the outcomes of the answer's check runs, and whether
     the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the original again
     (see steady); `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
-    lined = False
+    lined, start, first = False, len(runner.runs), None
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = search(alike)
-        searched = len(runner.runs)
+        searched, runner.limit = len(runner.runs), None
+        first = searched - start if first is None else first  # the first search's runs
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
         ended, done = check(answer, strict)
@@ -54,13 +58,15 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
         if checked.confirmed == runner.args.runs:
             if lined or not checked.new or not search_lined(runner, attempt, original, target, checked, what(answer)):
                 return checked
-            lined = True
-            continue
+            lined = True  # a search with every line in its check takes at most twice the first's runs (300 at least):
+            runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS)  # where each run prints a line the original
+            continue                                                       # never did, it tries every candidate
         if done or strict:
             return checked
         if search_again(runner, attempt, original, target, ended, what(answer)) is None:
             return checked
         strict = True  # once: a second answer that fails otherwise is NOT verified
+        runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS) if lined else None
 
 
 def with_lines(alike, lines):

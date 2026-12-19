@@ -18,7 +18,8 @@ PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5})'
 #   C#'s `x.cs:line 25`, MSBuild's `x.cs(25,3):`; a dotted name is read whole (`prog.whittled.rs` is the input's)
 PROGRESS = re.compile(r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\]))(?!\S)')  # a runner's
 #   progress (`.....E..F`, pytest's `..F [ 50%]`): one mark per test run, so it shrinks with the tests
-CLOSERS = re.compile(r'[\[\]{}(),;]+')  # a line that only closes what lines above it opened (node's lone `]`)
+ENDS = re.compile(r'^[\s}\])]+|[\s,;{\[(]+$')  # what closes or opens around a line (node's lone `]`, its `,` after
+#   an item that is not the last, its ` {` before an error's properties): an object's layout, not what it says
 BARE = re.compile(r'[\W_]*\d[\W\d_]*')  # a number in punctuation, no word: a prefix alone (`==58==`)
 MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')  # a line of ^ and ~ that marks the text of the line above it
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')  # a word's plural -s: `1 error` and `3 errors` are one line
@@ -66,8 +67,8 @@ class Lines:
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
                 continue
-            if SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or CLOSERS.fullmatch(plain.replace(' ', '')) \
-                    or MARKS.fullmatch(line) and marks_input or SUMMARY.search(plain):
+            if SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or MARKS.fullmatch(line) and marks_input \
+                    or SUMMARY.search(plain):
                 continue
             key = self.key(plain, keep)
             marks_input = '<in>' in key
@@ -83,7 +84,7 @@ class Lines:
         key = self.keyed.get(plain) or self.other_keys.get(plain)
         if key is None:
             masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000)
-            key = ' '.join(PLURAL.sub(r'\1', masked).split())
+            key = ENDS.sub('', ' '.join(PLURAL.sub(r'\1', masked).split()))
             if not keep and len(self.other_keys) >= 4096:
                 self.other_keys.clear()
             (self.keyed if keep else self.other_keys)[plain] = key

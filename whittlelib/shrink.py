@@ -262,7 +262,9 @@ def shrink(args, runner):
     checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
                                lambda data: f'{len(data):,} bytes')  # strict from the start: --match, a timeout
     data = checked.answer
-    if checked.interrupted:
+    # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
+    # hold what the size line names
+    if checked.interrupted or checked.budget_exhausted:
         saved.save(data)
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')

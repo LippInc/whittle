@@ -1239,6 +1239,21 @@ class Round4FormatsTest(unittest.TestCase):
                                          '\u2018name\u2019 (line N)')
         self.assertNotEqual(signature(ghc), signature(ghc.split('\n\n', 1)[1]))
 
+    def test_a_threads_error_printed_before_the_programs_own_counts(self):
+        # round 5, class 3 (tester B t13): `RuntimeError: worker pool finished with 1 failed` over a thread's
+        # KeyError; a 0-byte answer whose thread raised EOFError was verified
+        thread = ('Exception in thread Thread-2 (ingest_worker):\nTraceback (most recent call last):\n'
+                  '  File "C:\\py\\Lib\\threading.py", line 1041, in _bootstrap_inner\n    self.run()\n'
+                  '  File "C:\\x\\pool.py", line 15, in ingest_worker\n    row["account_id"]\n{}\n'
+                  'Traceback (most recent call last):\n  File "C:\\x\\pool.py", line 28, in main\n'
+                  '    raise RuntimeError("worker pool finished with 1 failed worker thread")\n'
+                  'RuntimeError: worker pool finished with 1 failed worker thread\n')
+        key, empty = thread.format("KeyError: 'account_id'"), thread.format('EOFError: event stream is empty')
+        self.assertIn("(from KeyError: 'account_id')", signature(key))
+        self.assertNotEqual(signature(key), signature(empty))
+        alone = 'Traceback (most recent call last):\n  File "x.py", line 1, in f\nKeyError: 1\n' * 2  # no hook
+        self.assertEqual(signature(alone), 'KeyError: N in f')
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

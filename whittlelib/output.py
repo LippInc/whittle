@@ -48,6 +48,9 @@ BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node
 #   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
+THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread .*|Task exception was never '
+                         r'retrieved|future: <Task .*)$')  # a thread's or a task's traceback, printed before the
+#   program's own: its error is part of the failure (a worker's KeyError under `RuntimeError: N workers failed`)
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S+)', re.M)  # pytest and unittest summaries (not `FAILED (failures=...)`)
@@ -347,12 +350,14 @@ def python_chain(lines):
     as one (a shrink answered 0 bytes failing with another reason, "verified"); taking in too much can only make
     whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
     before it."""
-    chains, linked, i = [], False, 0
+    chains, linked, i, hooked = [], False, 0, []
     while i < len(lines):
         if lines[i].rstrip() != TRACEBACK:
             linked = linked or bool(CHAINED.match(lines[i]))
             i += 1
             continue
+        above = [line for line in lines[max(0, i - 3):i] if line.strip()][-2:]
+        hook = any(THREAD_HOOK.match(line) for line in above)
         i += 1
         while i < len(lines) and lines[i][:1].isspace():  # frames, the source lines under them, ^^^ markers
             i += 1
@@ -377,8 +382,11 @@ def python_chain(lines):
             chains[-1].insert(0, lines[start:i])
         else:
             chains.append([lines[start:i]])
+            hooked.append(hook)
         linked = False
-    return chains[-1] if chains else []
+    if not chains:
+        return []
+    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]  # a thread's error is a cause
 
 
 def after_message(line):

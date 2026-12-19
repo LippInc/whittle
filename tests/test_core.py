@@ -2253,8 +2253,8 @@ class WaitTest(unittest.TestCase):
                 f.write('a\nHANG\nc\n')
             ctrl_c_d = []
 
-            def trigger_d():
-                while len(os.listdir(runs_d)) < 5:
+            def trigger_d():  # 3 BAD runs (one copied alone: hangs too), 2 GOOD, then the search
+                while len(os.listdir(runs_d)) < 6:
                     time.sleep(0.05)
                 # wait until a run is actually hanging (no new run for 0.3s)
                 seen = len(os.listdir(runs_d))

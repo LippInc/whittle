@@ -706,7 +706,7 @@ def build_cases():
         return ['shrink', 'in.txt', '--match', 'THIS_WILL_NEVER_MATCH_999', '--',
                 PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('opt_match_never', 'options', s_opt_match_never,
-                           expect(code=1, contains='passes in all')))
+                           expect(code=1, contains='was not found in the output')))
 
     def s_opt_any_failure_and_match(d):
         write_file(d, 'in.txt', _lines_with_boom(10, 4))

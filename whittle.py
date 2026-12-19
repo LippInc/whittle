@@ -182,8 +182,8 @@ def failure(text):
     exceptions it was raised from, nearest first; `frames` its innermost function; `tests` the failed tests. An
     exception is found by where tracebacks print it, not by its name: Python prints it under its frames, JavaScript,
     Java, C# and Ruby above theirs, so `NegativeBalance`, `Error` and `AssertionError [ERR_ASSERTION]` are all seen,
-    with their messages. Without a traceback, the last `Name: message` with a usual name (`ValueError: x`, PHP's
-    `Uncaught X: ...`; on pytest's `E` lines any name) or the name alone counts. With no exception, `form` says which:
+    with their messages. Without a traceback, the last `Name: message` with a usual name (`ValueError: x`; on pytest's
+    `E` lines any name; within a line only if no line starts so: PHP's `Uncaught X: ...`) or the name alone counts. With no exception, `form` says which:
     'diagnostic' (a compiler's first error, with what it prints under it) or 'line' (see error_lines). Colour codes
     go first, and Windows line ends (which hid Python's chain line, so a cause was lost) become plain ones.
     """
@@ -192,8 +192,10 @@ def failure(text):
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
-    if not chain:  # no traceback: the last `Name: message` line, else the last name alone
-        last = [f"{m['any'] or m['usual']}: {m['said']}" for m in list(SAID.finditer(text))[-1:]]
+    if not chain:  # no traceback: the last `Name: message`, else the last name alone
+        found = list(SAID.finditer(text))
+        first = [m for m in found if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
+        last = [f"{m['any'] or m['usual']}: {m['said']}" for m in (first or found)[-1:]]  # line, cut to the terminal
         chain = [last or EXCEPTION.findall(text)[-1:]]
     said, causes = chain[0], chain[1:]
     if said or frames or tests:

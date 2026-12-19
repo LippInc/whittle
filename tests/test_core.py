@@ -225,6 +225,8 @@ class SignatureTest(unittest.TestCase):
         self.assertNotEqual(whittle.signature(out), whittle.signature(drift))
         source = out.replace('>       approx', '        at = approx(x)\n>       approx')  # a source line, no JS frame
         self.assertEqual(whittle.signature(source), whittle.signature(out))
+        summary = out + 'FAILED testing/test_x.py::test_rel - TypeError: expected value must support abs(...) when re...\n'
+        self.assertEqual(whittle.signature(summary), whittle.signature(out))  # the E line, not the summary's cut copy
 
     def test_quoted_values_and_module_prefix(self):
         one = whittle.signature("json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 9 (char 8)\n")

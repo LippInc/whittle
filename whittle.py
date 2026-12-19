@@ -71,9 +71,10 @@ ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 SUMMARY = re.compile(r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)|(?:errors|failures)\s*=\s*\d', re.I)  # a
 #   count of errors (`1 error generated.`, `Found 2 errors`), not a place (a linter's `21:1  error  eval ...`)
 DIAGNOSTIC = re.compile(
-    r'^(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):\s+(\S.*?)\s*$',
+    r'^(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):\s+(\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`) and rustc (`error[E0308]: msg`); plain `error:` is not
+)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`) and rustc (`error[E0308]: msg`); plain `error:` is not.
+#    The message ends at its last non-blank, found at once: `(\S.*?)\s*$` took 75 s on a line of 130,000 spaces
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
 GUTTER = re.compile(r'\s*\|[\s^~-]*')  # the marker line under that (`   |   ^^^^ expected i32`): the label after it stays

@@ -563,9 +563,12 @@ class FormatsTest(unittest.TestCase):
 
     def test_a_long_run_of_blanks_takes_no_time(self):
         # `Name: x` then 130,000 spaces took 80 s per fingerprint, in whittle's own process, which no --timeout stops
-        for text in ('log x ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError: a' + ' ' * 40000 + 'b\n'):
+        # (a compiler's `file:line: error: x` line too: 75 s at 130,000 spaces)
+        for text, name in (('log x ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError:'),
+                           ('ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError:'),
+                           ('a.c:1:1: error: a' + ' ' * 40000 + 'b\n', 'error:')):
             start = time.perf_counter()
-            self.assertEqual(whittle.signature(text).split()[:2], ['ValueError:', 'a'])
+            self.assertEqual(whittle.signature(text).split()[:2], [name, 'a'])
             whittle.strict(text, 'b')
             self.assertLess(time.perf_counter() - start, 1)
 

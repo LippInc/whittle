@@ -9,6 +9,7 @@ import re
 import os
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -506,6 +507,64 @@ class ShrinkTest(CliTest):
         time.sleep(3)
         self.assertFalse(os.path.exists(mark), 'a process a run started in the background outlived the run')
 
+    @unittest.skipIf(sys.platform == 'darwin', 'macOS has no subreaper to bring such a process back (README, Limits)')
+    def test_a_child_that_leaves_its_process_group_is_killed_too(self):
+        # round 3 (L1): Linux: a run's `setsid x &` and a double-fork daemon are outside its process group, and 26 of
+        # 26 outlived the search; Windows: a run's `cmd /c start /b` child outlived its run (taskkill ran only on a
+        # run that hung, and found no tree once the parent had ended)
+        marks = [os.path.join(self.dir, f'mark{i}') for i in range(3)]
+        later = 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).write_text("x")'
+        if os.name == 'nt':
+            commands = [['cmd', '/c', 'start', '/b', PY, '-c', later, mark] for mark in marks[:1]]
+        else:
+            daemon = self.write('daemon.py', 'import os, sys, time\nif os.fork() == 0:\n    os.setsid()\n'
+                                             '    if os.fork() == 0:\n        time.sleep(2)\n        open(sys.argv[1], "w").close()\n'
+                                             '    os._exit(0)\n')
+            commands = [['sh', '-c', f'setsid {shlex.quote(PY)} -c {shlex.quote(later)} {shlex.quote(marks[0])} & exit 0'],
+                        [PY, daemon, marks[1]],
+                        ['sh', '-c', f'env -i setsid {shlex.quote(PY)} -c {shlex.quote(later)} {shlex.quote(marks[2])} & exit 0']]
+        for command in commands:
+            code, out = whittle('check', '--runs', '2', '-j', '1', '--', *command)
+            self.assertEqual(code, 0, out)
+        time.sleep(3.5)
+        self.assertEqual([mark for mark in marks if os.path.exists(mark)], [], 'a process a run left outlived the run')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows cannot send SIGTERM or SIGHUP (TerminateProcess is not a signal)')
+    def test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c(self):
+        # round 3 (L2): only Ctrl-C was handled: SIGTERM (exit 143) or SIGHUP (129) mid-search left the work folder in
+        # /tmp, and runs that hang, each in its own session, went on with no one to end them
+        hang = self.write('hang.py', 'import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                                     'open(sys.argv[2], "a").write(f"{os.getpid()}\\n")\n'
+                                     'if "BOOM" in open(sys.argv[1]).read():\n    time.sleep(600)\nsys.exit(1)\n')
+        path = self.write('in.txt', ''.join(f'line {i}\n' for i in range(200)) + 'BOOM\n')
+        for number, name in ((signal.SIGTERM, 'SIGTERM'), (signal.SIGHUP, 'SIGHUP')):
+            temp, env = os.path.join(self.dir, f'temp-{name}'), dict(os.environ, TMPDIR=os.path.join(self.dir, f'temp-{name}'))
+            pids = os.path.join(self.dir, f'pids-{name}')
+            os.makedirs(temp)
+            proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '-j', '2', '--', PY, hang, '{}', pids], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + 30
+            while not (os.path.exists(pids) and len(read(pids).split()) >= 2) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            time.sleep(0.5)
+            proc.send_signal(number)
+            out = proc.communicate(timeout=30)[0].decode('utf-8', 'replace')
+            self.assertEqual(proc.returncode, 128 + number, out)
+            self.assertNotIn('Traceback', out)
+            time.sleep(0.5)
+            self.assertEqual(os.listdir(temp), [], out)
+            self.assertFalse([pid for pid in read(pids).split() if alive(int(pid))], 'a run outlived whittle')
+
+    @unittest.skipIf(os.name == 'nt', 'a closed stdout (`>&-`) is a POSIX shell thing')
+    def test_a_closed_stdout_is_no_traceback(self):
+        # round 3 (L5): stdout closed at the start: sys.stdout is None, and sys.stdout.reconfigure gave a traceback
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        done = subprocess.run(['sh', '-c', 'exec "$@" >&-', 'sh', PY, WHITTLE, 'shrink', path, '--', PY,
+                               fixture('contains.py'), '{}', 'BOOM'], capture_output=True, timeout=120)
+        self.assertNotIn(b'Traceback', done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
+
     def test_an_error_after_a_flood_is_seen_in_bounded_time(self):
         start = time.monotonic()
         code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.py'))
@@ -836,6 +895,29 @@ class DiffTest(CliTest):
         code, out = whittle('diff', good, bad, '--', PY, check)
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 1 changes cause it', out)
+
+    def test_links_and_pipes_a_tree_holds_are_said_to_be_skipped(self):
+        # round 3 (L8): GOOD and BAD differing only in a link (to a failing folder outside, or to nowhere) read "BAD
+        # passes in all 3 runs", with no word that whittle copies no link to a folder
+        outside = os.path.normpath(self.write('outside/data/x.txt', 'BOOM\n'))
+        for side in ('good', 'bad'):
+            self.write(f'{side}/a.txt', 'same\n')
+        link = os.path.join(self.dir, 'bad', 'data')
+        if os.name == 'nt':
+            subprocess.run(['cmd', '/c', 'mklink', '/J', link, os.path.dirname(outside)], capture_output=True, check=True)
+            self.addCleanup(os.rmdir, link)
+        else:
+            os.symlink(os.path.dirname(outside), link)
+            os.symlink(os.path.join(self.dir, 'nowhere'), os.path.join(self.dir, 'good', 'gone'))
+            os.mkfifo(os.path.join(self.dir, 'good', 'pipe'))
+        check = 'import os, sys\nsys.exit(os.path.exists("data/x.txt"))\n'
+        code, out = whittle('diff', 'good', 'bad', '--', PY, '-c', check, cwd=self.dir)
+        self.assertIn('BAD passes in all 3 runs', out)
+        self.assertIn('BAD: 1 not copied, as whittle copies files only', out)
+        self.assertIn('): data', out)
+        if os.name != 'nt':
+            self.assertIn('GOOD: 2 not copied, as whittle copies files only', out)
+            self.assertIn('): gone, pipe', out)
 
     def test_an_empty_revision_is_an_empty_tree(self):
         # held-out attack: git writes only a header for an empty tree, and tarfile's error came out as a traceback
@@ -1224,6 +1306,16 @@ class DiffTest(CliTest):
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn("  CERT: (unset) -> '-----BEGIN-----\\nAAAA\\n-----END-----'\n", out)
 
+    def test_a_value_of_an_env_0_dump_keeps_its_cr_lf(self):
+        # round 3 (N1): CR LF became LF before the dump was split at its NULs, so a value `a\r\nBAD` lost its CR and
+        # BAD passed in all 3 runs
+        good = self.write('good.env', b'LANG=C\0PAY=a\r\nb\0')
+        bad = self.write('bad.env', b'LANG=C\0PAY=a\r\nBAD\0')
+        app = 'import os\nif "\\r\\nBAD" in os.environ.get("PAY", ""):\n    raise ValueError("crlf env")'
+        code, out = whittle('diff', good, bad, '--env', '--', PY, '-c', app)
+        self.assertEqual(code, 0, out)
+        self.assertIn("  PAY: 'a\\r\\nb' -> 'a\\r\\nBAD'\n", out)
+
     def test_diff_environments(self):
         if not shutil.which('git'):
             self.skipTest('git is not installed')
@@ -1307,8 +1399,9 @@ class DiffTest(CliTest):
         self.assertIn('target: exit 1: ValueError: v changed', out)
         self.assertIn('1 of 1 changes cause it', out)
         self.assertIn('v.txt:1\n    - 1\n    + 2', out)
-        self.assertNotIn('link', out)
-        self.assertNotIn('sub', out)
+        self.assertNotIn('link', out.split('changes cause it')[1])  # never written, never a change
+        self.assertIn('BAD: 2 not copied, as whittle copies files only', out)  # but said (round 3, L8)
+        self.assertNotIn('sub', out.split('changes cause it')[1])
 
 
 class CheckTest(CliTest):
@@ -1538,6 +1631,18 @@ class HostileTest(CliTest):
             self.assertEqual(code, 1, (argv, out))
             self.assertIn(said, out)
             self.assertCleanExit(out)
+
+    @unittest.skipIf(os.name == 'nt', 'a named pipe is a Linux and macOS file (mkfifo)')
+    def test_an_answer_path_that_is_a_pipe_stops_before_the_search(self):
+        # round 3 (L7): in.whittled.txt a pipe no one reads: whittle hung at its first save, with no word
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        os.mkfifo(os.path.join(self.dir, 'in.whittled.txt'))
+        temp, env = os.path.join(self.dir, 'temp'), dict(os.environ, TMPDIR=os.path.join(self.dir, 'temp'))
+        os.makedirs(temp)
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM', env=env, timeout=60)
+        self.assertEqual(code, 1, out)
+        self.assertIn('which is a folder or read-only, or a pipe or a device', out)
+        self.assertNotIn('target:', out)
 
     def test_an_answer_path_in_the_way_stops_before_the_search(self):
         path = self.write('in.txt', 'a\nb\nBOOM\n')

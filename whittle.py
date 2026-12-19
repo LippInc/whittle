@@ -42,6 +42,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 if os.name == 'nt':
     NEW_GROUP = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -713,13 +714,18 @@ def decoded(data, cut_before=False, cut_after=False):
         text = text[skip:]
     try:
         return codecs.getincrementaldecoder('utf-8')().decode(text, final=not cut_after)  # leaves a cut character out
-    except UnicodeDecodeError:
-        return data.decode(locale.getpreferredencoding(False), 'replace')
+    except UnicodeDecodeError:  # a byte the code page has no character for reads \xNN: as U+FFFD, `caf\xe9` and
+        return data.decode(locale.getpreferredencoding(False), 'backslashreplace')  # `caf\xe8` were one failure
 
 
 def kill_tree(proc):
-    """Kill a run and everything it started; killing only the parent would leave e.g. `pytest -n 4` workers alive."""
-    if os.name == 'nt':
+    """Kill a run and everything it started; killing only the parent would leave e.g. `pytest -n 4` workers alive. On
+    Windows a run in a Job Object (see windows_jobs) ends with its job, else taskkill ends its tree; on Linux and macOS
+    its process group goes, and on Linux what left the group comes back to whittle (see Runner.reap)."""
+    job = proc.__dict__.pop('job', None)  # taken once: stop_all() and the run's own thread may both end it
+    if job is not None:
+        JOBS.end(job)
+    elif os.name == 'nt':
         try:
             done = subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
@@ -737,6 +743,121 @@ def kill_tree(proc):
         proc.wait(5)
 
 
+def windows_jobs():
+    """Windows: a run starts suspended, goes into a Job Object of its own, and only then runs, so all it starts is in
+    the job too, and ending the job ends it all at once: a `cmd /c start /b` child outlived its run before (taskkill /T
+    found no tree once its parent had ended), and a folder it held stayed. The job is closed with whittle too
+    (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), so a whittle that is killed takes its runs with it. None where Windows has
+    no jobs to give: runs then start as before."""
+    import ctypes
+    from ctypes import wintypes
+    k32, ntdll = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')
+    for name, args in (('CreateJobObjectW', [ctypes.c_void_p, wintypes.LPCWSTR]),
+                       ('SetInformationJobObject', [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]),
+                       ('AssignProcessToJobObject', [wintypes.HANDLE, wintypes.HANDLE]),
+                       ('TerminateJobObject', [wintypes.HANDLE, wintypes.UINT]),
+                       ('QueryInformationJobObject', [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                      ctypes.c_void_p]),
+                       ('CloseHandle', [wintypes.HANDLE])):
+        getattr(k32, name).argtypes = args
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    ntdll.NtResumeProcess.argtypes, ntdll.NtResumeProcess.restype = [wintypes.HANDLE], ctypes.c_long
+
+    class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [('times', ctypes.c_int64 * 2), ('LimitFlags', wintypes.DWORD), ('working_set', ctypes.c_size_t * 2),
+                    ('ActiveProcessLimit', wintypes.DWORD), ('Affinity', ctypes.c_size_t), ('classes', wintypes.DWORD * 2),
+                    ('io', ctypes.c_uint64 * 6), ('memory', ctypes.c_size_t * 4)]
+
+    class Counts(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [('times', ctypes.c_int64 * 4), ('faults', wintypes.DWORD), ('TotalProcesses', wintypes.DWORD),
+                    ('ActiveProcesses', wintypes.DWORD), ('terminated', wintypes.DWORD)]
+
+    class Jobs:
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x4  # CREATE_SUSPENDED
+
+        @staticmethod
+        def adopt(proc):
+            """Put a run started suspended into a new job, then let it run; the job, or None if Windows refused it."""
+            job = k32.CreateJobObjectW(None, None)
+            limits = Limits(LimitFlags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if job and not (k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+                            and k32.AssignProcessToJobObject(job, int(proc._handle))):
+                k32.CloseHandle(job)
+                job = None
+            if ntdll.NtResumeProcess(int(proc._handle)):
+                if job:
+                    k32.TerminateJobObject(job, 1)
+                    k32.CloseHandle(job)
+                proc.kill()
+                raise OSError(f'Windows did not let {proc.args[0]} start')
+            return job or None
+
+        @staticmethod
+        def end(job):
+            """End every process of a job, wait (up to 5 s) until they have exited and let go of their files."""
+            k32.TerminateJobObject(job, 1)
+            counts = Counts()
+            for _ in range(500):
+                if not k32.QueryInformationJobObject(job, 1, ctypes.byref(counts), ctypes.sizeof(counts), None) \
+                        or not counts.ActiveProcesses:
+                    break
+                time.sleep(0.01)
+            k32.CloseHandle(job)
+
+    job = k32.CreateJobObjectW(None, None)  # can this process make jobs at all?
+    if not job:
+        return None
+    k32.CloseHandle(job)
+    return Jobs
+
+
+PROGRAM = False  # True when whittle runs as a program, not imported (see Runner.reap)
+JOBS = None
+if os.name == 'nt':
+    with contextlib.suppress(OSError, AttributeError):
+        JOBS = windows_jobs()
+RUN_MARK = 'WHITTLE_RUN'  # an environment variable each run gets (a uuid, masked in any message): what a run left
+#                           behind carries it, so whittle knows whose it is (Linux, see Runner.reap)
+
+
+def subreaper():
+    """Linux: make whittle the child subreaper of all it starts (prctl PR_SET_CHILD_SUBREAPER), so a process a run
+    left outside its process group (`setsid x &`, a daemon's double fork) comes back to whittle as its child when its
+    parent ends, instead of to init, where nothing could find it: 26 of 26 such processes outlived the search. False
+    where that cannot be done (macOS has no subreaper: see the README's Limits)."""
+    if not sys.platform.startswith('linux'):
+        return False
+    try:
+        import ctypes
+        return ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        return False
+
+
+def children():
+    """The pids of this process's children (Linux: /proc, of each of its threads)."""
+    pids = set()
+    with contextlib.suppress(OSError):
+        for task in os.listdir('/proc/self/task'):
+            with contextlib.suppress(OSError), open(f'/proc/self/task/{task}/children') as f:
+                pids.update(int(pid) for pid in f.read().split())
+    return pids
+
+
+def mark_of(pid):
+    """The RUN_MARK a process was started with, b'' if none; None if it has exited (a zombie, to be reaped)."""
+    try:
+        with open(f'/proc/{pid}/stat', 'rb') as f:
+            if f.read().rpartition(b')')[2].split()[:1] == [b'Z']:
+                return None
+        with open(f'/proc/{pid}/environ', 'rb') as f:
+            environ = f.read()
+    except OSError:
+        return None
+    return next((entry[len(RUN_MARK) + 1:] for entry in environ.split(b'\0') if entry.startswith(RUN_MARK.encode() + b'=')),
+                b'')
+
+
 class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
@@ -745,7 +866,8 @@ class Runner:
     last 64 KB of each are read (`ends`): a run that floods the terminal cannot fill memory, nor hide an error by
     printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads
     need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
-    killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs.
+    killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux what left
+    the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
     """
 
     def __init__(self, cmd, args):
@@ -770,29 +892,74 @@ class Runner:
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
         self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
         self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
+        self.why = 'Ctrl-C'  # what stopped whittle, when something did (a signal's name: see main)
+        self.signalled = 0  # the number of the signal (SIGTERM, SIGHUP) that stopped whittle, if one did
+        self.spawning = threading.Lock()  # a run starts, or reap() looks at whittle's children: one at a time
+        self.alive = set()  # the runs started and not yet ended
+        self.reaping = PROGRAM and subreaper()  # Linux, as a program only (see reap)
+        self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
-        env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1')  # a stale .pyc must never hide a candidate's edit
+        mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
+        env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})  # a stale .pyc must never hide
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
-                open(arg if feed else os.devnull, 'rb') as stdin:
+                open(arg if feed else os.devnull, 'rb') as stdin:                    # a candidate's edit
             if self.closing:
                 raise Stop
             start = time.monotonic()
-            proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
-                                    stdin=stdin, stdout=out, stderr=err, cwd=cwd, env=env, **NEW_GROUP)
-            proc.started = start  # for the notice in map()
-            self.runs.append(proc)
+            with self.spawning:
+                proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd], stdin=stdin,
+                                        stdout=out, stderr=err, cwd=cwd, env=env,
+                                        **({'creationflags': JOBS.flags} if JOBS else NEW_GROUP))
+                job = JOBS and JOBS.adopt(proc)
+                if job:
+                    proc.job = job
+                proc.started, proc.mark = start, mark  # for the notice in map(); for reap()
+                self.alive.add(proc)
+                self.runs.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
             self.progress()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(self.timeout)
             code = proc.poll()  # None: still running when the timeout came
-            if code is None or os.name != 'nt':  # on Windows only a hung run: taskkill per run would be slow
-                kill_tree(proc)
+            if code is None or os.name != 'nt' or 'job' in proc.__dict__:  # on Windows without a job only a hung
+                kill_tree(proc)                                                # run: taskkill per run would be slow
+            self.alive.discard(proc)
+            self.reap()
             return self.fingerprint(code, ends(out) + '\n' + ends(err)), time.monotonic() - start
+
+    def reap(self, every=False):
+        """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left
+        outside its process group comes back to whittle as a child: killed when it carries the RUN_MARK of a run that
+        has ended, or none while no run is going (a run that emptied its environment), or at the end (`every`); one
+        that has exited is reaped. In rounds, as what they started comes back in turn. Only in whittle run as a program:
+        a process that imports whittle has children of its own."""
+        if not self.reaping:
+            return
+        with self.spawning:
+            for _ in range(100):
+                own = self.own | {child.pid for child in multiprocessing.active_children()}
+                stray = children() - own - {proc.pid for proc in self.alive}
+                marks = {proc.mark.encode() for proc in self.alive}
+                killed = False
+                for pid in stray:
+                    mark = mark_of(pid)
+                    ends = mark is not None and (every or (mark not in marks if mark else not marks))
+                    if ends:
+                        with contextlib.suppress(OSError):
+                            os.killpg(pid, signal.SIGKILL)  # its own group, if it made one (setsid)
+                        with contextlib.suppress(OSError):
+                            os.kill(pid, signal.SIGKILL)
+                        killed = True
+                    if mark is None or ends:
+                        with contextlib.suppress(OSError):
+                            os.waitpid(pid, os.WNOHANG)
+                if not killed:
+                    return
+                time.sleep(0.005)  # then reap them, and take what they started, which comes back to whittle now
 
     def fingerprint(self, code, text):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
@@ -901,6 +1068,8 @@ class Runner:
         self.pool.shutdown()  # quick: every run it waits for is dead, every search looks at `closing` every 0.2 s
         if self.matcher:
             self.matcher.terminate()  # and with it a search that would never end
+            self.matcher.join()
+        self.reap(every=True)
         rmtree(self.temp)
 
 
@@ -1411,8 +1580,10 @@ def shrink(args, runner):
     keep_commas = bool(DANGLING.search(original))
     stem, ext = os.path.splitext(path)
     out = pathlib.Path(f'{stem}.whittled{ext}')  # crash.json -> crash.whittled.json
-    if out.is_dir() or out.exists() and not os.access(out, os.W_OK):  # found before the search, not after it
-        raise SystemExit(f'whittle: the answer goes to {out}, which is a folder or read-only; move it out of the way')
+    if out.exists() and not (out.is_file() and os.access(out, os.W_OK)):  # found before the search, not after it: a
+        raise SystemExit(f'whittle: the answer goes to {out}, which is a folder or read-only, or a pipe or a device; '
+                         'move it out of the way')  # a pipe no one reads (mkfifo) hung whittle at its first save
+
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
@@ -1507,7 +1678,7 @@ def shrink(args, runner):
     where = '; not saved' if save_error else f'; saved to {out}{replaced}'
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{searched} runs{where}\n'
-          + ('not verified: stopped by Ctrl-C' if runner.interrupted else
+          + (f'not verified: stopped by {runner.why}' if runner.interrupted else
              f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
              f'{differs(target)}:\n{two_errors(target, other)}' if other is not None else
@@ -1522,22 +1693,31 @@ def shrink(args, runner):
     return 130 if runner.interrupted else 0 if confirmed == args.runs and not save_error else 1
 
 
-def load(spec, name=None):
+def load(spec, name=None, skipped=None):
     """One side of a diff as {path: bytes}: a file (stored under `name` if given), a directory, or a git revision.
+    What a tree holds that is not copied (a link to a folder or to nowhere, a pipe, a device; in a revision a link or
+    a submodule) is added to `skipped`, by its path, so whittle can say so: a GOOD and a BAD that differed only there
+    read "BAD passes", with no word why.
 
     A revision is read by revision(), from git's own objects.
     """
     if not spec:
         raise SystemExit('whittle: the file name is empty')
+    skipped = [] if skipped is None else skipped
     if os.path.isfile(spec):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
-        paths = sorted(pathlib.Path(top, name) for top, folders, names in walk(spec) for name in names
-                       if name != '.git' and os.path.isfile(os.path.join(top, name)))
+        paths = []
+        for top, folders, names in walk(spec, skipped):
+            for name in names:
+                if name != '.git':
+                    (paths if os.path.isfile(os.path.join(top, name)) else skipped).append(pathlib.Path(top, name))
+        paths.sort()
+        skipped[:] = [pathlib.Path(path).relative_to(spec).as_posix() for path in skipped]
         with concurrent.futures.ThreadPoolExecutor(READERS) as readers:
             contents = readers.map(pathlib.Path.read_bytes, paths)
             return {p.relative_to(spec).as_posix(): data for p, data in zip(paths, contents)}
-    return revision(spec)
+    return revision(spec, skipped)
 
 
 def same_kind(good, bad):
@@ -1572,7 +1752,7 @@ def git(spec, *args, data=None):
     return done.stdout
 
 
-def revision(spec):
+def revision(spec, skipped=()):
     """A git revision as {path: bytes}: the folder whittle runs in, as the revision holds it, read from git's objects
     byte for byte (`git ls-tree`, then `git cat-file --batch`), so no checkout is touched. `git archive` would leave
     out files marked export-ignore and rewrite export-subst ones. Links and submodules are skipped. Names that would
@@ -1586,6 +1766,8 @@ def revision(spec):
             mode, kind, oid = info.split()
             if kind == b'blob' and mode != b'120000':  # 120000 is a link; a submodule is a commit, not a blob
                 blobs.append((oid, name.decode('utf-8', 'surrogateescape')))
+            elif kind != b'tree':
+                skipped.append(name.decode('utf-8', 'surrogateescape'))
     if any(escapes(name) for _, name in blobs):
         raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
     held = [(name, why) for _, name in blobs for why in [unwritable(name)] if why] if os.name == 'nt' else []
@@ -1605,13 +1787,14 @@ def revision(spec):
     return files
 
 
-def walk(folder):
+def walk(folder, skipped):
     """os.walk, entering neither .git nor a link to a folder: a symlink, or on Windows a junction (mklink /J), which
-    is no symlink to Python and may point back up; two of them made a tree that never ended. A folder that cannot be
-    read is an error, not a silent gap."""
+    is no symlink to Python and may point back up; two of them made a tree that never ended. Such a link goes into
+    `skipped`. A folder that cannot be read is an error, not a silent gap."""
     def raise_it(error):
         raise error
     for top, folders, names in os.walk(folder, onerror=raise_it):
+        skipped += [os.path.join(top, f) for f in folders if f != '.git' and linked(os.path.join(top, f))]
         folders[:] = [f for f in folders if f != '.git' and not linked(os.path.join(top, f))]
         yield top, folders, names
 
@@ -1856,10 +2039,10 @@ def read_env(path):
         text = raw.decode('utf-16', errors='replace')
     else:  # a UTF-8 BOM (Notepad) is not part of the first name
         text = raw.decode('utf-8-sig', errors='replace')
-    text = text.replace('\r\n', '\n').replace('\r', '\n')  # as read_text() reads lines
-    if text.endswith('\0'):
+    if text.endswith('\0'):  # a value is kept as it is, CR LF too: turned into LF, a value `a\r\nBAD` lost its CR
         pairs = [entry.split('=', 1) for entry in text.split('\0') if entry[:1] not in ('', '=') and '=' in entry]
     else:
+        text = text.replace('\r\n', '\n').replace('\r', '\n')  # as read_text() reads lines
         pairs = re.findall(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', text, re.M)
     for key, value in pairs:
         if '\0' in key + value:
@@ -1901,9 +2084,15 @@ def diff(args, runner):
         source = [value for key in edits for value in (good.get(key), bad.get(key)) if value is not None]
     else:
         single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
-        good = load(args.inputs[0], single)
-        bad = load(args.inputs[1])
+        skipped = {'GOOD': [], 'BAD': []}
+        good = load(args.inputs[0], single, skipped['GOOD'])
+        bad = load(args.inputs[1], None, skipped['BAD'])
         same_kind(*args.inputs[:2])
+        for side, paths in skipped.items():
+            if paths:
+                print(f'{side}: {len(paths):,} not copied, as whittle copies files only (a link to a folder or to nowhere, '
+                      f'a pipe, a device; in a git revision a link or submodule): {", ".join(sorted(paths)[:3])}'
+                      + (', ...' if len(paths) > 3 else ''))
         most = len(good.keys() | bad.keys())  # the most files one candidate can hold: GOOD's alone undercounted a
         if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, most))):  # small GOOD against a large BAD
             print(f'{most:,} files in GOOD and BAD: {args.jobs} run{"s" * (args.jobs > 1)} at a time, as each needs its '
@@ -1972,7 +2161,7 @@ def diff(args, runner):
         if runner.interrupted:
             print(f'{len(found)} of {len(edits)} changes so far ({searched} runs):')
             print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
-            print('not verified: stopped by Ctrl-C')
+            print(f'not verified: stopped by {runner.why}')
             return 130
         ended = [fp for fp, _ in runner.repeat(attempt, found)]
         if alike is same_in_full or search_again(runner, attempt, edits, target, ended,
@@ -2057,19 +2246,50 @@ def main(argv=None):
     args, cmd = parse(sys.argv[1:] if argv is None else argv)
     runner = Runner(cmd, args)
     modes = {'shrink': shrink, 'diff': diff, 'check': check}
+    handled = on_signals(runner)
     try:
-        return modes[args.mode](args, runner)
-    except OSError as error:  # a missing or unwritable file, or a command that cannot start
-        long = os.name == 'nt' and len(str(error.filename or '')) >= 260  # Windows then says it cannot find a path
-        raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
-            f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long paths are '
-            'turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
-    except KeyboardInterrupt:
-        return 130
+        try:
+            code = modes[args.mode](args, runner)
+        except OSError as error:  # a missing or unwritable file, or a command that cannot start
+            long = os.name == 'nt' and len(str(error.filename or '')) >= 260  # Windows then says it cannot find a path
+            raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
+                f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long paths '
+                'are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
+        except KeyboardInterrupt:
+            code = 130
     finally:
-        runner.close()
+        for number in handled:  # a second signal must not stop the cleanup halfway
+            signal.signal(number, signal.SIG_IGN)
+        try:
+            runner.close()
+        finally:
+            for number, before in handled.items():
+                signal.signal(number, before)
+    return 128 + runner.signalled if runner.signalled else code
+
+
+def on_signals(runner):
+    """SIGTERM, SIGHUP (a terminal closed) and Windows' SIGBREAK stop whittle as Ctrl-C does: the search stops, every
+    run is killed, the work folders go, and whittle exits 128 + the signal's number. Before, only Ctrl-C was
+    handled: SIGTERM left the work folder in /tmp, and runs that hung went on with no one to end them. Returns
+    {signal: its handler before}, to be put back; nothing outside the main thread, where Python allows no handler."""
+    def stop(number, _):
+        if not runner.signalled:
+            runner.signalled, runner.why = number, signal.Signals(number).name
+            raise KeyboardInterrupt
+    handled = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK', 'SIGINT'):
+            number = getattr(signal, name, None)
+            if number is not None and (name != 'SIGINT' or signal.getsignal(number) is not None):
+                handled[number] = signal.signal(number, stop if name != 'SIGINT' else signal.getsignal(number))
+    return handled
 
 
 if __name__ == '__main__':
+    PROGRAM = True
+    for stream in ('stdout', 'stderr'):  # closed when whittle started (`>&-`): what it says goes nowhere, and
+        if getattr(sys, stream) is None:  # no traceback; taking the descriptor also keeps a later file off it
+            setattr(sys, stream, open(os.devnull, 'w'))
     sys.stdout.reconfigure(errors='backslashreplace')  # show bytes the terminal cannot print instead of crashing
     sys.exit(main())

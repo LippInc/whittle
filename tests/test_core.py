@@ -324,6 +324,27 @@ class SignatureTest(unittest.TestCase):
                          "before <\x00> KeyError: 'price' and <str> after <\x00\x00> 'col1' in <path> line N")
         self.assertEqual(whittle.mask(tagged).replace('<\x00\x00>', '').replace('<\x00>', ''), whittle.mask(plain))
 
+    def test_mask_keeps_a_stray_slot_tag_in_the_input(self):
+        # round 3 (C1): the strict mask's second tag, '<\x01>' (where a copy of the input goes), had no test; an output
+        # holding it keeps it as it is, and a copy of the input still reads <in>
+        source = 'price col1 value'
+        for tagged in ("KeyError: <\x01> 'col1' and <\x01\x01> 'zebra'", "<\x01>'col1'<\x01>"):
+            whole = whittle.mask(tagged, whittle.Source(source), 2000)
+            self.assertEqual(whole.count('<in>'), tagged.count("'col1'"), whole)
+            self.assertEqual(whole.replace('<in>', "'col1'"), tagged, whole)
+            self.assertEqual(whole.echoes, ('col1',) * tagged.count("'col1'"))
+        self.assertEqual(whittle.mask("KeyError: <\x01> 'col1'"), "KeyError: <\x01> 'col1'")
+
+    def test_the_cache_of_searched_pieces_stays_bounded_and_right(self):
+        # round 3 (C2): the cache of pieces searched for in the input is emptied at 4,096 entries; no test reached it
+        source = whittle.Source('alpha beta ' + ''.join(f'x{i}y' for i in range(5000)))
+        for i in range(5000):
+            self.assertTrue(source.holds(f'{i}y', [1]))
+            self.assertLessEqual(len(source.searched), 4096)
+        self.assertFalse(source.holds('nowhere', [1]))
+        self.assertTrue(source.holds('alpha', [0]))  # a word of the input needs no search
+        self.assertFalse(source.holds('pha b', [0]))  # a piece does, and none is left
+
     def test_compiler_diagnostic_takes_the_first_error_without_location(self):
         # held-out attack: clang printed the real error first and `1 error generated.` last; picking the last error
         # line made two different errors read alike and shrank repro.c to 0 bytes
@@ -582,6 +603,14 @@ class FormatsTest(unittest.TestCase):
             self.assertEqual(whittle.strict(f"KeyError: '{a}'\n", ''), f"KeyError: '{a}'")
             self.assertNotEqual(whittle.strict(f"KeyError: '{a}'\n", ''), whittle.strict(f"KeyError: '{b}'\n", ''))
         self.assertEqual(whittle.mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
+
+    def test_output_that_is_not_utf8_keeps_its_bytes_apart(self):
+        # round 3 (L6): on Linux the fallback code page is UTF-8 too, and every byte it cannot read became U+FFFD:
+        # `caf\xe9` and `caf\xe8` (Latin-1) were one failure
+        with mock.patch.object(locale, 'getpreferredencoding', lambda *_: 'UTF-8'):
+            one, other = whittle.decoded(b'Error: bad value caf\xe9\n'), whittle.decoded(b'Error: bad value caf\xe8\n')
+        self.assertNotEqual(whittle.signature(one), whittle.signature(other))
+        self.assertEqual(whittle.signature(one), 'Error: bad value caf\\xe9')
 
     def test_an_escape_before_a_path_keeps_two_failures_apart(self):
         # cross-test with fix/r2-opus, which masks `\x81\foo` whole as a path: `\x81` and `\x82` then read alike, and

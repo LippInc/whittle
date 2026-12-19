@@ -247,6 +247,14 @@ class Runner:
         after another add up to no hang."""
         return max((time.monotonic() - proc.started for proc in self.runs if proc.poll() is None), default=0)
 
+    def stop_search(self, interrupted):
+        """Ctrl-C (`interrupted`) or --max-runs ended the search: nothing more is searched, and what still runs is
+        killed."""
+        self.stopped = True
+        if interrupted:
+            self.interrupted = True
+        self.stop_all()
+
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
         for proc in [p for p in self.runs if p.poll() is None]:

@@ -168,7 +168,7 @@ class DdminTest(unittest.TestCase):
         # Ctrl-C arrives as KeyboardInterrupt in the middle of a round (here: raised by the sixth run). The runs still
         # alive are killed, and the answer is the smallest failing case found so far, already saved when found.
         runner, saved, stopped = fake_runner(jobs=1), [], []
-        runner.stop_all = lambda: stopped.append(True)
+        runner.stop_search = lambda interrupted: stopped.append(interrupted)
         runner.progress = SimpleNamespace(show=lambda status=None: None)
 
         def fails_on(units):

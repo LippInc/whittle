@@ -114,10 +114,7 @@ def reduce(runner, rounds, kept, fails_on, save):
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better))
     except (Stop, KeyboardInterrupt) as stop:
-        runner.stopped = True
-        if isinstance(stop, KeyboardInterrupt):
-            runner.interrupted = True
-        runner.stop_all()
+        runner.stop_search(interrupted=isinstance(stop, KeyboardInterrupt))
         runner.progress.show('')
         print('stopped early: reporting the smallest failing case found so far')
     runner.progress.show('')

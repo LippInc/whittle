@@ -1208,12 +1208,15 @@ class DiffTest(CliTest):
         # round 3 (L3): a run that wrote sub/f.txt and then made sub read-only (chmod 555): whittle could not delete the
         # file, made it write-only (chmod 0200) and wrote GOOD's bytes into it; every later run saw an unreadable
         # file, and the work folder stayed behind in the temp folder
-        run = ('import os\nif open("sub/f.txt").read() != "one":\n    raise AssertionError("an earlier run leaked")\n'
-               'open("sub/f.txt", "w").write("changed")\nos.chmod("sub", 0o555)\nos.makedirs("gone")\nos.chmod("gone", 0)\n'
+        run = ('import os\nif open("sub/f.txt").read() != "one" or not os.access("ro", os.W_OK):\n'
+               '    raise AssertionError("an earlier run leaked")\n'
+               'open("sub/f.txt", "w").write("changed")\nos.chmod("sub", 0o555)\nos.chmod("ro", 0o555)\n'
+               'os.makedirs("gone")\nos.chmod("gone", 0)\n'
                'if "BOOM" in open("pad.txt").read():\n    raise ValueError("bad token BOOM")\n')
         for side, pad in (('good', 'pad\n'), ('bad', 'BOOM here\n')):
             self.write(f'{side}/run.py', run)
             self.write(f'{side}/sub/f.txt', 'one')
+            self.write(f'{side}/ro/keep.txt', 'keep')  # its folder made read-only, nothing in it changed
             self.write(f'{side}/pad.txt', pad)
         temp, env = self.temp_env()
         code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir, env=env)

@@ -95,8 +95,8 @@ class CliTest(unittest.TestCase):
         self.assertNotIn('Traceback', out, 'whittle must fail with one sentence, never a traceback')
 
     def state(self, name, data=None):
-        """A file a test's script keeps its state in from run to run, in a folder of its own: whittle
-        puts back what runs write at the top of the input's folder and the start folder (Watch)."""
+        """A file a test's script keeps its state in from run to run, in a folder of its own:
+        whittle puts back what runs write at the top of the input's folder and start folder."""
         os.makedirs(os.path.join(self.dir, 'state'), exist_ok=True)
         return self.write(f'state/{name}', data) if data is not None \
             else os.path.join(self.dir, 'state', name)
@@ -422,7 +422,8 @@ class ShrinkTest(CliTest):
         self.assertIn('NOT verified: the answer fails as the target in 0/3 runs', out)
         self.assertNotIn('\nverified', out)
         good, bad = self.write('g.txt', 'a\nok\nb\n'), self.write('b.txt', 'a\nBAD\nb\n')
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', self.state('seen2.log'))
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}',
+                            self.state('seen2.log'))
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
         self.assertNotIn('so reverting just these ends this failure', out)
@@ -1760,15 +1761,17 @@ class HostileTest(CliTest):
         self.assertIn('raise --timeout', out)
 
     def test_good_failing_only_during_the_search_is_called_flaky(self):
-        # GOOD passes its three runs before the search, then fails as the target on the 8th run (whether persistently
-        # or just once): the empty set, the search's first candidate, would be the answer ("0 of 1 changes cause it")
-        # without this check. (The 8th: since 2026-12-19 BAD runs once more, copied alone, before the search.)
+        # GOOD passes its three runs before the search, then fails as the target on the 8th run
+        # (whether persistently or just once): the empty set, the search's first candidate, would be
+        # the answer ("0 of 1 changes cause it") without this check. (The 8th: since 2026-12-19 BAD
+        # runs once more, copied alone, before the search.)
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
         for op in ('>=', '=='):
             counter = self.state(f'runs_{op == "=="}.txt', '0')
             script = self.write(f'flaky_good_{op == "=="}.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
                                 'open(sys.argv[2], "w").write(str(n))\n'
-                                f'if "BOOM" in open(sys.argv[1]).read() or n {op} 8:\n    raise ValueError("boom")\n')
+                                f'if "BOOM" in open(sys.argv[1]).read() or n {op} 8:\n'
+                                '    raise ValueError("boom")\n')
             code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
             self.assertEqual(code, 1, (op, out))
             self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
@@ -1795,7 +1798,8 @@ class HostileTest(CliTest):
                              'open(sys.argv[2], "w").write(str(n))\nd = open(sys.argv[1]).read()\n'
                              'if "BOOM" in d or (n >= 11 and "d=40" not in d): raise ValueError("boom")\n')
         bad2 = self.write('b2.txt', 'BOOM\nb=20\nc=30\nd=40\n')
-        code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}', self.state('runs_b2.txt', '0'))
+        code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}',
+                            self.state('runs_b2.txt', '0'))
         self.assertEqual(code, 1, out)
         self.assertIn('GOOD failed as the target during the search', out)
         self.assertNotIn('\nverified:', out)

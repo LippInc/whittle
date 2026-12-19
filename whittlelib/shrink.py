@@ -236,7 +236,7 @@ def watched(runner, path, original, place, saved, siblings):
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)
 
-    def derived(candidate):  # named after the answer or a sibling: what a run made from whittle's file
+    def derived(candidate):  # named after the answer or a sibling: made by a run from it
         name = os.path.normcase(os.path.basename(candidate))
         return any(name.startswith(os.path.normcase(os.path.basename(p)))
                    for p in [str(saved.path)] + list(siblings.made.values()))

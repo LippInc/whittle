@@ -168,7 +168,8 @@ class InputScope:
     their line numbers."""
 
     def __init__(self, temp, paths=(), names=(), relative_is_input=False):
-        self.temps = forms(temp)
+        self.temp = os.path.normcase(os.path.abspath(temp))
+        self.roots = forms(temp)
         self.paths = {form for p in paths if p for form in forms(p)}
         self.names = {os.path.normcase(n) for n in names if n}
         self.relative_is_input = relative_is_input
@@ -189,9 +190,9 @@ class InputScope:
             return True
         norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
         if norm:
-            for temp in self.temps:
+            for root in self.roots:
                 try:
-                    if os.path.commonpath([temp, norm]) == temp:
+                    if os.path.commonpath([root, norm]) == root:
                         return True
                 except ValueError:
                     pass

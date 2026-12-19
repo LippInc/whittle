@@ -2728,6 +2728,62 @@ class Round6Test(unittest.TestCase):
         self.assertTrue(any(b'customer: &str' in items for items in rs_rems), rs_rems)
 
 
+class Round6ReviewTest(unittest.TestCase):
+    """What the review of round 6 found (each red on 9872a39)."""
+
+    def test_a_loggers_error_line_is_no_test_summary(self):
+        # `%(levelname)s %(name)s - %(message)s` prints `ERROR loader - ...` like a pytest summary line: read as the
+        # one failing test, it hid the traceback and a KeyError on another key counted as the same failure
+        tb = ('ERROR loader - no config file, using defaults\nTraceback (most recent call last):\n'
+              '  File "job.py", line 5, in <module>\n    total += r[{k}]\nKeyError: {k}\n')
+        qty, price = tb.format(k="'qty'"), tb.format(k="'price'")
+        self.assertEqual(failure(qty)[4], 'exception')
+        self.assertNotEqual(signature(qty), signature(price))
+        self.assertNotEqual(strict(qty, ''), strict(price, ''))
+        # a real one-line pytest summary still names its test
+        one = 'FAILED tests/test_a.py::test_x - AssertionError: boom\n1 failed in 0.01s\n'
+        self.assertEqual(failure(one)[4], 'tests')
+        self.assertIn('tests/test_a.py::test_x', signature(one))
+
+    def test_a_long_token_in_the_output_is_read_in_linear_time(self):
+        # the relative/dotted work-folder patterns could start inside a token and scan to its end from every place:
+        # 8,000 characters took 2 s, 64 KB about 2 minutes, per run
+        tmp = tempfile.mkdtemp(prefix='whittle-')
+        self.addCleanup(rmtree, tmp)
+        scope = InputScope(tmp)
+        for text in ('x' * 20000, 'QUJD' * 5000, 'a.' * 10000):  # 9872a39: ~12 s each, now ~0.01 s
+            start = time.process_time()
+            scope.normalize(text)
+            self.assertLess(time.process_time() - start, 2)
+        # and a work-folder path in a long line still goes
+        name = os.path.basename(tmp)
+        line = 'y' * 5000 + ' ../' + name + '/run3/prog.py:4: boom'
+        self.assertEqual(scope.normalize(line), 'y' * 5000 + ' prog.py:4: boom')
+
+    def test_rustc_failed_to_resolve_is_the_first_error(self):
+        # `failed to` marks a runner's wrapper line (`error: script exited ...`), never a coded compiler error
+        rust = ('error[E0433]: failed to resolve: use of undeclared type `Foo`\n --> src/main.rs:3:13\n'
+                'error[E0308]: mismatched types\n --> src/main.rs:4:5\n')
+        self.assertTrue(signature(rust).startswith('error[E0433]: failed to resolve'), signature(rust))
+
+    def test_message_lines_that_look_like_log_settings_still_count(self):
+        # an indented message line with `level=debug` is the message's, not a logger's status line
+        tb = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
+              'ValueError: bad config\n  level=debug handler={h}\n')
+        self.assertNotEqual(strict(tb.format(h='file'), ''), strict(tb.format(h='syslog'), ''))
+        self.assertNotEqual(signature(tb.format(h='file')), signature(tb.format(h='syslog')))
+
+    def test_only_a_random_word_may_vary_between_the_originals_runs(self):
+        from whittlelib.fingerprint import volatile_pattern
+        field = "exit 1: ValueError: invalid value for field '{}' in validate in <module> (prog.py:4)"
+        self.assertIsNone(volatile_pattern([field.format('price'), field.format('qty')]))
+        frame = 'exit 1: ValueError: bad value given here in {} (prog.py:4)'
+        self.assertIsNone(volatile_pattern([frame.format('parse_a'), frame.format('parse_b')]))
+        token = 'exit 1: ValueError: bad payload at {} now in <module> (prog.py:4)'
+        for one, other in (('tok_NaNbNcz', 'tok_NdNeNfz'), ('req_N', 'tok_abcdef01'), ('tok_abcdefaaz', 'tok_NbNz')):
+            self.assertIsNotNone(volatile_pattern([token.format(one), token.format(other)]), (one, other))
+
+
 def alive(pid):
     """Is a process with this id still running?"""
     if os.name == 'nt':

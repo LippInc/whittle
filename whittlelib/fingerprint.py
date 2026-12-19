@@ -271,6 +271,10 @@ def volatile_pattern(strings, allow_str=True):
         return None
     if any(i < 3 for i in apart):  # exit code or exception name itself varied
         return None
+    # only a random id or a time may vary (`req_N`, `tok_NaNbz`, a hex run), never a name in the message (a field
+    # 'price' or 'qty' is two failures) or the frame after `in`
+    if any(i >= frame_at or not all(RANDOM_WORD.search(words[i]) for words in split) for i in apart):
+        return None
     exact_parts, loose_parts = [], []
     for i, word in enumerate(split[0]):
         if i in apart:
@@ -284,6 +288,9 @@ def volatile_pattern(strings, allow_str=True):
             exact_parts.append(re.escape(word))
             loose_parts.append(re.escape(word))
     return ('pattern', re.compile(' '.join(loose_parts)), re.compile(' '.join(exact_parts)))
+
+
+RANDOM_WORD = re.compile(r'\d|(?<=[a-z0-9_-])N|[0-9a-f]{8,}')  # a digit, a masked one (N), or a run of hex
 
 
 def wildcards(varying):

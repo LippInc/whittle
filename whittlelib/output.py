@@ -287,14 +287,14 @@ class InputScope:
             ern = re.escape(rn)
             rel_pats.append(
                 rf'(?:[A-Za-z]:[/\\]+|file://+|[/\\]+|(?:\.\.?[/\\]+)+|'
-                rf'(?:[^\s:"\'<>|()\[\]{{}}]+[/\\]+))?{ern}[/\\]+{seg}[/\\]+{kept}'
+                rf'(?<![^\s:"\'<>|()\[\]{{}}])(?:[^\s:"\'<>|()\[\]{{}}]+[/\\]+))?{ern}[/\\]+{seg}[/\\]+{kept}'
             )
             r_alts = {ern, re.escape(rn.replace('-', '_'))}
             kept_dot = (r'(?:(?:' + '|'.join(re.escape(d) for d in sorted(self.kept_dirs, key=len,
                         reverse=True)) + r')\.)?') if self.kept_dirs else ''
             for alt in sorted(r_alts, key=len, reverse=True):
                 dot_pats.append(
-                    rf'(?:[^\s:"\'<>|()\[\]{{}}/\\]*\.)?{alt}\.[^.\s:"\'<>|()\[\]{{}}/\\]+\.'
+                    rf'(?:(?<![^\s:"\'<>|()\[\]{{}}/\\])[^\s:"\'<>|()\[\]{{}}/\\]*\.)?{alt}\.[^.\s:"\'<>|()\[\]{{}}/\\]+\.'
                     rf'{kept_dot}'
                 )
         self._rel_re = re.compile('|'.join(rel_pats), re.I) if rel_pats else None
@@ -414,7 +414,7 @@ def is_log_noise(line):
     if s.startswith('{') and s.endswith('}'):
         return bool(JSON_LOG_NOISE.search(s))
     if (LOG_NOISE_LEVEL.match(s) or LOG_TS_LEVEL.match(s) or LOG_THREAD_LEVEL.match(s)
-            or LOG_KV_LEVEL.search(s) or JUL_HEAD.match(s) or BLOCKING_LOCK.match(s)):
+            or LOG_KV_LEVEL.search(s) and 'msg=' in s or JUL_HEAD.match(s) or BLOCKING_LOCK.match(s)):
         return True
     if GO_LOG.match(s) and not ERRORISH.search(s):
         return True
@@ -573,7 +573,7 @@ def single_failure(text, inputs=None):
         return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        if diag and not SUMMARY.search(line) and not WRAPPER.search(line):
+        if diag and not SUMMARY.search(line) and not (diag[4] and '[' not in diag[4] and WRAPPER.search(line)):
             kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
             return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
@@ -735,7 +735,7 @@ def python_chain(lines):
                 break
             else:
                 break
-        block = [l for l in lines[start:i] if not is_log_noise(l)] or lines[start:i]
+        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]
         if linked and chains:
             chains[-1].insert(0, block)
         else:

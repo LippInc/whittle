@@ -195,13 +195,19 @@ def node_test_failures(lines):
     return []
 
 
+def node_id(name):
+    """Is `name` a pytest node id or file (`tests/test_a.py::test_x`, `test_b.py`), not a logger's name? The log
+    format `%(levelname)s %(name)s - %(message)s` prints `ERROR loader - no config` like a pytest summary line."""
+    return '::' in name or '/' in name or '\\' in name or name.endswith('.py')
+
+
 def pytest_failures(lines):
     """pytest `=== FAILURES ===` / `=== ERRORS ===` `___ name ___` sections, or 2+ summary `FAILED`/`ERROR` lines."""
     has_banner = any(PYTEST_BANNER.match(line) for line in lines)
     summaries = []
     for line in lines:
         summary = PYTEST_SUMMARY.match(line)
-        if summary and not SUMMARY.search(line):
+        if summary and not SUMMARY.search(line) and node_id(summary[1]):
             summaries.append((summary[1], (summary[2] or '').strip()))
     blocks = []
     for head, i, end in sections(lines, PYTEST_SECTION, stop_at(PYTEST_SECTION, PYTEST_SECTIONS_END)):

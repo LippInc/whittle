@@ -1,6 +1,6 @@
 """Reads KEY=VALUE lines and splits TOTAL into SHARDS like a batch script: when that fails it prints the shell's own
 line, then the script's summary, as cmd.exe's `set /a` does (`Divide by zero error.` or `Missing operand.` above
-`ERROR: Failed ...`). With `--name` it also notes a file name with two dots (the answer's x.whittled.cfg)."""
+`ERROR: could not ...`). With `--name` it also notes a file name with two dots (the answer's x.whittled.cfg)."""
 import os
 import sys
 
@@ -16,5 +16,5 @@ elif shards == '0':
     print('Divide by zero error.')
 else:
     sys.exit(0)
-print('ERROR: Failed to calculate shard allocation for batch job')
+print('ERROR: could not calculate the shard allocation for batch job')
 sys.exit(1)

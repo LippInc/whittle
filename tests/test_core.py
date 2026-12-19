@@ -1281,6 +1281,27 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertEqual(head_and_tail(out).count('\n...\n'), 2)
             self.assertLess(time.perf_counter() - start, 2)
 
+    def test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut(self):
+        # round 5, class 10 (tester B t15): Java's StackOverflowError ended in HashMap.getNode one run and in the
+        # recursing method the next, so whittle refused: "ends in more than one way"
+        with tempfile.TemporaryDirectory() as tmp:
+            scope = InputScope(tmp, paths=[os.path.join(tmp, 'deps.graph')], names=['deps.graph'])
+            walk = '\tat GraphValidator.walkGraph(GraphValidator.java:21)\n'
+            tops = ['\tat java.base/java.util.HashMap.getNode(HashMap.java:570)\n'
+                    '\tat GraphValidator.lookupNeighbors(GraphValidator.java:8)\n',
+                    '\tat GraphValidator.lookupNeighbors(GraphValidator.java:8)\n', '']
+            runs = {signature('Exception in thread "main" java.lang.StackOverflowError\n' + top + walk * 300, scope)
+                    for top in tops}
+            self.assertEqual(len(runs), 1, runs)
+            self.assertIn('walkGraph (GraphValidator.java:21)', runs.pop())
+            other = walk.replace('walkGraph', 'resolveFallbackRoot').replace(':21', ':15')
+            self.assertNotEqual(signature('Exception in thread "main" java.lang.StackOverflowError\n' + walk * 300, scope),
+                                signature('Exception in thread "main" java.lang.StackOverflowError\n' + other * 300, scope))
+            node = 'RangeError: Maximum call stack size exceeded\n' + '    at walk (C:\\x\\a.js:3:5)\n' * 10
+            self.assertEqual(signature(node, scope), signature(node.replace('at walk', 'at Array.map', 1), scope))
+            once = 'Error: x\n    at f (C:\\x\\a.js:3:5)\n    at g (C:\\x\\a.js:9:1)\n'  # no recursion: innermost
+            self.assertIn('in f', signature(once, scope))
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

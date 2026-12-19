@@ -2,6 +2,7 @@
 printed above their frames in JavaScript, Java, C#, Ruby, Elixir), else a compiler's first error, else the line that
 looks most like an error. fingerprint.py turns these lines into the fingerprints that are compared."""
 import bisect
+import collections
 import os
 import re
 from typing import NamedTuple
@@ -102,6 +103,7 @@ AGGREGATE_ERRORS = re.compile(r'\s*\[errors\]: \[\s*$')  # Node's AggregateError
 AGGREGATE_HEAD = re.compile(r'^\[|\]?\s*\{\s*$')  # `[AggregateError: All promises were rejected] {` around it
 
 
+RECURSION = 5  # times a frame recurs in one stack before the stack is read as a recursion (see recursing)
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
 LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
@@ -211,6 +213,7 @@ def extract_frames(text, inputs=None):
             all_frames = [(func or None, path, line)]
     if not all_frames:
         return []
+    all_frames = recursing(all_frames) or all_frames
     first_func, first_file, first_line = all_frames[0]
     locs = []
     if first_file and first_line and not inputs.is_input(first_file):
@@ -226,6 +229,20 @@ def extract_frames(text, inputs=None):
     if first_func:
         return [f'{first_func} ({", ".join(locs)})' if locs else first_func]
     return [locs[0]] if locs else []
+
+
+def recursing(frames):
+    """A stack cut deep inside a recursion (a frame RECURSION times or more, the frames recurring that often half the
+    stack or more): the stack from its recursing frame on, the same however deep the cut fell (Java's StackOverflowError
+    ends in HashMap.getNode one run, in the recursing method the next); of frames recurring together, the first by name.
+    None when there is none."""
+    counts = collections.Counter(frames)
+    most = counts.most_common(1)[0][1]
+    loop = [frame for frame, count in counts.items() if 2 * count >= most]
+    if most < RECURSION or 2 * sum(counts[frame] for frame in loop) < len(frames):
+        return None
+    first = min(loop, key=lambda frame: tuple(part or '' for part in frame))
+    return frames[frames.index(first):]
 
 
 def pytest_e_block(lines):

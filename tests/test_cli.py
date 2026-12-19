@@ -563,7 +563,7 @@ class FormatShrinkTest(CliTest):
         data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
         code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))
         self.assertEqual(code, 0, out)
-        self.assertIn("0 bytes fail as the target by its summary, but with another whole error:\n"
+        self.assertIn("0 bytes fail as the target by its fingerprint, but with another whole error:\n"
                       f"  original: exit 1: KeyError: 'beta_{'k' * 40}' in <module>\n"
                       '  answer:   exit 1: KeyError: <in> in <module>\n'
                       'so whittle searches again from the start, comparing whole errors', out)
@@ -589,7 +589,7 @@ class FormatShrinkTest(CliTest):
                                         "    raise ValueError(repr(secrets.token_urlsafe(40)))\n")
         code, out, answer = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn('the whole error changes from run to run, so only its summary is compared', out)
+        self.assertIn('the whole error changes from run to run, so only its fingerprint is compared', out)
         self.assertEqual(answer, b'BAD')
 
     def test_an_answer_whose_whole_error_differs_again_is_not_verified(self):
@@ -597,7 +597,7 @@ class FormatShrinkTest(CliTest):
         code, out, _ = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}', log, options=('--runs', '2', '-j', '1'))
         self.assertEqual(code, 1, out)
         self.assertEqual(out.count('but with another whole error'), 2, out)  # the first answer, then the second one
-        self.assertIn("NOT verified: the answer fails as the target by its summary in 2/2 runs, but with another whole "
+        self.assertIn("NOT verified: the answer fails as the target by its fingerprint in 2/2 runs, but with another whole "
                       "error:\n  original: exit 1: ValueError: 'first of the runs", out)
         self.assertNotIn('\nverified', out)
 
@@ -797,7 +797,7 @@ class DiffTest(CliTest):
         good, bad = self.write('good.txt', 'n=1\nm=1\n'), self.write('bad.txt', f'n=2\nm=1\n{alpha}=1\n')
         code, out = whittle('diff', good, bad, '--', PY, fixture('keys.py'), '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn('GOOD fails as the target by its summary, but with another whole error', out)
+        self.assertIn('GOOD fails as the target by its fingerprint, but with another whole error', out)
         self.assertIn(f'1 of 2 changes cause it', out)
         self.assertIn(f'    + {alpha}=1\nverified: GOOD + these fails as the target 3/3', out)
 

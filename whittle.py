@@ -183,9 +183,10 @@ def failure(text):
     exception is found by where tracebacks print it, not by its name: Python prints it under its frames, JavaScript,
     Java, C# and Ruby above theirs, so `NegativeBalance`, `Error` and `AssertionError [ERR_ASSERTION]` are all seen,
     with their messages. Without a traceback, the last `Name: message` with a usual name (`ValueError: x`; on pytest's
-    `E` lines any name; within a line only if no line starts so: PHP's `Uncaught X: ...`) or the name alone counts. With no exception, `form` says which:
-    'diagnostic' (a compiler's first error, with what it prints under it) or 'line' (see error_lines). Colour codes
-    go first, and Windows line ends (which hid Python's chain line, so a cause was lost) become plain ones.
+    `E` lines any name; within a line only if no line starts so: PHP's `Uncaught X: ...`) or the name alone counts.
+    With no exception, `form` says which other kind it is: 'diagnostic' (a compiler's first error, with what it
+    prints under it) or 'line' (see error_lines). Colour codes go first, and Windows line ends (which hid Python's
+    chain line, so a cause was lost) become plain ones.
     """
     text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
     lines = text.split('\n')
@@ -787,7 +788,7 @@ def trust(runner, args, what, attempt, candidate):
         runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
     target = outcomes.pop()
     if len({getattr(fp, 'full', None) for fp, _ in results}) > 1:
-        print('the whole error changes from run to run, so only its summary is compared')
+        print('the whole error changes from run to run, so only its fingerprint is compared')
         target.full = None
     return target
 
@@ -1001,7 +1002,7 @@ def shrink(args, runner):
         other = fails_otherwise(target, ended)
         if other is None or alike is same_in_full or runner.stopped:
             break
-        print(f'{len(data):,} bytes fail as the target by its summary, but with another whole error:\n'
+        print(f'{len(data):,} bytes fail as the target by its fingerprint, but with another whole error:\n'
               f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
     save_error = None
@@ -1014,8 +1015,8 @@ def shrink(args, runner):
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{searched} runs{where}\n'
           + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
-             f'NOT verified: the answer fails as the target by its summary in {args.runs}/{args.runs} runs, but with '
-             f'another whole error:\n{two_errors(target, other)}' if other is not None else
+             f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
+             f'with another whole error:\n{two_errors(target, other)}' if other is not None else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
              '(`whittle check` shows how often) or depends on something outside the input'))
     if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
@@ -1460,7 +1461,8 @@ def diff(args, runner):
                             if in_trees and target != 'timeout' else '') + slow(runner, target))
     alike = same  # the search compares signatures; the check of its answer compares strict fingerprints too
     if any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
-        print('GOOD fails as the target by its summary, but with another whole error: whittle compares whole errors')
+        print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
+              'errors')
         alike = same_in_full
     while True:
         found = search()
@@ -1469,7 +1471,7 @@ def diff(args, runner):
         other = fails_otherwise(target, ended)
         if other is None or alike is same_in_full or runner.stopped:
             break
-        print(f'{len(found)} of {len(edits)} changes fail as the target by its summary, but with another whole '
+        print(f'{len(found)} of {len(edits)} changes fail as the target by its fingerprint, but with another whole '
               f'error:\n{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
     print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')

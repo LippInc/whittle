@@ -613,7 +613,8 @@ class FormatShrinkTest(CliTest):
                                         "    raise ValueError(repr(secrets.token_urlsafe(40)))\n")
         code, out, answer = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn('the whole error changes from run to run, so only its fingerprint is compared', out)
+        self.assertTrue(out.startswith('the whole error changes from run to run, so only its fingerprint is compared\n'
+                                       'target:'), out)  # seen in the first runs, not only before a second search
         self.assertEqual(answer, b'BAD')
 
     def test_a_whole_error_that_changes_between_runs_still_tells_a_key_apart(self):

@@ -74,11 +74,11 @@ def signature(text, inputs=None):
     Without this, plain delta debugging drifts: shrinking a crash in a JSON parser happily ends at an empty file,
     which also exits 1, but with a syntax error, a different and much easier bug. The message matters where no
     function is printed (pytest's tracebacks): there "TypeError" alone let a diff drift from the real check to
-    `__init__() takes 1 positional argument` (measured on pytest #15412). Every line of a message counts (a
-    validator's `failed:` with the reason on the next line drifted to another reason). With no exception, a
-    compiler-style diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`, or plain `error:`)
-    takes its first match without the location, since compilers print the real error first and a summary
-    (`1 error generated.`) last, plus the notes under it. Other programs get their last error-looking line that is not
+    `__init__() takes 1 positional argument` (measured on the README's pytest regression, issue 15412). Every line of
+    a message counts (a validator's `failed:` with the reason on the next line drifted to another reason). With no
+    exception, a compiler-style diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`, or
+    plain `error:`) takes its first match without the location, since compilers print the real error first and a
+    summary (`1 error generated.`) last, plus the notes under it. Other programs get their last error-looking line that is not
     a count instead, masked, so a path or a number in it cannot split one failure in two. An exception raised from
     another one names that first one too (`RuntimeError: wrapper` from a ValueError and from a KeyError are two bugs).
     """
@@ -120,7 +120,7 @@ def render_in_full(found, source):
     said, causes, frames, tests, form = found
     echoes = []
 
-    def whole(statement):
+    def masked_in_full(statement):
         name, _ = named(statement) if statement else (None, '')
         is_key = bool(name and MISSING_KEY_ERROR.search(name))
         text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000, key_error=is_key)
@@ -138,13 +138,14 @@ def render_in_full(found, source):
         return Whole(' | '.join(parts), echoes)
     if form == 'diagnostic':
         kind, message = diagnostic(said)
-        return Whole(f'{kind}: {whole([message])}', echoes)
+        return Whole(f'{kind}: {masked_in_full([message])}', echoes)
     if form in ('line', 'code', 'summary', 'last'):
         tail = (' at ' + frames[0]) if frames else ''
-        w = whole(said)
-        return Whole(w + tail, w.echoes) if tail else w
-    parts = [whole(said)] if said else []
-    return Whole(' '.join(parts + ['in ' + f for f in frames] + [f'(from {whole(c)})' for c in causes] + tests), echoes)
+        text = masked_in_full(said)
+        return Whole(text + tail, text.echoes) if tail else text
+    parts = [masked_in_full(said)] if said else []
+    return Whole(' '.join(parts + ['in ' + frame for frame in frames]
+                          + [f'(from {masked_in_full(cause)})' for cause in causes] + tests), echoes)
 
 
 def as_printed(found):
@@ -163,16 +164,16 @@ def as_printed(found):
 def whole_alike(target, whole):
     """Does a strict fingerprint match the target's? The same text, and at each <in> the answer's copy of the input is
     the target's, or what is left of it once the input shrank: its characters in order, some left out ('BAD' of
-    'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD'). Before, a value found anywhere in the input would do: an answer failing on
-    the input's other key (case 8, the input naming both keys) was verified, and in a diff of code, which names every
+    'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD'). A value found anywhere in the input would not do: when the input names
+    both keys, an answer failing on the other key would read as verified, and in a diff of code, which names every
     key it looks up, always."""
     if whole is None or whole != target:
         return False
     return len(whole.echoes) == len(target.echoes) and all(
-        left_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
+        remains_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
 
 
-def left_of(part, whole):
+def remains_of(part, whole):
     """Is `part` what is left of `whole` with some of its characters taken out?"""
     rest = iter(whole)
     return all(char in rest for char in part)
@@ -186,9 +187,9 @@ def with_any_quote(target):
 
 def same(target, outcome):
     """Does a run end as the target did, by its signature? Where the target reads <str> (quoted text too long to be a
-    key), any quoted text will do: a message that quotes its input shrinks with it. Before, at 40 characters the
-    input read as a key, and the answer stopped at 41 bytes around the 3 that mattered."""
-    return outcome == target or '<str>' in target and with_any_quote(target).fullmatch(outcome) is not None
+    key), any quoted text will do: a message that quotes its input shrinks with it (an input quoted in 40 characters
+    read as a key, and the answer stopped at 41 bytes around the 3 that mattered)."""
+    return outcome == target or ('<str>' in target and with_any_quote(target).fullmatch(outcome) is not None)
 
 
 def same_in_full(target, outcome):

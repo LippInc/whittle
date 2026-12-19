@@ -41,20 +41,20 @@ def diff(args, runner):
 
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
-        found = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]),
+        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]),
                        lambda chosen: None)
-        if not found:  # only GOOD itself can make the answer empty, and it passed in every run before the search
+        if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()
         if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):
             if alike(target, attempt([])[0]):
                 good_failed()
-        return found
+        return answer
 
-    def check(found, alike):
-        return [outcome for outcome, _ in runner.repeat(attempt, found)], False
+    def check(answer, alike):
+        return [outcome for outcome, _ in runner.repeat(attempt, answer)], False
 
-    def show(found):
-        return ''.join(changes.show(edit, before) for before, edit in zip([None] + found, found))
+    def show(answer):
+        return ''.join(changes.show(edit, before) for before, edit in zip([None] + answer, answer))
 
     runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
     runner.inputs = changes.scope
@@ -72,30 +72,32 @@ def diff(args, runner):
               'errors')
         strict = True
     checked = search_and_check(runner, target, strict, search, check, attempt, edits,
-                               lambda found: f'{len(found)} of {len(edits)} changes')
-    found = checked.answer
+                               lambda answer: f'{len(answer)} of {len(edits)} changes')
+    answer = checked.answer
     if checked.interrupted:
-        print(f'{len(found)} of {len(edits)} changes so far ({checked.searched} runs):')
-        print(show(found), end='')
+        print(f'{len(answer)} of {len(edits)} changes so far ({checked.searched} runs):')
+        print(show(answer), end='')
         print(f'not verified: stopped by {runner.why}')
         return 130
-    rest = [edit for edit in edits if edit not in found]
-    back = sum(same_in_full(target, outcome) for outcome, _ in runner.repeat(attempt, rest))
+    rest = [edit for edit in edits if edit not in answer]
+    reverted = sum(same_in_full(target, outcome) for outcome, _ in runner.repeat(attempt, rest))
     # GOOD once more when BAD - these still failed, or a stopped search did not try them all: it must still pass
-    if checked.verified and (back or (runner.stopped and len(found) < len(edits))):
-        if any(same_in_full(target, outcome) for outcome, _ in (runner.repeat(attempt, []) if back else [attempt([])])):
+    if checked.verified and (reverted or (runner.stopped and len(answer) < len(edits))):
+        good_again = runner.repeat(attempt, []) if reverted else [attempt([])]
+        if any(same_in_full(target, outcome) for outcome, _ in good_again):
             good_failed()
-    print(f'{len(found)} of {len(edits)} changes cause it ({checked.searched} runs):')
-    print(show(found), end='')
+    print(f'{len(answer)} of {len(edits)} changes cause it ({checked.searched} runs):')
+    print(show(answer), end='')
     print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
-          f'{checked.confirmed}/{args.runs}; BAD - these fails that way {back}/{args.runs}\n{verdict(checked, back)}')
+          f'{checked.confirmed}/{args.runs}; BAD - these fails that way {reverted}/{args.runs}\n'
+          f'{verdict(checked, reverted)}')
     return 0 if checked.verified else 1
 
 
-def verdict(checked, back):
+def verdict(checked, reverted):
     """What the check of a diff's answer means, under its numbers."""
     if checked.verified:
-        return 'so reverting just these ends this failure' if not back else 'other changes cause it too'
+        return 'so reverting just these ends this failure' if not reverted else 'other changes cause it too'
     if checked.other is not None:
         return f'it fails as the target by its fingerprint, but {checked.how_it_differs()}'
     return ('the failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
@@ -176,7 +178,9 @@ def file_changes(args, runner):
     changed = {path for old, new, _ in slots for path in (old, new) if path}
     source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
     if single:
-        scope = InputScope(runner.workspace.root, paths=args.inputs[:2], names=[os.path.basename(args.inputs[0]), single])
+        scope = InputScope(runner.workspace.root, paths=args.inputs[:2],
+                           names=[os.path.basename(args.inputs[0]), single])
     else:
-        scope = InputScope(runner.workspace.root, paths=[p for p in args.inputs[:2] if os.path.isdir(p)], relative_is_input=True)
+        scope = InputScope(runner.workspace.root, paths=[p for p in args.inputs[:2] if os.path.isdir(p)],
+                           relative_is_input=True)
     return Changes(edits, rounds, attempt, show, source, scope, in_trees=not single)

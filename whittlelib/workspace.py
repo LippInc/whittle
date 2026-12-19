@@ -5,8 +5,21 @@ import os
 import stat
 import tempfile
 import threading
+from typing import NamedTuple
 
 from .files import delete, linked, rmtree
+
+
+class Stamp(NamedTuple):
+    """A file as one walk of its run folder saw it (see survey), to tell whether a run changed it."""
+    modified: int  # modification time, in ns
+    size: int
+    changed: int  # change time, in ns (on Windows: creation)
+    mode: int
+
+    def latest(self):
+        """The later of its two times."""
+        return max(self.modified, self.changed)
 
 
 class Workspace:
@@ -53,7 +66,7 @@ class Workspace:
     def restage(self, folder, wanted):
         """stage() in `folder`: put back what the last run there changed, remove what it made."""
         os.makedirs(folder, exist_ok=True)
-        staged = self.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote; their stamp)
+        staged = self.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, their Stamp)
         modes = self.modes.setdefault(folder, {})  # relative folder ('' itself) -> its mode as whittle left it
         stamps, folders, links = survey(folder)
         needed = {''}  # the folders the candidate's files are in
@@ -85,12 +98,14 @@ class Workspace:
         since = self.latest.get(folder)
 
         def unchanged(path, data):
-            written = staged.get(path)
-            if written is None or written[0] is not data and written[0] != data or written[1] != stamps.get(path):
+            if path not in staged:
                 return False
-            stamp = written[1]  # as late as whittle's latest write: a rewrite in the same tick keeps every time
-            if since is None or max(stamp[0], stamp[2]) < since:
+            data_written, stamp = staged[path]
+            if (data_written is not data and data_written != data) or stamp != stamps.get(path):
+                return False
+            if since is None or stamp.latest() < since:
                 return True
+            # as late as whittle's latest write: a rewrite in the same tick of the clock kept every time, so the bytes
             with contextlib.suppress(OSError), open(os.path.join(folder, *path.split('/')), 'rb') as f:
                 return f.read() == data
             return False
@@ -108,7 +123,7 @@ class Workspace:
                 staged[path] = data, stamps.get(path)
             modes.clear()
             modes.update(folders)
-            self.latest[folder] = max((max(stamp[0], stamp[2]) for stamp in stamps.values()), default=None)
+            self.latest[folder] = max((stamp.latest() for stamp in stamps.values()), default=None)
         return folder
 
     def remove(self):
@@ -118,9 +133,9 @@ class Workspace:
 
 def survey(folder):
     """What a work folder holds, from one walk: ({file: stamp}, {folder: mode}, [link to a folder]), each by its path
-    relative to `folder` with /, the folder itself as ''. A stamp is (modification time in ns, size, change time in ns
-    (Windows: creation), mode); a file is anything not a folder (a link to a file, a pipe), read without following
-    it. A link to a folder (a junction too, which Python does not call a link) is not entered: a run may have made it."""
+    relative to `folder` with /, the folder itself as ''. A file is anything not a folder (a link to a file, a
+    pipe), its Stamp read without following it. A link to a folder (a junction too, which Python does not call a
+    link) is not entered: a run may have made it."""
     stamps, folders, links = {}, {'': os.stat(folder).st_mode}, []
     pending = ['']
     while pending:
@@ -141,5 +156,6 @@ def survey(folder):
                         pending.append(relative + entry.name + '/')
                 else:
                     info = entry.stat(follow_symlinks=False)
-                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_mode
+                    stamps[relative + entry.name] = Stamp(info.st_mtime_ns, info.st_size, info.st_ctime_ns,
+                                                          info.st_mode)
     return stamps, folders, links

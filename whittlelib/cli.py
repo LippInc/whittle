@@ -51,12 +51,12 @@ def parse(argv):
                    'answer included (shrink: 2x --runs or more, diff: 5x); the search stops where the check still fits '
                    'and reports the best so far (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
-    cut = argv.index('--') if '--' in argv else len(argv)
-    args = p.parse_intermixed_args(argv[:cut])
+    split = argv.index('--') if '--' in argv else len(argv)
+    args = p.parse_intermixed_args(argv[:split])
     wanted = {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}[args.mode]
     if len(args.inputs) != len(wanted.split()):
         p.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
-    if not argv[cut + 1:]:
+    if not argv[split + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
     if not 1 <= args.runs <= MAX_RUNS:  # 1e24 runs would never end, and their futures alone would fill memory
         p.error(f'--runs must be at least 1 and at most {MAX_RUNS:,}, not {args.runs}')
@@ -83,7 +83,7 @@ def parse(argv):
             args.match = re.compile(args.match, re.M)  # ^ and $ match each line (stdout and stderr are joined with \n)
         except (re.error, OverflowError, RecursionError) as error:  # a{5000000000}, ((((... 2,000 deep
             p.error(f'--match {args.match!r} is not a valid regular expression: {error}')
-    return args, argv[cut + 1:]
+    return args, argv[split + 1:]
 
 
 def main(argv=None, as_program=False):
@@ -116,8 +116,8 @@ def main(argv=None, as_program=False):
 
 def on_signals(runner):
     """SIGTERM, SIGHUP (a terminal closed) and Windows' SIGBREAK stop whittle as Ctrl-C does: the search stops, every
-    run is killed, the work folders go, and whittle exits 128 + the signal's number. Before, only Ctrl-C was
-    handled: SIGTERM left the work folder in /tmp, and runs that hung went on with no one to end them. Returns
+    run is killed, the work folders go, and whittle exits 128 + the signal's number (with Ctrl-C alone handled,
+    SIGTERM left the work folder in /tmp, and runs that hung went on with no one to end them). Returns
     {signal: its handler before}, to be put back; nothing outside the main thread, where Python allows no handler."""
     def stop(number, _):
         if not runner.signalled:

@@ -1,12 +1,117 @@
 """Test runners' reports: when a run's output is one, every failing test and the lines of its own failure
 (pytest, unittest, node --test, cargo test, jest, vitest, mocha, go test, rspec, dotnet test, JUnit/Maven/Gradle,
-PHPUnit). Each failing test then counts in the fingerprint, so a run where another test fails is another failure."""
+PHPUnit). Each failing test then counts in the fingerprint, so a run where another test fails is another failure.
+
+Each reader returns [(test name, its lines)], or [] when the output is not that runner's. Most reports are a list of
+blocks, each headed by a line that names a test and running to the next such line or to a line that ends the list:
+sections() reads those. The rest are laid out otherwise (a head of two lines, a body fenced by --- and ..., a body
+known by its indentation, one line per test, a list inside a section) and read on their own."""
 import re
 
 from .output import FRAME_LINE, SUMMARY
 
 
 TEST_DURATION = re.compile(r'\s*(?:\(\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\)|\[<?\s*\d+(?:\.\d+)?\s*(?:ms|s)\])\s*$')
+
+UNITTEST_HEAD = re.compile(r'^(?:FAIL|ERROR):\s+(\S+)(?:\s+\([^)]+\))?(.*)$')
+UNITTEST_DASHES = re.compile(r'^-{10,}\s*$')
+UNITTEST_RULE = re.compile(r'^(?:={10,}|-{10,})\s*$')
+
+CARGO_HEAD = re.compile(r'^---- (.+?) (?:stdout|stderr) ----\s*$')
+CARGO_END = re.compile(r'^(?:failures:\s*$|test result:)')
+CARGO_RUNNING = re.compile(r'^running \d+ tests?\s*$')
+CARGO_FAILED = re.compile(r'^test (\S+) \.\.\. FAILED\s*$')
+
+NODE_FAILING = re.compile(r'^\s*[\u2716\u00d7]\s*failing tests:\s*$')
+NODE_ITEM = re.compile(r'^(\s*)[\u2716\u00d7]\s+(.+?)\s*$')
+NODE_TEST_AT = re.compile(r'^\s*test at \S+:\d+:\d+\s*$')
+NODE_MARK = re.compile(r'^(\s*)[\u2716\u00d7\u25b6\u2139\u2714]\s')
+TAP_START = re.compile(r'^(?:TAP version \d|1\.\.\d+\s*$)')
+TAP_NOT_OK = re.compile(r'^\s*not ok \d+\s*(?:-\s*)?(.*?)\s*$')
+TAP_YAML_START = re.compile(r'^\s+---\s*$')
+TAP_YAML_END = re.compile(r'^\s+\.\.\.\s*$')
+TAP_TIMING = re.compile(r'^\s*(?:duration_ms|time)\s*:')
+TAP_DIRECTIVE = re.compile(r'\s*#.*$')  # `# SKIP`, `# TODO` after a test's name
+
+PYTEST_BANNER = re.compile(r'^={3,}\s*(?:FAILURES|ERRORS)\s*={3,}\s*$')
+PYTEST_SECTION = re.compile(r'^_{3,}\s+(.+?)\s+_{3,}\s*$')
+PYTEST_SECTIONS_END = re.compile(r'^(?:={3,}|!{3,})')
+PYTEST_SUMMARY = re.compile(r'^(?:FAILED|ERROR)\s+(?!\()(\S+?)(?:\s+-\s+(.*))?\s*$')
+
+JEST_REPORT = re.compile(r'^\s*(?:Test Suites:|FAIL\s+\S|expect\()')
+JEST_BULLET = re.compile(r'^\s*\u25cf\s+(.+?)\s*$')
+JEST_END = re.compile(r'^\s*(?:Test Suites:|(?:PASS|FAIL)\s+\S|Ran all test suites)')
+VITEST_REPORT = re.compile(r'^\s*(?:Test Files\s+|⎯{3,})')
+VITEST_HEAD = re.compile(r'^\s*FAIL\s+(\S.*? > .+?)\s*$')
+VITEST_END = re.compile(r'^\s*(?:⎯{3,}|Test Files\s+)')
+
+MOCHA_FAILING = re.compile(r'^\s*\d+ failing\s*$')
+MOCHA_ITEM = re.compile(r'^(\s+)\d+\)\s+(.+?)\s*$')
+
+GO_HEAD = re.compile(r'^(\s*)--- FAIL:\s+(\S+)\s*\([\d.]+s\)\s*$')
+GO_END = re.compile(r'^(?:\s*--- (?:FAIL|PASS|SKIP):|\s*=== (?:RUN|PAUSE|CONT)\b|FAIL(?:\s|$)|PASS\s*$|ok\s)')
+
+RSPEC_DONE = re.compile(r'^\s*(?:Failure/Error:|Finished in )')
+RSPEC_ITEM = re.compile(r'^\s+\d+\)\s+(.+?)\s*$')
+RSPEC_END = re.compile(r'^(?:Finished in |Pending:|Failed examples:)')
+RSPEC_PLACE = re.compile(r'^\s*#\s+\S+:\d+')
+
+DOTNET_HEAD = re.compile(r'^\s*Failed\s+(\S.*?)(?:\s+\[[^\]]+\])?\s*$')
+DOTNET_LABEL = re.compile(r'^\s*(?:Error Message|Stack Trace):\s*$')
+DOTNET_END = re.compile(r'^\s*(?:Passed\s+\S|Failed!\s+-|Total tests:)')
+DOTNET_NAME_COLON = re.compile(r'([A-Za-z0-9_$.`]+)\s+:\s+')
+
+GRADLE_HEAD = re.compile(r'^(\S.*? > \S.*?)\s+FAILED\s*$')
+GRADLE_ERROR_AT = re.compile(r'^\s*((?:[\w.$]+\.)*[A-Z]\w*)\s+at\s+([^:\s]+):(\d+)\s*$')
+MAVEN_HEAD = re.compile(r'^\[ERROR\]\s+(?:Failures|Errors):\s*$')
+MAVEN_TESTS_RUN = re.compile(r'^\[ERROR\]\s+Tests run:')
+MAVEN_ITEM = re.compile(r'^(\S+?)(?::\d+)?\s+(.*)$')
+SUREFIRE_HEAD = re.compile(r'^(?:Failed tests|Tests in error):\s*(.*)$')
+SUREFIRE_END = re.compile(r'^(?:Tests run:|Tests in error:|Failed tests:)')
+SUREFIRE_ITEM = re.compile(r'^(\S+\([^)]+\)):\s*(.*)$')
+JUNIT_FAILURES = re.compile(r'^Failures \(\d+\):\s*$')
+JUNIT_HEAD = re.compile(r'^\s+JUnit [^:]+:(.+?)\s*$')
+JUNIT_END = re.compile(r'^Test run finished')
+JUNIT_ARROW = re.compile(r'^\s*=>\s*')
+
+PHPUNIT_SECTION = re.compile(r'^There (?:was|were) \d+ (?:failure|error)s?:\s*$')
+PHPUNIT_ITEM = re.compile(r'^\d+\)\s+(\S.*?)\s*$')
+PHPUNIT_END = re.compile(r'^(?:FAILURES|ERRORS)!$|^--$')
+PHPUNIT_PLACE = re.compile(r'^(?:[A-Za-z]:[\\/]|/)[^\s:]+:\d+\s*$')
+
+
+def test_failures(lines):
+    """Per-test failure blocks [(test name, body lines), ...] from the first test runner whose report this is, else
+    []."""
+    for reader in (unittest_failures, cargo_test_failures, node_test_failures, pytest_failures,
+                   jest_vitest_failures, mocha_failures, go_test_failures, rspec_failures,
+                   dotnet_test_failures, junit_maven_gradle_failures, phpunit_failures):
+        failures = reader(lines)
+        if failures:
+            return failures
+    return []
+
+
+def sections(lines, head, ends, start=0):
+    """Each block of `lines` (from `start` on) that begins at a line `head` matches: (that match, the head line's
+    index, the index just past the block). A block runs up to the first line for which ends(match, line) is true,
+    or to the end; the next head is looked for from there."""
+    i = start
+    while i < len(lines):
+        match = head.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        end = i + 1
+        while end < len(lines) and not ends(match, lines[end]):
+            end += 1
+        yield match, i, end
+        i = end
+
+
+def stop_at(*patterns):
+    """For sections(): a block ends at a line that any of these patterns matches."""
+    return lambda match, line: any(pattern.match(line) for pattern in patterns)
 
 
 def clean_test_name(name):
@@ -15,20 +120,20 @@ def clean_test_name(name):
 
 
 def unittest_failures(lines):
-    """Python unittest `FAIL:` / `ERROR:` sections (each headed by `===` and `---`)."""
+    """Python unittest `FAIL:` / `ERROR:` sections (each headed by `===` and `---`). Its head is two lines: the name,
+    and a rule of dashes within the next four."""
     out, i, n = [], 0, len(lines)
-    head_re = re.compile(r'^(?:FAIL|ERROR):\s+(\S+)(?:\s+\([^)]+\))?(.*)$')
     while i < n:
-        m = head_re.match(lines[i])
-        if m and i + 1 < n:
+        head = UNITTEST_HEAD.match(lines[i])
+        if head and i + 1 < n:
             j = i + 1
-            while j < n and not re.match(r'^-{10,}\s*$', lines[j]) and j - i <= 4:
+            while j < n and not UNITTEST_DASHES.match(lines[j]) and j - i <= 4:
                 j += 1
-            if j < n and re.match(r'^-{10,}\s*$', lines[j]):
-                sub = m[2].strip()
-                name = f'{m[1]} {sub}' if sub else m[1]
+            if j < n and UNITTEST_DASHES.match(lines[j]):
+                sub = head[2].strip()
+                name = f'{head[1]} {sub}' if sub else head[1]
                 k = j + 1
-                while k < n and not re.match(r'^(?:={10,}|-{10,})\s*$', lines[k]):
+                while k < n and not UNITTEST_RULE.match(lines[k]):
                     k += 1
                 out.append((name, lines[j + 1:k]))
                 i = k
@@ -39,67 +144,44 @@ def unittest_failures(lines):
 
 def cargo_test_failures(lines):
     """Rust `cargo test`: `---- name stdout ----` sections plus any `test name ... FAILED` without one."""
-    hdr = re.compile(r'^---- (.+?) (?:stdout|stderr) ----\s*$')
-    out, seen, i, n = [], set(), 0, len(lines)
-    while i < n:
-        m = hdr.match(lines[i])
-        if m:
-            name = m[1].strip()
-            k = i + 1
-            while k < n and not hdr.match(lines[k]) and not re.match(r'^(?:failures:\s*$|test result:)', lines[k]):
-                k += 1
-            body = [l for l in lines[i + 1:k] if not l.startswith('note: run with `RUST_BACKTRACE=')]
-            out.append((name, body))
-            seen.add(name)
-            i = k
-            continue
-        i += 1
-    if out or any(re.match(r'^running \d+ tests?\s*$', l) for l in lines):
-        for l in lines:
-            m = re.match(r'^test (\S+) \.\.\. FAILED\s*$', l)
-            if m and m[1] not in seen:
-                seen.add(m[1])
-                out.append((m[1], []))
+    out, seen = [], set()
+    for head, i, end in sections(lines, CARGO_HEAD, stop_at(CARGO_HEAD, CARGO_END)):
+        name = head[1].strip()
+        body = [line for line in lines[i + 1:end] if not line.startswith('note: run with `RUST_BACKTRACE=')]
+        out.append((name, body))
+        seen.add(name)
+    if out or any(CARGO_RUNNING.match(line) for line in lines):
+        for line in lines:
+            failed = CARGO_FAILED.match(line)
+            if failed and failed[1] not in seen:
+                seen.add(failed[1])
+                out.append((failed[1], []))
     return out
 
 
 def node_test_failures(lines):
     """Node `node --test` (`✖ failing tests:` spec reporter and TAP `not ok N - name` reporter)."""
-    fail_sec = next((i for i, l in enumerate(lines) if re.match(r'^\s*[\u2716\u00d7]\s*failing tests:\s*$', l)), None)
-    if fail_sec is not None:
-        out, i, n = [], fail_sec + 1, len(lines)
-        item_re = re.compile(r'^(\s*)[\u2716\u00d7]\s+(.+?)\s*$')
-        while i < n:
-            m = item_re.match(lines[i])
-            if m:
-                lvl = len(m[1])
-                name = clean_test_name(m[2])
-                k = i + 1
-                while k < n:
-                    if re.match(r'^\s*test at \S+:\d+:\d+\s*$', lines[k]):
-                        break
-                    nm = re.match(r'^(\s*)[\u2716\u00d7\u25b6\u2139\u2714]\s', lines[k])
-                    if nm and len(nm[1]) <= lvl:
-                        break
-                    k += 1
-                out.append((name, lines[i + 1:k]))
-                i = k
-                continue
-            i += 1
+    failing = next((i for i, line in enumerate(lines) if NODE_FAILING.match(line)), None)
+    if failing is not None:
+        def ends(item, line):  # a test's lines end at its place, or at a mark no deeper than its own
+            mark = NODE_MARK.match(line)
+            return NODE_TEST_AT.match(line) or (mark and len(mark[1]) <= len(item[1]))
+        out = [(clean_test_name(item[2]), lines[i + 1:end])
+               for item, i, end in sections(lines, NODE_ITEM, ends, failing + 1)]
         if out:
             return out
-    if any(re.match(r'^(?:TAP version \d|1\.\.\d+\s*$)', l) for l in lines):
+    if any(TAP_START.match(line) for line in lines):
         out, i, n = [], 0, len(lines)
         while i < n:
-            m = re.match(r'^\s*not ok \d+\s*(?:-\s*)?(.*?)\s*$', lines[i])
-            if m:
-                name = re.sub(r'\s*#.*$', '', m[1]).strip() or f'test {len(out) + 1}'
+            not_ok = TAP_NOT_OK.match(lines[i])
+            if not_ok:
+                name = TAP_DIRECTIVE.sub('', not_ok[1]).strip() or f'test {len(out) + 1}'
                 k = i + 1
                 body = []
-                if k < n and re.match(r'^\s+---\s*$', lines[k]):
+                if k < n and TAP_YAML_START.match(lines[k]):  # its details, between --- and ...
                     k += 1
-                    while k < n and not re.match(r'^\s+\.\.\.\s*$', lines[k]):
-                        if not re.match(r'^\s*(?:duration_ms|time)\s*:', lines[k]):
+                    while k < n and not TAP_YAML_END.match(lines[k]):
+                        if not TAP_TIMING.match(lines[k]):
                             body.append(lines[k])
                         k += 1
                     if k < n:
@@ -115,35 +197,26 @@ def node_test_failures(lines):
 
 def pytest_failures(lines):
     """pytest `=== FAILURES ===` / `=== ERRORS ===` `___ name ___` sections, or 2+ summary `FAILED`/`ERROR` lines."""
-    has_banner = any(re.match(r'^={3,}\s*(?:FAILURES|ERRORS)\s*={3,}\s*$', l) for l in lines)
-    sec_re = re.compile(r'^_{3,}\s+(.+?)\s+_{3,}\s*$')
-    sum_re = re.compile(r'^(?:FAILED|ERROR)\s+(?!\()(\S+?)(?:\s+-\s+(.*))?\s*$')
+    has_banner = any(PYTEST_BANNER.match(line) for line in lines)
     summaries = []
-    for l in lines:
-        m = sum_re.match(l)
-        if m and not SUMMARY.search(l):
-            summaries.append((m[1], (m[2] or '').strip()))
-    sections, i, n = [], 0, len(lines)
-    while i < n:
-        m = sec_re.match(lines[i])
-        if m:
-            k = i + 1
-            while k < n and not sec_re.match(lines[k]) and not re.match(r'^(?:={3,}|!{3,})', lines[k]):
-                k += 1
-            body = lines[i + 1:k]
-            if any(l.strip() for l in body):
-                sections.append((m[1].strip(), body))
-            i = k
-            continue
-        i += 1
-    if sections and (has_banner or len(sections) >= 2):
+    for line in lines:
+        summary = PYTEST_SUMMARY.match(line)
+        if summary and not SUMMARY.search(line):
+            summaries.append((summary[1], (summary[2] or '').strip()))
+    found = []
+    for head, i, end in sections(lines, PYTEST_SECTION, stop_at(PYTEST_SECTION, PYTEST_SECTIONS_END)):
+        body = lines[i + 1:end]
+        if any(line.strip() for line in body):
+            found.append((head[1].strip(), body))
+    if found and (has_banner or len(found) >= 2):
         # Match short section headings (`test_fib[fib-20]`, `TestA.test_x`) to full nodeids from summary lines
         used, out = set(), []
-        for heading, body in sections:
+        for heading, body in found:
             full_name = heading
-            norm_h = heading.replace('.', '::')
+            dotted = heading.replace('.', '::')
             for idx, (nodeid, _) in enumerate(summaries):
-                if idx not in used and (nodeid == heading or nodeid.endswith('::' + heading) or nodeid.endswith('::' + norm_h)):
+                if idx not in used and (nodeid == heading or nodeid.endswith('::' + heading)
+                                        or nodeid.endswith('::' + dotted)):
                     full_name = nodeid
                     used.add(idx)
                     break
@@ -155,7 +228,7 @@ def pytest_failures(lines):
     if len({nodeid for nodeid, _ in summaries}) >= 2:
         by_id = {}
         for nodeid, reason in summaries:
-            if nodeid not in by_id or reason and not by_id[nodeid]:
+            if nodeid not in by_id or (reason and not by_id[nodeid]):
                 by_id[nodeid] = reason
         return [(nodeid, [reason] if reason else []) for nodeid, reason in by_id.items()]
     return []
@@ -163,256 +236,175 @@ def pytest_failures(lines):
 
 def jest_vitest_failures(lines):
     """Jest (`  ● suite › test`) and Vitest (` FAIL  file > suite > test`) failure blocks."""
-    has_jest = any(re.match(r'^\s*(?:Test Suites:|FAIL\s+\S|expect\()', l) for l in lines)
-    if has_jest:
-        bul = re.compile(r'^\s*\u25cf\s+(.+?)\s*$')
-        out, i, n = [], 0, len(lines)
-        while i < n:
-            m = bul.match(lines[i])
-            if m:
-                name = clean_test_name(m[1])
-                k = i + 1
-                while k < n and not bul.match(lines[k]) and not re.match(
-                        r'^\s*(?:Test Suites:|(?:PASS|FAIL)\s+\S|Ran all test suites)', lines[k]):
-                    k += 1
-                out.append((name, lines[i + 1:k]))
-                i = k
-                continue
-            i += 1
+    if any(JEST_REPORT.match(line) for line in lines):
+        out = [(clean_test_name(bullet[1]), lines[i + 1:end])
+               for bullet, i, end in sections(lines, JEST_BULLET, stop_at(JEST_BULLET, JEST_END))]
         if out:
             return out
-    if any(re.match(r'^\s*(?:Test Files\s+|⎯{3,})', l) for l in lines):
-        vt = re.compile(r'^\s*FAIL\s+(\S.*? > .+?)\s*$')
-        out, i, n = [], 0, len(lines)
-        while i < n:
-            m = vt.match(lines[i])
-            if m:
-                name = clean_test_name(m[1])
-                k = i + 1
-                while k < n and not vt.match(lines[k]) and not re.match(r'^\s*(?:⎯{3,}|Test Files\s+)', lines[k]):
-                    k += 1
-                out.append((name, lines[i + 1:k]))
-                i = k
-                continue
-            i += 1
+    if any(VITEST_REPORT.match(line) for line in lines):
+        out = [(clean_test_name(head[1]), lines[i + 1:end])
+               for head, i, end in sections(lines, VITEST_HEAD, stop_at(VITEST_HEAD, VITEST_END))]
         if out:
             return out
     return []
 
 
 def mocha_failures(lines):
-    """Mocha: `N failing` followed by numbered `  1) Suite\n       test:` blocks."""
-    start = next((i for i, l in enumerate(lines) if re.match(r'^\s*\d+ failing\s*$', l)), None)
+    """Mocha: `N failing` followed by numbered `  1) Suite\\n       test:` blocks; a title may go on for up to three
+    more lines, to the one that ends in a colon."""
+    start = next((i for i, line in enumerate(lines) if MOCHA_FAILING.match(line)), None)
     if start is None:
         return []
-    num_re = re.compile(r'^(\s+)\d+\)\s+(.+?)\s*$')
-    out, i, n = [], start + 1, len(lines)
-    while i < n:
-        m = num_re.match(lines[i])
-        if m:
-            title = [m[2]]
-            j = i + 1
-            while j < n and not title[-1].endswith(':') and lines[j].strip() and not num_re.match(lines[j]) and j - i <= 3:
-                title.append(lines[j].strip())
-                j += 1
-            name = clean_test_name(' '.join(title).rstrip(':'))
-            k = j
-            while k < n and not num_re.match(lines[k]):
-                k += 1
-            out.append((name, lines[j:k]))
-            i = k
-            continue
-        i += 1
+    out = []
+    for item, i, end in sections(lines, MOCHA_ITEM, stop_at(MOCHA_ITEM), start + 1):
+        title = [item[2]]
+        j = i + 1
+        while j < end and not title[-1].endswith(':') and lines[j].strip() and j - i <= 3:
+            title.append(lines[j].strip())
+            j += 1
+        out.append((clean_test_name(' '.join(title).rstrip(':')), lines[j:end]))
     return out
 
 
 def go_test_failures(lines):
     """Go `go test`: `--- FAIL: TestName (0.00s)` blocks; empty parent tests above failing subtests are skipped."""
-    hdr = re.compile(r'^(\s*)--- FAIL:\s+(\S+)\s*\([\d.]+s\)\s*$')
-    stop = re.compile(r'^(?:\s*--- (?:FAIL|PASS|SKIP):|\s*=== (?:RUN|PAUSE|CONT)\b|FAIL(?:\s|$)|PASS\s*$|ok\s)')
-    raw, i, n = [], 0, len(lines)
-    while i < n:
-        m = hdr.match(lines[i])
-        if m:
-            k = i + 1
-            while k < n and not stop.match(lines[k]):
-                k += 1
-            raw.append((len(m[1]), m[2], lines[i + 1:k]))
-            i = k
-            continue
-        i += 1
-    if not raw:
-        return []
+    found = [(len(head[1]), head[2], lines[i + 1:end]) for head, i, end in sections(lines, GO_HEAD, stop_at(GO_END))]
     out = []
-    for idx, (lvl, name, body) in enumerate(raw):
-        has_child = idx + 1 < len(raw) and raw[idx + 1][0] > lvl and raw[idx + 1][1].startswith(name + '/')
-        if has_child and not any(l.strip() for l in body):
+    for idx, (depth, name, body) in enumerate(found):
+        has_child = idx + 1 < len(found) and found[idx + 1][0] > depth and found[idx + 1][1].startswith(name + '/')
+        if has_child and not any(line.strip() for line in body):
             continue
         out.append((name, body))
     return out
 
 
 def rspec_failures(lines):
-    """Ruby RSpec: `Failures:` followed by numbered `  1) Example` blocks."""
-    start = next((i for i, l in enumerate(lines) if l.strip() == 'Failures:'), None)
-    if start is None or not any(re.match(r'^\s*(?:Failure/Error:|Finished in )', l) for l in lines[start + 1:]):
+    """Ruby RSpec: `Failures:` followed by numbered `  1) Example` blocks, up to `Finished in`."""
+    start = next((i for i, line in enumerate(lines) if line.strip() == 'Failures:'), None)
+    if start is None or not any(RSPEC_DONE.match(line) for line in lines[start + 1:]):
         return []
-    num_re = re.compile(r'^\s+\d+\)\s+(.+?)\s*$')
-    out, i, n = [], start + 1, len(lines)
-    while i < n:
-        if re.match(r'^(?:Finished in |Pending:|Failed examples:)', lines[i]):
-            break
-        m = num_re.match(lines[i])
-        if m:
-            k = i + 1
-            while k < n and not num_re.match(lines[k]) and not re.match(r'^(?:Finished in |Pending:|Failed examples:)', lines[k]):
-                k += 1
-            body = [l for l in lines[i + 1:k] if l.strip() and not re.match(r'^\s*#\s+\S+:\d+', l)]
-            out.append((m[1], [' '.join(l.strip() for l in body)] if body else []))
-            i = k
-            continue
-        i += 1
+    last = next((i for i in range(start + 1, len(lines)) if RSPEC_END.match(lines[i])), len(lines))
+    out = []
+    for item, i, end in sections(lines[:last], RSPEC_ITEM, stop_at(RSPEC_ITEM), start + 1):
+        body = [line for line in lines[i + 1:end] if line.strip() and not RSPEC_PLACE.match(line)]
+        out.append((item[1], [' '.join(line.strip() for line in body)] if body else []))
     return out
 
 
 def dotnet_test_failures(lines):
     """C# / .NET `dotnet test`: `  Failed TestName [12 ms]` + `Error Message:` / `Stack Trace:`."""
-    hdr = re.compile(r'^\s*Failed\s+(\S.*?)(?:\s+\[[^\]]+\])?\s*$')
-    out, i, n = [], 0, len(lines)
-    while i < n:
-        m = hdr.match(lines[i])
-        if m and any(re.match(r'^\s*(?:Error Message|Stack Trace):\s*$', lines[j]) for j in range(i + 1, min(n, i + 4))):
-            name = clean_test_name(m[1])
-            k = i + 1
-            while k < n and not hdr.match(lines[k]) and not re.match(r'^\s*(?:Passed\s+\S|Failed!\s+-|Total tests:)', lines[k]):
-                k += 1
-            body = []
-            for l in lines[i + 1:k]:
-                if re.match(r'^\s*(?:Error Message|Stack Trace):\s*$', l):
-                    continue
-                body.append(re.sub(r'([A-Za-z0-9_$.`]+)\s+:\s+', r'\1: ', l, count=1))
-            out.append((name, body))
-            i = k
-            continue
-        i += 1
+    out = []
+    for head, i, end in sections(lines, DOTNET_HEAD, stop_at(DOTNET_HEAD, DOTNET_END)):
+        if not any(DOTNET_LABEL.match(lines[j]) for j in range(i + 1, min(len(lines), i + 4))):
+            continue  # a `Failed` line that heads no report
+        body = [DOTNET_NAME_COLON.sub(r'\1: ', line, count=1)
+                for line in lines[i + 1:end] if not DOTNET_LABEL.match(line)]
+        out.append((clean_test_name(head[1]), body))
     return out
 
 
 def junit_maven_gradle_failures(lines):
     """JUnit Console, Maven Surefire, and Gradle test failure summaries."""
-    # Gradle: `Class > method() FAILED` + indented exception/message
-    gr = re.compile(r'^(\S.*? > \S.*?)\s+FAILED\s*$')
+    return gradle_failures(lines) or maven_failures(lines) or junit_console_failures(lines)
+
+
+def gradle_failures(lines):
+    """Gradle: `Class > method() FAILED` and the indented exception and message under it (a blank line inside them
+    only when indented lines follow it)."""
     out, i, n = [], 0, len(lines)
     while i < n:
-        m = gr.match(lines[i])
-        if m:
+        head = GRADLE_HEAD.match(lines[i])
+        if head:
             k = i + 1
             while k < n and (lines[k][:1].isspace() or not lines[k].strip()):
                 if not lines[k].strip() and (k + 1 >= n or not lines[k + 1][:1].isspace()):
                     break
                 k += 1
             body = []
-            for l in lines[i + 1:k]:
-                gm = re.match(r'^\s*((?:[\w.$]+\.)*[A-Z]\w*)\s+at\s+([^:\s]+):(\d+)\s*$', l)
-                if gm:
-                    body.append(f'{gm[1]}: ')
-                    body.append(f'\tat {gm[1]}({gm[2]}:{gm[3]})')
-                elif l.strip():
+            for line in lines[i + 1:k]:
+                error_at = GRADLE_ERROR_AT.match(line)
+                if error_at:
+                    body.append(f'{error_at[1]}: ')
+                    body.append(f'\tat {error_at[1]}({error_at[2]}:{error_at[3]})')
+                elif line.strip():
                     if body and body[-1].startswith('\tat ') and len(body) >= 2 and body[-2].endswith(': '):
-                        body[-2] += l.strip()
+                        body[-2] += line.strip()
                     else:
-                        body.append(l)
-            out.append((m[1].strip(), body))
+                        body.append(line)
+            out.append((head[1].strip(), body))
             i = k
             continue
-        i += 1
-    if out:
-        return out
-    # Maven Surefire `[ERROR] Failures:` / `[ERROR] Errors:` or `Failed tests:` / `Tests in error:`
-    mv_out, i = [], 0
-    while i < n:
-        if re.match(r'^\[ERROR\]\s+(?:Failures|Errors):\s*$', lines[i]):
-            k = i + 1
-            while k < n and lines[k].startswith('[ERROR]   ') and not re.match(r'^\[ERROR\]\s+Tests run:', lines[k]):
-                rest = lines[k][len('[ERROR]'):].strip()
-                mm = re.match(r'^(\S+?)(?::\d+)?\s+(.*)$', rest)
-                if mm:
-                    mv_out.append((mm[1], [mm[2]]))
-                k += 1
-            i = k
-            continue
-        fm = re.match(r'^(?:Failed tests|Tests in error):\s*(.*)$', lines[i])
-        if fm:
-            first = fm[1].strip()
-            k = i + 1
-            items = ([first] if first else [])
-            while k < n and lines[k].strip() and not re.match(r'^(?:Tests run:|Tests in error:|Failed tests:)', lines[k]):
-                items.append(lines[k].strip())
-                k += 1
-            for it in items:
-                mm = re.match(r'^(\S+\([^)]+\)):\s*(.*)$', it)
-                if mm:
-                    mv_out.append((mm[1], [mm[2]]))
-            i = k
-            continue
-        i += 1
-    if mv_out:
-        return mv_out
-    # JUnit Console Launcher `Failures (N):` + `JUnit ...:Class:method()`
-    if any(re.match(r'^Failures \(\d+\):\s*$', l) for l in lines):
-        jc = re.compile(r'^\s+JUnit [^:]+:(.+?)\s*$')
-        ju_out, i = [], 0
-        while i < n:
-            m = jc.match(lines[i])
-            if m:
-                k = i + 1
-                while k < n and not jc.match(lines[k]) and not re.match(r'^Test run finished', lines[k]):
-                    k += 1
-                body = [re.sub(r'^\s*=>\s*', '', l) for l in lines[i + 1:k] if '=>' in l or FRAME_LINE.match(l)]
-                ju_out.append((m[1], body or lines[i + 1:k]))
-                i = k
-                continue
-            i += 1
-        if ju_out:
-            return ju_out
-    return []
-
-
-def phpunit_failures(lines):
-    """PHPUnit: `There was/were N failure(s)/error(s):` followed by `1) Class::method` blocks."""
-    out, i, n = [], 0, len(lines)
-    sec = re.compile(r'^There (?:was|were) \d+ (?:failure|error)s?:\s*$')
-    num = re.compile(r'^\d+\)\s+(\S.*?)\s*$')
-    in_sec = False
-    while i < n:
-        if sec.match(lines[i]):
-            in_sec = True
-            i += 1
-            continue
-        if in_sec and re.match(r'^(?:FAILURES|ERRORS)!$|^--$', lines[i]):
-            in_sec = False
-            i += 1
-            continue
-        if in_sec:
-            m = num.match(lines[i])
-            if m:
-                k = i + 1
-                while k < n and not num.match(lines[k]) and not sec.match(lines[k]) and not re.match(r'^(?:FAILURES|ERRORS)!$|^--$', lines[k]):
-                    k += 1
-                msg = [l.strip() for l in lines[i + 1:k] if l.strip() and not re.match(r'^(?:[A-Za-z]:[\\/]|/)[^\s:]+:\d+\s*$', l)]
-                out.append((m[1], [' '.join(msg)] if msg else lines[i + 1:k]))
-                i = k
-                continue
         i += 1
     return out
 
 
-def test_failures(lines):
-    """Extract per-test failure blocks [(test_name, body_lines), ...] for known test runners, else []."""
-    for extractor in (unittest_failures, cargo_test_failures, node_test_failures, pytest_failures,
-                      jest_vitest_failures, mocha_failures, go_test_failures, rspec_failures,
-                      dotnet_test_failures, junit_maven_gradle_failures, phpunit_failures):
-        found = extractor(lines)
-        if found:
-            return found
-    return []
+def maven_failures(lines):
+    """Maven Surefire: `[ERROR] Failures:` / `[ERROR] Errors:` lists, or `Failed tests:` / `Tests in error:`, one
+    test per line."""
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        if MAVEN_HEAD.match(lines[i]):
+            k = i + 1
+            while k < n and lines[k].startswith('[ERROR]   ') and not MAVEN_TESTS_RUN.match(lines[k]):
+                item = MAVEN_ITEM.match(lines[k][len('[ERROR]'):].strip())
+                if item:
+                    out.append((item[1], [item[2]]))
+                k += 1
+            i = k
+            continue
+        surefire = SUREFIRE_HEAD.match(lines[i])
+        if surefire:
+            first = surefire[1].strip()
+            k = i + 1
+            items = ([first] if first else [])
+            while k < n and lines[k].strip() and not SUREFIRE_END.match(lines[k]):
+                items.append(lines[k].strip())
+                k += 1
+            for text in items:
+                item = SUREFIRE_ITEM.match(text)
+                if item:
+                    out.append((item[1], [item[2]]))
+            i = k
+            continue
+        i += 1
+    return out
+
+
+def junit_console_failures(lines):
+    """JUnit Console Launcher: `Failures (N):` and `JUnit ...:Class:method()` blocks."""
+    if not any(JUNIT_FAILURES.match(line) for line in lines):
+        return []
+    out = []
+    for head, i, end in sections(lines, JUNIT_HEAD, stop_at(JUNIT_HEAD, JUNIT_END)):
+        body = [JUNIT_ARROW.sub('', line) for line in lines[i + 1:end] if '=>' in line or FRAME_LINE.match(line)]
+        out.append((head[1], body or lines[i + 1:end]))
+    return out
+
+
+def phpunit_failures(lines):
+    """PHPUnit: `There was/were N failure(s)/error(s):` followed by `1) Class::method` blocks, which count only inside
+    such a section (up to `FAILURES!`, `ERRORS!` or `--`)."""
+    out, i, n = [], 0, len(lines)
+    in_section = False
+    while i < n:
+        if PHPUNIT_SECTION.match(lines[i]):
+            in_section = True
+            i += 1
+            continue
+        if in_section and PHPUNIT_END.match(lines[i]):
+            in_section = False
+            i += 1
+            continue
+        if in_section:
+            item = PHPUNIT_ITEM.match(lines[i])
+            if item:
+                k = i + 1
+                while k < n and not (PHPUNIT_ITEM.match(lines[k]) or PHPUNIT_SECTION.match(lines[k])
+                                     or PHPUNIT_END.match(lines[k])):
+                    k += 1
+                message = [line.strip() for line in lines[i + 1:k] if line.strip() and not PHPUNIT_PLACE.match(line)]
+                out.append((item[1], [' '.join(message)] if message else lines[i + 1:k]))
+                i = k
+                continue
+        i += 1
+    return out

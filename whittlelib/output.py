@@ -178,16 +178,16 @@ def extract_frames(text, inputs=None):
     also record the innermost user-program frame's `file:line` so two calls from different lines stay distinct."""
     if inputs is None:
         return PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1] or EX_FRAME.findall(text)[:1]
-    py = [(fn, fp, ln) for fp, ln, fn in reversed(PY_FRAME_LOC.findall(text))]
-    all_frames = (py or at_frames_with_loc(text)
-                  or [(fn, fp, ln) for fp, ln, fn in EX_FRAME_LOC.findall(text)]
-                  or [(fn, fp, ln) for fp, ln, fn in RUBY_FRAME_LOC.findall(text)]
-                  or [(None, fp, ln) for fp, ln in GO_FRAME_LOC.findall(text)])
+    python = [(func, path, line) for path, line, func in reversed(PY_FRAME_LOC.findall(text))]
+    all_frames = (python or at_frames_with_loc(text)
+                  or [(func, path, line) for path, line, func in EX_FRAME_LOC.findall(text)]
+                  or [(func, path, line) for path, line, func in RUBY_FRAME_LOC.findall(text)]
+                  or [(None, path, line) for path, line in GO_FRAME_LOC.findall(text)])
     if not all_frames:
         pytest_frames = PYTEST_LOC.findall(text)
         if pytest_frames:
-            fp, ln, fn = pytest_frames[-1]
-            all_frames = [(fn or None, fp, ln)]
+            path, line, func = pytest_frames[-1]
+            all_frames = [(func or None, path, line)]
     if not all_frames:
         return []
     first_func, first_file, first_line = all_frames[0]
@@ -195,10 +195,10 @@ def extract_frames(text, inputs=None):
     if first_file and first_line and not inputs.is_input(first_file):
         locs.append(f'{base_of(first_file)}:{first_line}')
     if not first_file or is_runtime_frame(first_func, first_file):
-        for fn, fp, ln in all_frames[1:]:
-            if fp and ln and not is_runtime_frame(fn, fp):
-                if not inputs.is_input(fp):
-                    loc = f'{base_of(fp)}:{ln}'
+        for func, path, line in all_frames[1:]:
+            if path and line and not is_runtime_frame(func, path):
+                if not inputs.is_input(path):
+                    loc = f'{base_of(path)}:{line}'
                     if loc not in locs:
                         locs.append(loc)
                 break
@@ -209,16 +209,16 @@ def extract_frames(text, inputs=None):
 
 def pytest_e_block(lines):
     """Last contiguous block of pytest `E   ...` lines (e.g. `E   assert 6765 == 100`), stripped of the `E` prefix."""
-    found, current = [], []
+    e_blocks, current = [], []
     for line in lines:
         if PYTEST_E.match(line):
             current.append(line[1:].strip())
         elif current:
-            found.append([e_line for e_line in current if e_line])
+            e_blocks.append([e_line for e_line in current if e_line])
             current = []
     if current:
-        found.append([e_line for e_line in current if e_line])
-    return found[-1] if found else []
+        e_blocks.append([e_line for e_line in current if e_line])
+    return e_blocks[-1] if e_blocks else []
 
 
 def single_failure(text, inputs=None):
@@ -422,7 +422,7 @@ def error_lines(lines):
         return ['(no output)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
-    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(masked[i])]
+    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (telling or erring or located or written)[-1]
     kind = 'line' if (telling or located) else 'summary' if erring else 'last'
@@ -433,6 +433,6 @@ def error_lines(lines):
     return lines[at:end], kind
 
 
-def bare(line):
+def says_only_error(line):
     """Does an error-looking line say only that (`==N==ABORTING`, `FAILED`): no word of three letters or more besides?"""
     return all(ERRORISH.search(word) for word in re.findall(r'[^\W\d_]{3,}', line))

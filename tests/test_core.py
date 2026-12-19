@@ -33,7 +33,7 @@ from whittlelib.masking import mask, Source, Whole  # noqa: E402
 from whittlelib.output import InputScope, MESSAGE_TAIL  # noqa: E402
 from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
-from whittlelib.runner import decoded, ends, Runner, Stop  # noqa: E402
+from whittlelib.runner import decoded, head_and_tail, Runner, Stop  # noqa: E402
 from whittlelib.search import ddmin, reduce  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
 
@@ -570,7 +570,7 @@ class FormatsTest(unittest.TestCase):
                 with tempfile.TemporaryFile() as out:
                     out.write(output.encode())
                     with mock.patch.object(locale, 'getpreferredencoding', return_value='cp1252'):
-                        found.add(signature(ends(out)).replace(' in load', ''))
+                        found.add(signature(head_and_tail(out)).replace(' in load', ''))
         self.assertEqual(found, {'ValueError: неверная цена в строке'})
 
     def test_an_indented_log_line_is_not_a_stack_frame(self):

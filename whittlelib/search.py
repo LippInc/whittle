@@ -13,7 +13,7 @@ CHECKS = {'shrink': 1, 'diff': 3}  # an answer's check, in --runs: shrink runs i
 def search_cap(runner):
     """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
     every run, the first runs and the answer's check included, so the search stops where the check still fits.
-    Before, the check, and a second search's run of the original, ran on top: --max-runs 8 made 15 runs."""
+    (With the check, and a second search's run of the original, on top, --max-runs 8 made 15 runs.)"""
     args = runner.args
     if not args.max_runs:
         return None

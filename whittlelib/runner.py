@@ -34,7 +34,7 @@ class Stop(Exception):
     """--max-runs is spent: the search ends and reports the best answer found so far."""
 
 
-def ends(file):
+def head_and_tail(file):
     """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64 KB. The last part
     holds a traceback printed at the end; the first one an error printed before a long dump on the same stream, and the
     start of a long line (an exception that echoes a big input)."""
@@ -69,7 +69,7 @@ class Runner:
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
     `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which at most the first and the
-    last 64 KB of each are read (`ends`): a run that floods the terminal cannot fill memory, nor hide an error by
+    last 64 KB of each are read (`head_and_tail`): a run that floods the terminal cannot fill memory, nor hide an error by
     printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads
     need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
     killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux what left
@@ -128,7 +128,7 @@ class Runner:
                 kill_tree(proc)                                                # run: taskkill per run would be slow
             self.alive.discard(proc)
             self.reap()
-            return self.fingerprint(code, ends(out) + '\n' + ends(err)), time.monotonic() - start
+            return self.fingerprint(code, head_and_tail(out) + '\n' + head_and_tail(err)), time.monotonic() - start
 
     def reap(self, every=False):
         """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left
@@ -146,14 +146,14 @@ class Runner:
                 killed = False
                 for pid in stray:
                     mark = mark_of(pid)
-                    ends = mark is not None and (every or (mark not in marks if mark else not marks))
-                    if ends:
+                    left_behind = mark is not None and (every or (mark not in marks if mark else not marks))
+                    if left_behind:
                         with contextlib.suppress(OSError):
                             os.killpg(pid, signal.SIGKILL)  # its own group, if it made one (setsid)
                         with contextlib.suppress(OSError):
                             os.kill(pid, signal.SIGKILL)
                         killed = True
-                    if mark is None or ends:
+                    if mark is None or left_behind:
                         with contextlib.suppress(OSError):
                             os.waitpid(pid, os.WNOHANG)
                 if not killed:
@@ -187,7 +187,8 @@ class Runner:
         holds Python's lock, so in this process nothing could stop it, Ctrl-C included. Windows CRLF becomes LF first so
         `$` matches line ends as on Linux (`--match '^ERROR_42$'` missed `ERROR_42\\r\\n`). After MATCH_LIMIT seconds
         whittle says so and ends; it looks every 0.2 s whether Ctrl-C or the end of the search came first."""
-        job, start = self.matcher.apply_async(found, (self.args.match, text.replace('\r\n', '\n'))), time.monotonic()
+        job = self.matcher.apply_async(pattern_found, (self.args.match, text.replace('\r\n', '\n')))
+        start = time.monotonic()
         while True:
             try:
                 return job.get(0.2)
@@ -294,7 +295,7 @@ def helper_start():
     QUIET = open(os.devnull, 'w')
 
 
-def found(pattern, text):
+def pattern_found(pattern, text):
     """In the helper process: whether a run's output holds --match's pattern. A search still going MATCH_LIMIT + 5 s
     later ends the helper itself (faulthandler's own thread needs no Python lock), so a runaway search cannot outlive
     a whittle that was killed before it could end it: one went on for 12 minutes, holding a test's pipes open."""

@@ -76,7 +76,7 @@ class Source:
     text (a piece of a word: an echo that shrank inside it) is searched for, at most SEARCHES times per message, and
     is not copied past that, which only makes the check stricter: on a 20 MB input one search takes about 20 ms, and
     a message of 3,000 words found nowhere took 60 s per run. Searches made are kept (4,096 pieces of up to 200
-    characters): the same pieces come back run after run. Before, a cache of up to 64 KB values held 240 MB."""
+    characters, as a cache of values up to 64 KB held 240 MB): the same pieces come back run after run."""
 
     def __init__(self, text):
         self.text = text
@@ -90,14 +90,14 @@ class Source:
         if budget[0] <= 0:
             return False
         budget[0] -= 1  # counted whether or not the answer is kept: the same text always reads the same
-        found = self.searched.get(piece)
-        if found is None:
-            found = piece in self.text
+        held = self.searched.get(piece)
+        if held is None:
+            held = piece in self.text
             if len(piece) <= 200:
                 if len(self.searched) >= 4096:
                     self.searched.clear()
-                self.searched[piece] = found
-        return found
+                self.searched[piece] = held
+        return held
 
 
 def is_missing_key(text, start, end, inner, key_error):
@@ -200,13 +200,13 @@ def copies(text, slot, quoted, source, budget):
     """mask()'s strict part for unquoted words: (`text` with each word copied from the input, and each run of
     copies with only blanks or punctuation between them, as one `slot`; the text of each, in order). `quoted` gives
     the text of the quoted values already made slots."""
-    found = []
+    copied_words = []
 
     def word(match):
         if match[0] == slot:
-            found.append(next(quoted))
+            copied_words.append(next(quoted))
         elif not match[0].isdigit() and source.holds(match[0], budget):
-            found.append(match[0])
+            copied_words.append(match[0])
         else:
             return match[0]
         return slot
@@ -217,7 +217,7 @@ def copies(text, slot, quoted, source, budget):
     def run(match):
         nonlocal at
         between = match[0].split(slot)[1:-1]
-        echoes.append(found[at] + ''.join(gap + echo for gap, echo in zip(between, found[at + 1:])))
+        echoes.append(copied_words[at] + ''.join(gap + echo for gap, echo in zip(between, copied_words[at + 1:])))
         at += len(between) + 1
         return slot
 

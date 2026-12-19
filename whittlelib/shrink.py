@@ -60,9 +60,10 @@ def shrink(args, runner):
             if bracket_groups:
                 kept = reduce(runner, bracket_groups, [glue(kept)], fails, save)
         if not runner.stopped:
-            kept = reduce(runner, [lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))], kept, fails, save)
+            word_rounds = [lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))]
+            kept = reduce(runner, word_rounds, kept, fails, save)
         data = glue(kept)
-        if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`, not `KEEP}`
+        if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
             def fails_untidied(kept):
                 return alike(target, attempt(b''.join(kept))[0])
 

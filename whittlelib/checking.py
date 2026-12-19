@@ -25,7 +25,7 @@ def trust(runner, args, what, attempt, candidate):
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
     that changes from run to run (a random value in a message) cannot judge an answer: it is dropped, and said so."""
     results = runner.repeat(attempt, candidate)
-    outcomes = {fp for fp, _ in results}
+    outcomes = {outcome for outcome, _ in results}
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
         raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
                          f'{args.runs} runs, so there is nothing to find')
@@ -37,7 +37,7 @@ def trust(runner, args, what, attempt, candidate):
     if runner.timeout is None:
         runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
     target = outcomes.pop()
-    if len({in_full(fp) for fp, _ in results}) > 1:
+    if len({in_full(outcome) for outcome, _ in results}) > 1:
         print('the whole error changes from run to run, so only its fingerprint is compared')
         target.full = None
     return target
@@ -47,8 +47,8 @@ def steady(runner, attempt, candidate, target):
     """Before a second search: run the original again, --runs times. Its whole error must still be the one trust()
     saw, else it changes from run to run after all (a set in a message is printed in an order that changes with each
     process's string hashes: three runs agree one time in four) and is dropped, as there. False when it is."""
-    again = [fp for fp, _ in runner.repeat(attempt, candidate)]
-    if all(in_full(fp) == in_full(target) for fp in again if fp == target):
+    again = [outcome for outcome, _ in runner.repeat(attempt, candidate)]
+    if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):
         return True
     print('the whole error changes from run to run, so only its fingerprint is compared')
     target.full = None
@@ -124,6 +124,8 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
         ended, done = check(answer, alike)
-        if done or alike is same_in_full or search_again(runner, attempt, original, target, ended, what(answer)) is None:
+        if done or alike is same_in_full:
+            return Checked(answer, searched, ended, target, runner)
+        if search_again(runner, attempt, original, target, ended, what(answer)) is None:
             return Checked(answer, searched, ended, target, runner)
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified

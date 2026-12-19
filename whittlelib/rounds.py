@@ -23,11 +23,11 @@ def blocks(units, level, line=lambda unit: unit):
     `} else {` keeps an if and its else together). A closing line of closers alone (`}`, `},`) ends the block, so in
     a JSON array whose items are not indented the last item does not take the array's `]`. A `{` alone on the next
     line belongs to the block too (C in the Allman or GNU style), unless the line before it ends open or complete
-    (`[`, `(`, `,`, `;`). Removing a block removes its whole subtree, so a 300-line
-    function or JSON object goes in one step and the input stays well-formed far more often than when lines are cut
-    at random. Works on any indented text, no parser needed.
-    Single lines are left to the line pass. Diffs use it too, so an added `if` and its body can go in one step
-    (without it, pytest #15412 kept `if ...:` `raise TypeError(` `)` skeletons: each line alone was needed).
+    (`[`, `(`, `,`, `;`). Removing a block removes its whole subtree, so a 300-line function or JSON object goes in one
+    step and the input stays well-formed far more often than when lines are cut at random. Works on any indented
+    text, no parser needed. Single lines are left to the line pass. Diffs use it too, so an added `if` and its body
+    can go in one step (without it, the README's pytest regression, issue 15412, kept `if ...:` `raise TypeError(`
+    `)` skeletons: each line alone was needed).
     """
     lines = [line(unit) for unit in units]
     groups = []

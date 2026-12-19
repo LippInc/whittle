@@ -65,24 +65,25 @@ def plan(good, bad):
     def edits(number, slot):
         if slot.whole_file:
             return [Edit(number, 'whole', 0, 0, (), 0)]
-        found = []
+        slot_edits = []
         if slot.old != slot.new:
-            found.append(Edit(number, 'move', 0, 0, (), 0))
+            slot_edits.append(Edit(number, 'move', 0, 0, (), 0))
         before = good[slot.old].splitlines(True)
         after = bad[slot.new].splitlines(True)
         long = min(len(before), len(after)) > PRECISE_DIFF
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=long).get_opcodes():
             if tag != 'equal':
-                found.append(Edit(number, 'lines', i1, i2, tuple(after[j1:j2]), j1))
-        return found
+                slot_edits.append(Edit(number, 'lines', i1, i2, tuple(after[j1:j2]), j1))
+        return slot_edits
 
     return slots, [edits(number, slot) for number, slot in enumerate(slots)]
 
 
 def refine(edit):
-    """Split a block edit into single-line edits, so the answer is 1-minimal line by line (pytest #15412: the 15 lines
-    of one new method, out of 186 one-line changes in its commit). Equal-sized blocks pair old and new line by line;
-    others delete and insert. Each piece keeps its line's place in BAD, for showing the answer."""
+    """Split a block edit into single-line edits, so the answer is 1-minimal line by line (the README's pytest
+    regression, issue 15412: the 15 lines of one new method, out of 186 one-line changes in its commit). Equal-sized
+    blocks pair old and new line by line; others delete and insert. Each piece keeps its line's place in BAD, for
+    showing the answer."""
     slot, kind, start, end, added, at = edit
     if kind != 'lines':  # a rename or a whole-file change cannot be split
         return [edit]
@@ -110,7 +111,8 @@ def materialize(slots, chosen, good, bad):
     files = {}
     for number, (old, new, whole_file) in enumerate(slots):
         # this slot's edits in GOOD's line order; lines inserted at one place keep their order in BAD
-        mine = sorted((edit for edit in chosen if edit.slot == number), key=lambda edit: (edit.start, edit.end, edit.at))
+        mine = sorted((edit for edit in chosen if edit.slot == number),
+                      key=lambda edit: (edit.start, edit.end, edit.at))
         for path in (old, new):
             if path:
                 files[path] = None  # absent, unless written below
@@ -146,7 +148,7 @@ def clashes(good, bad, fold):
         while folder and folder not in folders:
             folders.add(folder)
             folder = folder.rpartition('/')[0]
-    pairs = [pair for alike in by_name.values() for pair in itertools.combinations(alike, 2)]
+    pairs = [pair for group in by_name.values() for pair in itertools.combinations(group, 2)]
     for name in by_name.keys() & folders:
         pairs += [(path, inside) for path in by_name[name] for inside in paths if fold(inside).startswith(name + '/')]
     return pairs

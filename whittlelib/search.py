@@ -7,7 +7,10 @@ import itertools
 from .runner import Stop
 
 
-CHECKS = {'shrink': 1, 'diff': 3}  # an answer's check, in --runs: shrink runs it; diff runs it, BAD without it, GOOD
+# an answer's check, in --runs: shrink runs it, and again under the original's name when the tool
+# takes no other (javac), after one more run (PROBES); diff runs it, BAD without it, GOOD
+CHECKS = {'shrink': 2, 'diff': 3}
+PROBES = {'shrink': 1}
 
 
 def search_cap(runner):
@@ -17,8 +20,8 @@ def search_cap(runner):
     args = runner.args
     caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # its own: checking
     if args.max_runs:
-        checks = CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0)
-        caps.append(args.max_runs - checks)
+        mode = getattr(args, 'mode', None)
+        caps.append(args.max_runs - CHECKS.get(mode, 0) * getattr(args, 'runs', 0) - PROBES.get(mode, 0))
     return min(caps, default=None)
 
 

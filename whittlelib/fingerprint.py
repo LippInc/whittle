@@ -30,6 +30,9 @@ MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')
 # a test runner's assertion (bun, jest): its numbers stay in the whole error (`Received: 1900`,
 # where `Received: 10000` was verified for tester B t06)
 ASSERTED = re.compile(r'\s*(?:Expected|Received|Actual)(?: value)?:\s')
+# a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's,
+# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no failure
+WARNING = re.compile(r'(?:\S+:\d+(?::\d+)?:\s*)?(?:warning\b|\w*Warning:)', re.I)
 # a word's plural -s: `1 error` and `3 errors` are one line
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
 # a line that may begin an error (valgrind's `Invalid read of size 4`, ghc's `Variable not in
@@ -75,13 +78,16 @@ class Lines:
         text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
         if self.names:
             text = self.names.sub('<input>', text)
-        out, places, marks_input = [], set(), False
+        out, places, marks_input, warned = [], set(), False, False
         for line in text.split('\n'):
             plain = ' '.join(line.split())
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
+                warned = False
                 continue
-            if SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or SUMMARY.search(plain) \
+            warned = bool(WARNING.match(line)) or warned and not line[:1].strip() \
+                or warned and bool(SOURCE_LINE.match(line))  # its lines go on indented
+            if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or SUMMARY.search(plain) \
                     or MARKS.fullmatch(line) and marks_input:
                 continue
             key = self.key(plain, keep)

@@ -1453,7 +1453,7 @@ class LinesTest(unittest.TestCase):
         answer = 'error[E0308]: mismatched types\n --> prog.rs:1:9\n  |\n1 | let x: i32 = "a";\n' \
                  '  |              ^^^ expected `i32`\n'
         self.assertEqual(self.new([original], answer, source='let x: i32 = "a";'), '')
-        self.assertNotEqual(self.new([original], answer + 'warning: unused variable\n', source='let'), '')
+        self.assertNotEqual(self.new([original], answer + 'error[E0599]: no method named x\n', source='let'), '')
         node = 'x.js:3\n    throw new Error(`bad`)\n    ^\n\nError: bad\n'  # the program's own code: its marks count
         self.assertEqual(self.new([node], node), '')
         self.assertIn('^^^', self.new([node], node.replace('    ^\n', '    ^^^\n')))
@@ -1467,6 +1467,17 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(self.new([original], answer), '')
         self.assertIn('Error: bang', self.new([original], answer + 'Error: bang\n'))
         self.assertIn('test_y.py', self.new([original], answer + 'test_y.py F [100%]\n'))
+
+    def test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is(self):
+        # Q1 t18 (rustc): a shrunk function warned `unused variable`, and every answer that did was searched again
+        original = 'error[E0425]: cannot find value `x` in this scope\n --> src/lib.rs:2:16\n'
+        warned = original + ('\nwarning: unused variable: `customer`\n --> src/lib.rs:1:8\n  |\n1 | fn one(customer: '
+                             '&str) {\n  |        ^^^^^^^^ help: prefix it with an underscore\n  |\n  = note: '
+                             '`#[warn(unused_variables)]` on by default\n\nwarning: `orders` (lib) generated 1 warning\n'
+                             'x.c:3:5: warning: unused variable [-Wunused-variable]\n    3 |     int y;\n')
+        self.assertEqual(self.new([original], warned), '')
+        self.assertIn('E0277', self.new([original], warned + 'error[E0277]: the size for values of type `str`\n'))
+        self.assertIn('E0277', self.new([original], original + 'warning: x\nerror[E0277]: the size\n'))
 
     def test_tokens_that_differ_between_the_originals_runs_are_wildcards(self):
         runs = ['session k3j9q2xa started\nError: boom\n', 'session p0z8m1rt started\nError: boom\n']

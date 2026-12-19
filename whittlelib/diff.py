@@ -32,7 +32,7 @@ class Changes:
     def __init__(self, edits, rounds, attempt, show, source, scope, in_trees):
         self.edits, self.rounds, self.attempt, self.show = edits, rounds, attempt, show
         self.source, self.scope, self.in_trees = source, scope, in_trees
-        self.first = self.settle = self.put_back = self.trusted = lambda *_: None
+        self.first = self.settle = self.put_back = lambda *_: None
 
 
 def diff(args, runner):
@@ -66,7 +66,6 @@ def diff(args, runner):
     runner.inputs = changes.scope
     changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
-    changes.trusted()
     work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so '
@@ -196,8 +195,8 @@ def file_changes(args, runner):
         files = materialize(slots, chosen, good, bad)
         if clash and unbuildable(files, good, clash):
             return Ran(UNBUILDABLE, 0.0)
-        if here and here.where != 'copy':  # two single files, where they are
-            return here.run(files[single], len(chosen) == len(edits))
+        if here and here.where != 'copy':  # two single files, where they are (GOOD = BAD: no slot)
+            return here.run(files.get(single, good[single]), len(chosen) == len(edits))
         folder = runner.workspace.stage(files, good)
         ran = runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
         if here and here.watch.writes:
@@ -214,7 +213,7 @@ def file_changes(args, runner):
                            relative_is_input=True)
     changes = Changes(edits, rounds, attempt, show, source, scope, in_trees=not single)
     if here:
-        changes.first, changes.put_back, changes.trusted = here.first, here.put_back, here.trusted
+        changes.first, changes.put_back = here.first, here.put_back
         changes.settle = lambda target: here.settle(target, attempt, edits)
     return changes
 
@@ -245,7 +244,6 @@ class InPlace:
             with contextlib.suppress(OSError):
                 self.watch.kept[os.path.abspath(path)] = (data, os.stat(path).st_mtime_ns)
         self.firsts = []
-        self.wrote = []
         runner.workspace.put_back += [lambda: [self.place.put_back()], self.watch.finish]
 
     def here(self, arg):
@@ -256,15 +254,12 @@ class InPlace:
 
     def first(self):
         self.firsts.append(self.runner.run(self.bad_path))
-        self.wrote = self.watch.first_run()
-        if self.wrote:
+        wrote = self.watch.first_run()
+        if wrote:
             self.runner.fewer_jobs(1)
-            self.watch.hold = True  # until the target is known (see Watch)
-
-    def trusted(self):
-        self.watch.hold = False
-        if self.watch.writes:
-            self.watch.undo()
+            print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
+                  f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and '
+                  'removes what each run wrote before the next')
 
     def run(self, data, is_bad):
         if self.where == 'place':
@@ -276,10 +271,6 @@ class InPlace:
         return self.here(self.bad_path if is_bad else self.good_path)
 
     def settle(self, target, attempt, edits):
-        if self.wrote:
-            print(f'the command writes into the folder it runs in ({", ".join(self.wrote[:3])}'
-                  f'{", ..." * (len(self.wrote) > 3)}), so whittle runs it one at a time and '
-                  'removes what each run wrote before the next')
         self.where = 'copy'
         copied = attempt(edits).outcome
         if same_in_full(target, copied) \

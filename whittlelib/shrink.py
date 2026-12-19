@@ -145,21 +145,16 @@ def shrink(args, runner):
     wrote = watch.first_run()
     if wrote:
         runner.fewer_jobs(1)
-        watch.hold = True  # until the target is known
+        print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
+              f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and removes what '
+              'each run wrote before the next')
 
     def original_here(_):
         with contextlib.suppress(IndexError):
             return first.pop()
         return here(path)
     target = trust(runner, args, path, original_here, original)
-    watch.hold = False
-    if watch.writes:
-        watch.undo()
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{compared_by(target)})')
-    if wrote:
-        print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
-              f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and removes what '
-              'each run wrote before the next')
     work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so whittle '
@@ -241,7 +236,11 @@ def watched(runner, path, original, place, saved, siblings):
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)
 
-    watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own, [path])
+    def derived(candidate):  # named after the answer or a sibling: what a run made from whittle's file
+        name = os.path.normcase(os.path.basename(candidate))
+        return any(name.startswith(os.path.normcase(os.path.basename(p)))
+                   for p in [str(saved.path)] + list(siblings.made.values()))
+    watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own, [path], derived)
     with contextlib.suppress(OSError):
         watch.kept[place.path] = (original, os.stat(path).st_mtime_ns)
     runner.workspace.put_back += [lambda: [place.put_back()], siblings.remove, watch.finish]

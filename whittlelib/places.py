@@ -391,15 +391,15 @@ class Watch:
     .`, a log, a cache folder). Their files up to KEPT bytes are copied (KEPT_FILES at most).
 
     When the first run of the original changed something there, the command `writes`: from then on
-    whittle runs one at a time and, after each run that decides no target, undo() puts back what the
-    command writes. Which that is, the first runs of the original say, as another program may write
-    there too (an editor, a build, another whittle): what the first run made (files, folders) goes;
-    a file that was there before goes back to its bytes and time only if a later run rewrote it
-    too. The inputs
+    whittle runs one at a time and, after each run, undo() puts back what the command writes, so no
+    run's leftover decides the next (the stale `prog` of a failed compile). What the first run made
+    (files, folders) goes after every run, the first too. As another program may write there too
+    (an editor, a build, another whittle), a file that was there before goes back to its bytes and
+    time only once the second run rewrote it as well. The inputs
     (`inputs`: a command that rewrites its input, a formatter) are put back after every run, the
     first too. Nothing else is touched: what else changed is named at the end."""
 
-    def __init__(self, roots, skip, inputs=()):
+    def __init__(self, roots, skip, inputs=(), derived=lambda path: False):
         self.roots = []
         for root in roots:
             root = os.path.abspath(root)
@@ -413,11 +413,9 @@ class Watch:
                 with contextlib.suppress(OSError), open(path, 'rb') as f:
                     self.kept[path] = (f.read(), mtime)
         self.inputs = {os.path.abspath(path) for path in inputs}
+        self.derived = derived  # a new file named after whittle's own (`answer.txt.bak`): removed
         self.writes = False  # whether the command writes here: each run is undone before the next
-        self.first = None  # (files, changed) after the first run, till later runs say what it does
-        # while `hold` is set undo() waits: the runs that decide the target see what a user running
-        # the command again and again would
-        self.hold = False
+        self.first = None  # (files, changed) after the first run, till the second says what it does
         self.made = set()  # files and folders the command makes: removed after each run
         self.rewritten = set()  # files there before that it rewrites: put back after each run
         self.uncopied = set()  # of those, the ones too big to have been copied
@@ -442,6 +440,7 @@ class Watch:
         self.made = set(added)
         self.first = (files, [path for path in changed if path not in self.inputs])
         self.note()
+        self.remove_made()
         return sorted(shown(path) for path in added + changed)
 
     def note(self):
@@ -452,22 +451,24 @@ class Watch:
 
     def undo(self):
         """After a run: remove what the command makes, put back what it rewrites and the inputs."""
-        if self.hold:
-            return
-        if self.first is not None:  # after the first runs: a file they all rewrote is the command's
+        if self.first is not None:  # the second run: a file both runs rewrote is the command's
             before, changed = self.first
             files, _ = listing(self.roots, self.skip)
             self.rewritten = {path for path in changed if files.get(path) != before.get(path)}
             self.uncopied = {path for path in self.rewritten if path not in self.kept}
             self.first = None
             self.note()
-        for path in self.made:
+        self.remove_made()
+        self.put_back(self.rewritten | self.inputs)
+
+    def remove_made(self):
+        added, _, _ = self.changes()
+        for path in self.made | {path for path in added if self.derived(path)}:
             with contextlib.suppress(OSError):
                 if os.path.isdir(path) and not os.path.islink(path):
                     rmtree(path)
                 elif os.path.lexists(path):
                     delete(path)
-        self.put_back(self.rewritten | self.inputs)
 
     def put_back(self, paths):
         """Give each of `paths` that changed its bytes and time from before whittle's first run."""
@@ -488,7 +489,6 @@ class Watch:
         one line each: what is not as it was and was not whittle's to put back (named only)."""
         lines = []
         if self.writes:
-            self.hold = False
             self.undo()
             if self.session is not None:
                 self.session.close()

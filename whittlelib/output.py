@@ -103,6 +103,11 @@ AGGREGATE_ERRORS = re.compile(r'\s*\[errors\]: \[\s*$')  # Node's AggregateError
 AGGREGATE_HEAD = re.compile(r'^\[|\]?\s*\{\s*$')  # `[AggregateError: All promises were rejected] {` around it
 
 
+GRIND_PREFIX = re.compile(r'(?:==|--|\*\*)\d+(?:==|--|\*\*) ?')  # valgrind's prefix: its process id
+MEMCHECK = re.compile(r'\s*(?:Invalid (?:read|write|free|size|alignment)|Conditional jump|Use of uninitiali[sz]ed'
+                      r'|Syscall param|Mismatched free|Source and destination overlap|Process terminating'
+                      r'|\S+ bytes in \S+ blocks are (?:definitely|possibly) lost)')  # memcheck's errors
+GRIND_FRAME = re.compile(r'\s+(?:at|by) 0x[0-9A-Fa-f]+: (\S+) \(([^()\s]+):(\d+)\)')  # `at 0x1: f (x.c:24)`
 RECURSION = 5  # times a frame recurs in one stack before the stack is read as a recursion (see recursing)
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
 LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
@@ -266,6 +271,9 @@ def single_failure(text, inputs=None):
     if trace:  # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
         text, trace = text[:trace.start()], text[trace.end():]
     lines = text.split('\n')
+    grind = memcheck(lines, inputs)
+    if grind:
+        return grind
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
@@ -296,6 +304,21 @@ def single_failure(text, inputs=None):
             return Failure([f'{header[1]}: ' + ' '.join(notes(lines[i + 1:]))], [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
+
+
+def memcheck(lines, inputs):
+    """Valgrind's report, under its run-varying `==PID==` prefix: its first error (`Invalid read of size 4`,
+    `Conditional jump or move depends on uninitialised value(s)`, `Invalid free()`) in its innermost frame that has
+    a place (`get_cell (prog.c:24)`; the place kept outside the input), as a Failure; None for other output."""
+    plain = [GRIND_PREFIX.sub('', line, 1) for line in lines if GRIND_PREFIX.match(line)]
+    for i, line in enumerate(plain):
+        if MEMCHECK.match(line):
+            under = [GRIND_FRAME.match(frame) for frame in plain[i + 1:i + 30]]
+            places = [frame.groups() for frame in under if frame]
+            frames = [f'{func} ({base_of(path)}:{number})' if inputs and not inputs.is_input(path) else func
+                      for func, path, number in places[:1]]
+            return Failure([line.strip()], [], frames, [], 'exception')
+    return None
 
 
 def panic_place(text, trace, inputs):

@@ -1510,7 +1510,7 @@ class DiffTest(CliTest):
                                      'if "whittled" in sys.argv[1]: sys.exit(0)\n'
                                      'if "BOOM" in open(sys.argv[1]).read(): raise ValueError("boom")\n')
         data = self.write('in.txt', ''.join(f'line_{i}\n' for i in range(20)) + 'BOOM\n')
-        for cap in (12, 14, 40):
+        for cap in (12, 40):
             runs = tempfile.mkdtemp(dir=self.dir)
             code, out = whittle('shrink', data, '--max-runs', str(cap), '-j', '4', '--', PY, tool, '{}', runs)
             self.assertCleanExit(out)

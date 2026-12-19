@@ -1302,6 +1302,22 @@ class Round4FormatsTest(unittest.TestCase):
             once = 'Error: x\n    at f (C:\\x\\a.js:3:5)\n    at g (C:\\x\\a.js:9:1)\n'  # no recursion: innermost
             self.assertIn('in f', signature(once, scope))
 
+    def test_valgrinds_error_is_read_under_its_prefix(self):
+        # round 5, class 6 (tester A t06): `==PID==` on every line, and whittle compared the exit code and `==N==`
+        with tempfile.TemporaryDirectory() as tmp:
+            scope = InputScope(tmp, paths=[os.path.join(tmp, 'input.cfg')], names=['input.cfg'])
+            grind = ('==581675== Invalid read of size 4\n==581675==    at 0x10951E: {} (prog.c:{})\n'
+                     '==581675==    by 0x109850: main (prog.c:52)\n==581675==  Address 0x4a76260 is 0 bytes inside\n'
+                     '==581675==    at 0x484988F: free (in /usr/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)\n')
+            self.assertEqual(signature(grind.format('get_cell', 24), scope),
+                             'Invalid read of size N in get_cell (prog.c:24)')
+            self.assertEqual(signature(grind.format('get_cell', 24), scope),
+                             signature(grind.format('get_cell', 24).replace('581675', '9'), scope))
+            self.assertNotEqual(signature(grind.format('get_cell', 24), scope),
+                                signature(grind.format('sum_row', 28), scope))
+            jump = '==7== Conditional jump or move depends on uninitialised value(s)\n==7==    at 0x1: check_flag (prog.c:35)\n'
+            self.assertIn('Conditional jump', signature(jump, scope))
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

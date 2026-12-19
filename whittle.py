@@ -26,7 +26,6 @@ import contextlib
 import difflib
 import faulthandler
 import hashlib
-import io
 import itertools
 import multiprocessing
 import os
@@ -37,7 +36,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -55,7 +53,10 @@ AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript 
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
+MAX_RUNS = 100_000  # --runs: a check of a rare flake needs many, but not without end
+MAX_JOBS = 256  # -j: each run at once is a process and a candidate held in memory; 1e5 would swamp the machine
 MAX_TIMEOUT = 11 * 24 * 3600  # seconds: 11 days; past about 1e22, Windows saw a passing 0.06 s run as a timeout
+KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
@@ -68,7 +69,8 @@ DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a
 VOLATILE = [  # what mask() blanks out, in this order
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
-    (r'\B(\'(?![A-Za-z_]+\')[^\'\n]*\'|"(?![A-Za-z_]+")[^"\n]*")\B', '<str>'),  # a quoted plain word stays
+    (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
+    (r'\B(\'(?![A-Za-z_][\w.-]*\')[^\'\n]*\'|"(?![A-Za-z_][\w.-]*")[^"\n]*")\B', '<str>'),  # a quoted word stays
     (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'),
     (r'\d+', 'N'),
 ]
@@ -81,8 +83,11 @@ class Stop(Exception):
 def mask(text):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
-    A quoted plain word stays (letters and _ only: a key, a name, a type): `KeyError: 'price'` and `KeyError:
-    'name'` are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`."""
+    A quoted word stays (a letter or _, then letters, digits, _ . -: a key, a name, a type, a module): `KeyError:
+    'price'` and `KeyError: 'name'` are two bugs, and shrinking drifted from the first to the second while both read
+    `KeyError: <str>`; letters and _ alone still let 'tax-rate' drift to 'unit-price'. Its digits are masked like any
+    other, so tmp123 and tmp456 stay one name, and Python's own temp names (tmp + 8 random characters)
+    are masked as such."""
     for pattern, placeholder in VOLATILE:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     return text
@@ -113,10 +118,17 @@ def cut(text, size):
     return text if len(text) <= size else text[:size] + '...'
 
 
-def tail(file):
-    """The last 64 KB of a run's stdout or stderr, as text: they hold any traceback."""
-    file.seek(max(0, os.fstat(file.fileno()).st_size - 65536))
-    return file.read().decode('utf-8', 'replace')
+def ends(file):
+    """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64 KB. The last part
+    holds a traceback printed at the end; the first one an error printed before a long dump on the same stream, and the
+    start of a long line (an exception that echoes a big input)."""
+    size = os.fstat(file.fileno()).st_size
+    file.seek(0)
+    if size <= 2 * KEEP:
+        return file.read().decode('utf-8', 'replace')
+    head = file.read(KEEP)
+    file.seek(size - KEEP)
+    return (head + b'\n...\n' + file.read()).decode('utf-8', 'replace')
 
 
 def kill_tree(proc):
@@ -133,9 +145,9 @@ class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
-    `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which only the last 64 KB of
-    each are read: a run that floods the terminal cannot fill memory, nor push an error on stderr out of what is read
-    by flooding stdout after it. Every run is kept in `runs` (list.append is atomic, so worker threads
+    `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which at most the first and the
+    last 64 KB of each are read (`ends`): a run that floods the terminal cannot fill memory, nor hide an error by
+    printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads
     need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
     killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs.
     """
@@ -179,7 +191,7 @@ class Runner:
             code = proc.poll()  # None: still running when the timeout came
             if code is None or os.name != 'nt':  # on Windows only a hung run: taskkill per run would be slow
                 kill_tree(proc)
-            return self.fingerprint(code, tail(out) + '\n' + tail(err)), time.monotonic() - start
+            return self.fingerprint(code, ends(out) + '\n' + ends(err)), time.monotonic() - start
 
     def fingerprint(self, code, text):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part."""
@@ -635,44 +647,104 @@ def shrink(args, runner):
 def load(spec, name=None):
     """One side of a diff as {path: bytes}: a file (stored under `name` if given), a directory, or a git revision.
 
-    Revisions are read with `git archive` into memory, so no checkout is touched; member names that would land
-    outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else.
+    A revision is read by revision(), from git's own objects.
     """
     if not spec:
         raise SystemExit('whittle: the file name is empty')
     if os.path.isfile(spec):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
-        paths = [p for p in sorted(pathlib.Path(spec).rglob('*'))
-                 if p.is_file() and '.git' not in p.relative_to(spec).parts]
+        paths = sorted(pathlib.Path(top, name) for top, folders, names in walk(spec) for name in names
+                       if name != '.git' and os.path.isfile(os.path.join(top, name)))
         with concurrent.futures.ThreadPoolExecutor(READERS) as readers:
             contents = readers.map(pathlib.Path.read_bytes, paths)
             return {p.relative_to(spec).as_posix(): data for p, data in zip(paths, contents)}
-    tar = None
-    if not spec.startswith('-'):  # git would read it as an option
-        try:
-            tar = subprocess.run(['git', 'archive', '--format=tar', spec], capture_output=True)
-        except FileNotFoundError:
-            raise SystemExit(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
-                             'a revision') from None
-    if tar is None or tar.returncode:
-        said = (tar.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1] if tar else ''
+    return revision(spec)
+
+
+def git(spec, *args, data=None):
+    """Run git to read the revision `spec`: its output, or one sentence saying why not, with what git said."""
+    try:
+        done = subprocess.run(['git', *args], input=data, capture_output=True)
+    except FileNotFoundError:
+        raise SystemExit(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
+                         'a revision') from None
+    if done.returncode:
+        said = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
                          + (f'\ngit says: {said}' if said else ''))
-    try:
-        archive = tarfile.open(fileobj=io.BytesIO(tar.stdout))
-    except tarfile.ReadError:  # an empty tree: git writes its header and then only end blocks, which tarfile refuses
-        if tar.stdout[1024:].strip(b'\0'):
-            raise SystemExit(f'whittle: git archive {spec} wrote something that is not a tar file') from None
-        return {}
-    with archive as t:
-        if any(escapes(m.name) for m in t.getmembers()):
-            raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
-        held = [m.name for m in t.getmembers() if '\\' in m.name] if os.name == 'nt' else []
-        if held:  # a \ in a git name is part of it on Linux; Windows would write a folder instead
-            raise SystemExit(f'whittle: {spec} holds {held[0]}, a name with \\ in it, which Windows reads as a folder; '
-                             'run whittle on Linux or WSL for it')
-        return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
+    return done.stdout
+
+
+def revision(spec):
+    """A git revision as {path: bytes}: the folder whittle runs in, as the revision holds it, read from git's objects
+    byte for byte (`git ls-tree`, then `git cat-file --batch`), so no checkout is touched. `git archive` would leave
+    out files marked export-ignore and rewrite export-subst ones. Links and submodules are skipped. Names that would
+    land outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else."""
+    if spec.startswith('-'):  # git would read it as an option
+        raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
+    blobs = []  # (object id, name)
+    for entry in git(spec, 'ls-tree', '-r', '-z', spec).split(b'\0'):
+        if entry:
+            info, name = entry.split(b'\t', 1)
+            mode, kind, oid = info.split()
+            if kind == b'blob' and mode != b'120000':  # 120000 is a link; a submodule is a commit, not a blob
+                blobs.append((oid, name.decode('utf-8', 'surrogateescape')))
+    if any(escapes(name) for _, name in blobs):
+        raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
+    held = [(name, why) for _, name in blobs for why in [unwritable(name)] if why] if os.name == 'nt' else []
+    if held:  # such a name is fine on Linux; Windows would write another file, a stream or a device instead
+        raise SystemExit(f'whittle: {spec} holds {held[0][0]}, a name with {held[0][1]}; git refuses it on Windows '
+                         'too: run whittle on Linux or WSL for it')
+    out, at, files = git(spec, 'cat-file', '--batch', data=b''.join(oid + b'\n' for oid, _ in blobs)), 0, {}
+    for _, name in blobs:  # each object comes back as "<id> blob <size>\n<bytes>\n"
+        start = out.index(b'\n', at) + 1
+        head = out[at:start].split()
+        if head[1:2] != [b'blob']:  # "<id> missing": a partial clone that is offline does not hold it
+            said = b' '.join(head).decode('utf-8', 'replace')
+            raise SystemExit(f'whittle: git could not read {name} in {spec}: {said}')
+        size = int(head[2])
+        files[name] = out[start:start + size]
+        at = start + size + 1
+    return files
+
+
+def walk(folder):
+    """os.walk, entering neither .git nor a link to a folder: a symlink, or on Windows a junction (mklink /J), which
+    is no symlink to Python and may point back up; two of them made a tree that never ended. A folder that cannot be
+    read is an error, not a silent gap."""
+    def raise_it(error):
+        raise error
+    for top, folders, names in os.walk(folder, onerror=raise_it):
+        folders[:] = [f for f in folders if f != '.git' and not linked(os.path.join(top, f))]
+        yield top, folders, names
+
+
+def linked(path):
+    """Is this folder a link to another one (a symlink, or a junction on Windows)?"""
+    info = os.lstat(path)
+    junction = getattr(info, 'st_reparse_tag', 0) in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK)
+    return stat.S_ISLNK(info.st_mode) or junction
+
+
+DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', *(f'{port}{n}' for port in ('COM', 'LPT') for n in range(1, 10))}
+
+
+def unwritable(name):
+    """Why Windows cannot write a file of a revision under this name, or '' if it can. The rules of git's own
+    core.protectNTFS, which refuses these paths in a checkout on Windows; whittle reads git's objects, not a checkout,
+    so it applies them itself. Written as they are, `a.txt:x` goes into a hidden stream of a.txt, `a.txt::$DATA`
+    overwrites a.txt itself, `COM1` may reach a device, and `trail.` is written as `trail`."""
+    for part in name.split('/'):
+        if '\\' in part:
+            return '\\ in it, which Windows reads as a folder'
+        if re.search(r'[<>:"|?*\x00-\x1f]', part):
+            return 'a character Windows does not allow in a file name (: would name a hidden stream)'
+        if part.endswith(('.', ' ')):
+            return 'a dot or a space at its end, which Windows drops'
+        if part.split('.')[0].rstrip(' ').upper() in DEVICES:
+            return 'a device name (CON, NUL, COM1, ...) in it'
+    return ''
 
 
 def escapes(name):
@@ -849,14 +921,18 @@ def describe(edit, slots, good, before=None):
             change = 'binary content changed'
         return f'  {path or old}: {change}\n'
 
-    def show(lines, sign):
-        return ''.join(f'    {sign} {line.decode("utf-8", "replace").rstrip()}\n' for line in lines)
+    def show(lines, sign, exact):
+        texts = (line.decode('utf-8', 'replace') for line in lines)
+        return ''.join(f'    {sign} {repr(text) if exact else text.rstrip()}\n' for text in texts)
 
     if before and before[:2] == (s, kind) and before[3] == i1:  # goes on where the edit above ended
         where = ''
     else:
         where = f'  {path}:{at + 1}\n'
-    return where + show(good[old].splitlines(True)[i1:i2], '-') + show(new, '+')
+    gone = good[old].splitlines(True)[i1:i2]
+    # only line ends or trailing blanks differ (CRLF for LF, a final newline): quoted, or - and + would read the same
+    exact = [line.rstrip() for line in gone] == [line.rstrip() for line in new]
+    return where + show(gone, '-', exact) + show(new, '+', exact)
 
 
 def regular(path):
@@ -891,6 +967,9 @@ def read_env(path):
             name = key.replace('\0', '\\0')
             raise SystemExit(f'whittle: {path}: {name} holds a NUL byte, which no environment variable can carry\n'
                              'a dump from `env -0` must end in one, as env -0 writes it')
+    if not pairs:  # PowerShell's own `set` is Set-Variable: `set > good.env` there writes an empty file
+        raise SystemExit(f'whittle: {path} holds no KEY=VALUE lines, so it is no environment dump; write one with '
+                         '`env > good.env` (cmd: `set > good.env`, PowerShell: `cmd /c set > good.env`)')
     return {key.upper() if os.name == 'nt' else key: value for key, value in pairs}
 
 
@@ -997,7 +1076,8 @@ def parse(argv):
     p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    p.add_argument('--max-runs', type=int, default=0, help='stop after N runs, report the best so far (0: no limit)')
+    p.add_argument('--max-runs', type=int, default=0, help='stop the search after N runs (the first --runs count) and report the best so far; checking '
+                   'that answer takes --runs more (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
     args = p.parse_intermixed_args(argv[:cut])
@@ -1006,10 +1086,14 @@ def parse(argv):
         p.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
     if not argv[cut + 1:]:
         p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
-    if args.runs < 1:
-        p.error(f'--runs must be at least 1, not {args.runs}')
-    if args.jobs < 1:
-        p.error(f'-j must be at least 1, not {args.jobs}')
+    if not 1 <= args.runs <= MAX_RUNS:  # 1e24 runs would never end, and their futures alone would fill memory
+        p.error(f'--runs must be at least 1 and at most {MAX_RUNS:,}, not {args.runs}')
+    if args.env and args.mode != 'diff':
+        p.error('--env works with diff only: GOOD and BAD are then environment dumps')
+    if args.max_runs > 0 and args.mode == 'check':
+        p.error('--max-runs is for shrink and diff; check runs the command --runs times')
+    if not 1 <= args.jobs <= MAX_JOBS:
+        p.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
     if args.max_runs < 0:
         p.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
     if args.timeout is not None and not 0 < args.timeout <= MAX_TIMEOUT:  # also nan and inf
@@ -1021,7 +1105,7 @@ def parse(argv):
             p.error('--match needs a pattern: an empty one matches every output, passing runs too')
         try:
             args.match = re.compile(args.match)
-        except re.error as error:
+        except (re.error, OverflowError, RecursionError) as error:  # a{5000000000}, ((((... 2,000 deep
             p.error(f'--match {args.match!r} is not a valid regular expression: {error}')
     return args, argv[cut + 1:]
 
@@ -1033,7 +1117,10 @@ def main(argv=None):
     try:
         return modes[args.mode](args, runner)
     except OSError as error:  # a missing or unwritable file, or a command that cannot start
-        raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}')
+        long = os.name == 'nt' and len(str(error.filename or '')) >= 260  # Windows then says it cannot find a path
+        raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
+            f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long paths are '
+            'turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
     except KeyboardInterrupt:
         return 130
     finally:

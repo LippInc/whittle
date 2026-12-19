@@ -41,10 +41,11 @@ KEEP = {'tests': 3, 'pytest': '$ python whittle.py', 'survey': 1}  # README show
 # that starts with this text (unittest prints a dot per test; the pytest script prints a clone, a bisect and two runs)
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
 FACTS = {'300', '2002', '2026', '3.9', '3.10', '3.12', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0',
-         '10', '20', '64', '100', '50,000', '130', '16', '11', '5'}  # not results: the line limit, the paper's year,
+         '10', '20', '64', '100', '50,000', '130', '16', '11', '5', '100,000', '256'}  # not results: the line limit, the paper's year,
 # the oldest Python, the default --runs, issue numbers, git's rename rule; the edge-case table's test sizes (10 units,
 # a 20 MB file, the survey's 50,000 files), the 64 KB output tail, the 100 % a test asserts, 130, the exit code after
-# Ctrl-C; 16, the word length past which bytes are tried (and UTF-16); 11 days, the --timeout cap; PowerShell 5
+# Ctrl-C; 16, the word length past which bytes are tried (and UTF-16); 11 days, the --timeout cap; PowerShell 5;
+# 100,000, the --runs cap; 256, the -j cap
 NUMBER = re.compile(r'(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![\w])')
 
 
@@ -109,9 +110,21 @@ def main(argv):
         (ROOT / path).unlink(missing_ok=True)
     with open(README, 'w', encoding='utf-8', newline='\n') as f:  # Path.write_text has no newline= before 3.10
         f.write(readme)
-    missing = check()
+    missing, broken = check(), health()
     print('numbers check: ' + ('PASS' if not missing else 'FAIL, not printed by any run: ' + ', '.join(missing)))
-    return 1 if missing else 0
+    print('runs check: ' + ('PASS' if not broken else 'FAIL: ' + '; '.join(broken)))
+    return 1 if missing or broken else 0
+
+
+def health():
+    """What the runs' own output says broke: the test run not OK, a survey case crashed, hung or wrong. The numbers
+    check alone passed a survey of 73 of 76 (2026-12-19), as 76 was printed. Returns what is wrong."""
+    outputs = {p.stem: p.read_text(encoding='utf-8') for p in RUNS_DIR.glob('*.txt')}
+    broken = [] if re.search(r'^OK\b', outputs.get('tests', ''), re.M) else ['the test run did not end OK']
+    survey = re.findall(r'^survived (\d+) of (\d+); crashed (\d+); hung (\d+); wrong (\d+)', outputs.get('survey', ''), re.M)
+    if not survey or survey[-1][0] != survey[-1][1] or any(int(n) for n in survey[-1][2:]):
+        broken.append('survey: ' + (', '.join(survey[-1]) if survey else 'no summary line'))
+    return broken
 
 
 if __name__ == '__main__':

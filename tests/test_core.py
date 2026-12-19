@@ -4,6 +4,7 @@ Run from the repository root with only the standard library:   python -m unittes
 """
 import _thread
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -255,9 +256,10 @@ class SignatureTest(unittest.TestCase):
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
-        self.assertEqual(whittle.mask("can't read 'x1' or \"y z\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("can't read 'x 1' or \"y z\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'priceN'")
         self.assertEqual(whittle.mask("['git', '-C']"), "['git', <str>]")
-        self.assertEqual(whittle.mask("KeyError: 'price' in 'tmpk3j2h1'"), "KeyError: 'price' in <str>")  # a word stays
+        self.assertEqual(whittle.mask("KeyError: 'price' in 'tmpxu30sxln'"), "KeyError: 'price' in <str>")  # a word stays
 
 
 class FingerprintTest(unittest.TestCase):
@@ -417,6 +419,21 @@ class DiffPlanTest(unittest.TestCase):
         self.assertTrue(lone.startswith('  f.py:4\n'), lone)
 
 
+def fake_git(files):
+    """subprocess.run as git answers `ls-tree -r -z` and `cat-file --batch` for a tree holding `files` (name: bytes);
+    git itself refuses to store some of these names, a crafted repository can still hold them."""
+    ids = {name: hashlib.sha1(name.encode()).hexdigest().encode() for name in files}
+    content = {ids[name]: data for name, data in files.items()}
+
+    def run(args, input=None, **_):
+        if 'ls-tree' in args:
+            out = b''.join(b'100644 blob ' + ids[name] + b'\t' + name.encode() + b'\0' for name in files)
+        else:
+            out = b''.join(i + b' blob %d\n' % len(content[i]) + content[i] + b'\n' for i in (input or b'').split())
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b'')
+    return run
+
+
 class InputTest(unittest.TestCase):
     def test_read_env(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -437,13 +454,7 @@ class InputTest(unittest.TestCase):
         if os.name == 'nt':  # names git allows on Linux, which Windows reads as a way out or a drive
             evil_names += ['a\\..\\..\\outside.txt', 'C:/outside.txt', 'C:outside.txt']
         for evil in evil_names:
-            data = io.BytesIO()
-            with tarfile.open(fileobj=data, mode='w') as tar:
-                member = tarfile.TarInfo(evil)
-                member.size = 3
-                tar.addfile(member, io.BytesIO(b'bad'))
-            archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
-            with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({evil: b'bad'})):
                 with self.assertRaises(SystemExit) as refused:
                     whittle.load('v1.0')
             self.assertIn('paths outside its own tree', str(refused.exception))
@@ -462,28 +473,56 @@ class InputTest(unittest.TestCase):
     @unittest.skipUnless(os.name == 'nt', 'a \\ in a git name is part of the name on Linux and macOS')
     def test_a_name_with_a_backslash_is_refused_on_windows(self):
         # held-out attack: git (core.protectNTFS off) archived sub\\evil.txt, and Windows wrote it as sub/evil.txt
-        data = io.BytesIO()
-        with tarfile.open(fileobj=data, mode='w') as tar:
-            member = tarfile.TarInfo('sub\\evil.txt')
-            member.size = 3
-            tar.addfile(member, io.BytesIO(b'bad'))
-        archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
-        with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'sub\\evil.txt': b'bad'})):
             with self.assertRaises(SystemExit) as refused:
                 whittle.load('v1.0')
         self.assertIn('a name with \\ in it, which Windows reads as a folder', str(refused.exception))
 
+    @unittest.skipUnless(os.name == 'nt', 'these are ordinary names on Linux and macOS')
+    def test_names_windows_cannot_write_are_refused(self):
+        # held-out attack: written as they were, a.txt:evil went into a hidden stream of a.txt ("BAD passes"), and
+        # a.txt::$DATA overwrote a.txt, then removed GOOD's; git's core.protectNTFS refuses all of these in a checkout
+        for name, why in (('a.txt:evil', 'not allow'), ('a.txt::$DATA', 'not allow'), ('q?.txt', 'not allow'),
+                          ('sub/COM1', 'device'), ('conout$', 'device'), ('aux.txt', 'device'), ('Nul .json', 'device'),
+                          ('trail.', 'at its end'), ('dir /x.txt', 'at its end')):
+            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
+                with self.assertRaises(SystemExit, msg=name) as refused:
+                    whittle.load('v1.0')
+            self.assertIn(f'holds {name}, a name with ', str(refused.exception))
+            self.assertIn(why, str(refused.exception), name)
+        fine = ('com10.txt', 'auxiliary.txt', 'con-fig', 'a.b.c', 'lpt0', '.hidden')  # close to a device, but not one
+        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
+            self.assertEqual(sorted(whittle.load('v1.0')), sorted(fine))
+
+    @unittest.skipUnless(os.name == 'nt', 'the 260-character path limit is Windows only')
+    def test_a_path_past_windows_limit_says_so(self):
+        # held-out attack: a revision whose deepest path is 228 characters ended in "The system cannot find the path
+        # specified" for a folder that exists; the cause was the 260-character limit (LongPathsEnabled off)
+        deep = 'C:\\' + '\\'.join(['d' * 50] * 6)
+        for path, hint in ((deep, True), ('C:\\short', False)):
+            with mock.patch.object(whittle, 'diff', side_effect=FileNotFoundError(3, 'The system cannot find the '
+                                                                                  'path specified', path)):
+                with self.assertRaises(SystemExit) as stopped:
+                    whittle.main(['diff', 'a', 'b', '--', 'x'])
+            said = str(stopped.exception)
+            self.assertIn('cannot find the path specified', said)
+            self.assertEqual('past the 260 Windows allows' in said, hint, said)
+
     def test_revision_with_ordinary_paths_loads(self):
-        data = io.BytesIO()
-        with tarfile.open(fileobj=data, mode='w') as tar:
-            for name in ('src/a.py', 'a..b/c.txt', 'top.txt'):  # `..` inside a name is not a way out
-                member = tarfile.TarInfo(name)
-                member.size = len(name)
-                tar.addfile(member, io.BytesIO(name.encode()))
-        archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
-        with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+        names = ('src/a.py', 'a..b/c.txt', 'top.txt')  # `..` inside a name is not a way out
+        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: n.encode() for n in names})):
             files = whittle.load('v1.0')
         self.assertEqual(files, {'src/a.py': b'src/a.py', 'a..b/c.txt': b'a..b/c.txt', 'top.txt': b'top.txt'})
+
+    def test_an_object_git_cannot_read_is_one_sentence(self):
+        # a partial clone that is offline answers "<id> missing" for a file it does not hold; that was an IndexError
+        def run(args, input=None, **_):
+            out = b'100644 blob ' + b'a' * 40 + b'\tx.txt\0' if 'ls-tree' in args else b'a' * 40 + b' missing\n'
+            return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b'')
+        with mock.patch.object(whittle.subprocess, 'run', side_effect=run):
+            with self.assertRaises(SystemExit) as refused:
+                whittle.load('v1.0')
+        self.assertIn('git could not read x.txt in v1.0', str(refused.exception))
 
     def test_load_a_folder_skips_git(self):
         with tempfile.TemporaryDirectory() as folder:

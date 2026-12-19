@@ -26,9 +26,9 @@ def fixture(name):
     return os.path.join(FIXTURES, name)
 
 
-def whittle(*args, cwd=None, env=None):
+def whittle(*args, cwd=None, env=None, timeout=600):
     """Run whittle; return (exit code, everything it printed)."""
-    done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, env=env, timeout=600)
+    done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, env=env, timeout=timeout)
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')
 
 
@@ -109,6 +109,20 @@ class ShrinkTest(CliTest):
         self.assertIn("target: exit 1: KeyError: 'price' in total", out)
         answer = json.loads(read(os.path.join(self.dir, 'rows.whittled.json')))
         self.assertEqual([sorted(row) for row in answer['rows']], [['name']])  # one row: a name, no price
+
+    def test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too(self):
+        # held-out attack: keys of letters and _ only stayed in the fingerprint, so 'tax-rate' drifted to
+        # 'unit-price' (and rate2 to price2, tax.rate to unit.price), with "verified"
+        for price, rate in (('unit-price', 'tax-rate'), ('price2', 'rate2'), ('unit.price', 'tax.rate')):
+            items = [{'sku': f'A{i}', price: i + 0.5, rate: 0.2} for i in range(12)]
+            del items[7][rate]
+            path = self.write('inv.json', json.dumps({'items': items}, indent=2))
+            script = self.write('inv.py', f'import json, sys\nfor item in json.load(open(sys.argv[1]))["items"]:\n'
+                                          f'    total = item["{price}"] * (1 + item["{rate}"])\n')
+            code, out = whittle('shrink', path, '--', PY, script, '{}')
+            self.assertEqual(code, 0, out)
+            done = subprocess.run([PY, script, os.path.join(self.dir, 'inv.whittled.json')], capture_output=True)
+            self.assertIn(f"KeyError: '{rate}'", done.stderr.decode(), out)  # the answer still lacks the rate
 
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
@@ -195,15 +209,53 @@ class ShrinkTest(CliTest):
 
     def test_an_error_on_stderr_survives_a_flood_on_stdout(self):
         # held-out attack: the error came first on stderr, then 72 KB of log on stdout; one merged 64 KB tail lost
-        # the error, and the shrink drifted to the easier bug (an empty file) with "verified"
+        # the error, and the shrink drifted to the easier bug (an empty file) with "verified". Here 120 KB of log
+        # come before it and after it: in one merged stream it would sit past both ends whittle reads.
         script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
-                                       'if "HEADER" not in d: sys.stderr.write("ValueError: missing header\\n")\n'
-                                       'elif "BOOM" in d: sys.stderr.write("RuntimeError: real crash\\n")\n'
-                                       'else: sys.exit(0)\nsys.stderr.flush()\nprint("LOG_LINE\\n" * 9000)\nsys.exit(1)\n')
+                                       'if "HEADER" not in d: said = "ValueError: missing header\\n"\n'
+                                       'elif "BOOM" in d: said = "RuntimeError: real crash\\n"\n'
+                                       'else: sys.exit(0)\nprint("LOG_LINE\\n" * 12000)\nsys.stdout.flush()\n'
+                                       'sys.stderr.write(said)\nsys.stderr.flush()\nprint("LOG_LINE\\n" * 12000)\n'
+                                       'sys.exit(1)\n')
         code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('target: exit 1: RuntimeError: real crash', out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
+
+    def test_an_error_before_a_long_dump_on_the_same_stream_is_seen(self):
+        # held-out attack: a traceback, then 78 KB of state dump on the same stderr; a 64 KB tail lost the traceback and
+        # the shrink drifted to an empty file with "verified". The first 64 KB are read too. The dump here is 156 KB,
+        # past the 128 KB read whole, so the first-and-last-64-KB branch is the one tested.
+        script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
+                                       'if "HEADER" not in d: sys.stderr.write("ValueError: missing header\\n")\n'
+                                       'elif "BOOM" in d: sys.stderr.write("RuntimeError: real crash\\n")\n'
+                                       'else: sys.exit(0)\nsys.stderr.write("state_row=ok\\n" * 12000)\nsys.exit(1)\n')
+        code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: RuntimeError: real crash', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
+
+    def test_an_exception_that_echoes_a_long_input_still_shrinks(self):
+        # held-out attack: ValueError(f'bad payload: {text!r}') on a 72 KB input; the tail cut the line's start off, so
+        # every candidate under 64 KB looked like another failure and the shrink stalled at 65,538 bytes
+        script = self.write('echo.py', 'import sys\nt = open(sys.argv[1]).read()\n'
+                                       "if 'TRIGGER' in t: raise ValueError(f'bad payload: {t!r}')\n")
+        data = ('tok ' * 750 + '\n') * 24 + 'TRIGGER\n'
+        code, out = whittle('shrink', self.write('p.txt', data), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        # TRIGGER\n, not TRIGGER: without its newline the payload is a plain word, which stays in the fingerprint
+        self.assertEqual(read(os.path.join(self.dir, 'p.whittled.txt')), b'TRIGGER\n')
+
+    def test_match_sees_a_needle_before_a_long_log(self):
+        # held-out attack: FATAL_NEEDLE, then 72 KB of log on stdout: --match saw only the tail and said "passes".
+        # 144 KB of log here, past the 128 KB read whole, so the needle is found in the first 64 KB.
+        script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
+                                       'print("FATAL_NEEDLE: corruption" if "BOOM" in d else "fine")\n'
+                                       'print("log line\\n" * 16000)\nsys.exit(1)\n')
+        code, out = whittle('shrink', self.write('in.txt', 'a\nb\nBOOM\n'), '--match', 'FATAL_NEEDLE', '--', PY,
+                            script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
 
     def test_an_earlier_answer_is_replaced_and_said(self):
         path = self.write('data.json', '{"a": 1, "b": "BOOM"}')
@@ -295,7 +347,7 @@ class ShrinkTest(CliTest):
         time.sleep(3)
         self.assertFalse(os.path.exists(mark), 'a process a run started in the background outlived the run')
 
-    def test_output_flood_reads_only_the_tail(self):
+    def test_an_error_after_a_flood_is_seen_in_bounded_time(self):
         start = time.monotonic()
         code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.py'))
         self.assertIn('2x  exit 1: RuntimeError: after the flood in explode', out)
@@ -305,6 +357,67 @@ class ShrinkTest(CliTest):
 class DiffTest(CliTest):
     def config(self, key7, key20=20):
         return ''.join(f'key{i} = {key7 if i == 7 else key20 if i == 20 else i}\n' for i in range(30))
+
+    def test_a_change_in_line_ends_only_is_shown_quoted(self):
+        # a CRLF line in an LF file was shown as '- b = 2' and '+ b = 2': two lines that read the same
+        script = self.write('cr.py', 'import sys\nif b"\\r" in open(sys.argv[1], "rb").read(): raise ValueError("CR")\n')
+        code, out = whittle('diff', self.write('good.txt', 'a = 1\nb = 2\nc = 3\n'),
+                            self.write('bad.txt', 'a = 1\nb = 2\r\nc = 3\n'), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("bad.txt:2\n    - 'b = 2\\n'\n    + 'b = 2\\r\\n'\n", out)
+        code, out = whittle('diff', self.write('good.txt', 'a = 1\nb = 2\n'), self.write('bad.txt', 'a = 1\nb = 3\n'),
+                            '--', PY, fixture('contains.py'), '{}', '3')
+        self.assertIn('    - b = 2\n    + b = 3\n', out)  # a change you can see is shown as it is, unquoted
+
+    def test_a_revision_is_read_as_committed(self):
+        # held-out attack: git archive leaves out files marked export-ignore (here the test itself: "GOOD fails the
+        # same way too") and rewrites export-subst ones; whittle reads the commit byte for byte
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(os.path.join(repo, 'tests'))
+
+        def git(*args):
+            return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid',
+                                   '-c', 'core.autocrlf=false', *args], capture_output=True, check=True)
+        for name, text in (('.gitattributes', 'tests/** export-ignore\nstamp.txt export-subst\n'),
+                           ('stamp.txt', '$Format:%H$\n'), ('lib.py', 'X = 1\n'),
+                           ('tests/check.py', 'import sys\nsys.path.insert(0, ".")\nimport lib\n'
+                                              'assert open("stamp.txt").read() == "$Format:%H$\\n", "rewritten"\n'
+                                              'assert lib.X == 1, "X changed"\n')):
+            with open(os.path.join(repo, name), 'w', newline='\n') as f:
+                f.write(text)
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-qm', 'good')
+        with open(os.path.join(repo, 'lib.py'), 'w', newline='\n') as f:
+            f.write('X = 2\n')
+        git('commit', '-qam', 'bad')
+        code, out = whittle('diff', 'HEAD~1', 'HEAD', '--', PY, 'tests/check.py', cwd=repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn('AssertionError: X changed', out)
+        self.assertIn('1 of 1 changes cause it', out)
+
+    def test_a_link_to_a_folder_is_not_entered(self):
+        # held-out attack: a junction (mklink /J, no admin needed) pointing back up made the tree walk 31 levels deep
+        # (1 of 34 changes), and two of them a tree that never ended; Python does not see a junction as a symlink
+        good, bad = os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad')
+        for folder, value in ((good, 1), (bad, 2)):
+            os.makedirs(folder)
+            with open(os.path.join(folder, 'a.py'), 'w') as f:
+                f.write(f'x = {value}\n')
+        for name in ('loop',):
+            link = os.path.join(bad, name)
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', link, bad], capture_output=True, check=True)
+            else:
+                os.symlink(bad, link)
+        self.addCleanup(lambda: [os.rmdir(os.path.join(bad, n)) if os.name == 'nt' else os.remove(os.path.join(bad, n))
+                                 for n in ('loop',)])
+        check = self.write('check.py', 'import sys\nsys.exit(1 if open("a.py").read() == "x = 2\\n" else 0)\n')
+        code, out = whittle('diff', good, bad, '--', PY, check)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 1 changes cause it', out)
 
     def test_an_empty_revision_is_an_empty_tree(self):
         # held-out attack: git writes only a header for an empty tree, and tarfile's error came out as a traceback
@@ -338,6 +451,16 @@ class DiffTest(CliTest):
                             '-c', 'pass')
         self.assertEqual(code, 1, out)
         self.assertIn('adir is a folder; diff --env compares two environment dumps', out)
+
+    def test_an_env_dump_with_no_variables_is_one_sentence(self):
+        # held-out attack: PowerShell's `set > good.env` writes an empty file (set is Set-Variable there), and whittle
+        # took it as an environment with nothing in it
+        for empty in ('', '# only a comment\n\n', 'Name  Value\n----  -----\n'):
+            code, out = whittle('diff', '--env', self.write('good.env', empty), self.write('bad.env', 'A=1\n'), '--',
+                                PY, '-c', 'pass')
+            self.assertEqual(code, 1, out)
+            self.assertIn('good.env holds no KEY=VALUE lines, so it is no environment dump', out)
+            self.assertCleanExit(out)
 
     def test_diff_two_files_finds_the_one_line(self):
         good, bad = self.write('good.toml', self.config(7)), self.write('bad.toml', self.config(-7, key20=200))
@@ -761,8 +884,12 @@ class HostileTest(CliTest):
         for argv, said in ((['--runs', '0'], '--runs must be at least 1'), (['-j', '-2'], '-j must be at least 1'),
                            (['--max-runs', '-1'], '--max-runs must be 0'), (['--timeout', 'nan'], '--timeout must be'),
                            (['--timeout', 'inf'], '--timeout must be'), (['--timeout', '0'], '--timeout must be'),
-                           (['--timeout', '1e24'], 'at most 950,400'), (['--timeout', '950401'], 'at most 950,400')):
-            code, out = whittle('check', *argv, '--', PY, '-c', 'pass')
+                           (['--timeout', '1e24'], 'at most 950,400'), (['--timeout', '950401'], 'at most 950,400'),
+                           (['--runs', '1000000000000000000000000'], 'at most 100,000'),  # never ended
+                           (['-j', '100000'], 'at most 256'),  # 100,000 processes at once on a long file
+                           (['--env'], '--env works with diff only'), (['--max-runs', '5'], 'check runs the command')):
+            # each is refused at once; 30 s, not 600: a whittle without the --runs ceiling commits ~4 GB a minute
+            code, out = whittle('check', *argv, '--', PY, '-c', 'pass', timeout=30)
             self.assertEqual(code, 2, out)
             self.assertIn(said, out)
             self.assertCleanExit(out)
@@ -791,7 +918,9 @@ class HostileTest(CliTest):
         self.assertLess(time.monotonic() - start, 25)
 
     def test_bad_match_patterns_are_one_sentence(self):
-        for pattern, said in (('[', 'is not a valid regular expression'), ('', 'needs a pattern')):
+        for pattern, said in (('[', 'is not a valid regular expression'), ('', 'needs a pattern'),
+                              ('a{5000000000}', 'is not a valid regular expression'),  # OverflowError
+                              ('(' * 2000 + ')' * 2000, 'is not a valid regular expression')):  # RecursionError
             code, out = whittle('check', '--match', pattern, '--', PY, '-c', 'pass')
             self.assertEqual(code, 2, out)
             self.assertIn(said, out)

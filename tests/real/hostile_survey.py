@@ -295,7 +295,7 @@ def build_cases():
                        'import os\nif os.environ.get("BAD_FLAG") == "yes":\n    raise ValueError("bad flag")\n')
         return ['diff', 'good.env', 'bad.env', '--env', '--', PY, s]
     cases.append(make_case('empty_env_dump', 'empty', s_empty_env_dump,
-                           expect(code=0, contains=['1 of 3 changes cause it', 'BAD_FLAG: (unset) -> yes'])))
+                           expect(code=1, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))  # refused: no KEY=VALUE
 
     def s_empty_both_env_dumps(d):
         write_file(d, 'good.env', b'')
@@ -303,7 +303,7 @@ def build_cases():
         s = write_file(d, 'chk.py', 'raise ValueError("always fails")\n')
         return ['diff', 'good.env', 'bad.env', '--env', '--', PY, s]
     cases.append(make_case('empty_both_env_dumps', 'empty', s_empty_both_env_dumps,
-                           expect(code=1, contains='GOOD fails the same way too')))
+                           expect(code=1, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))
 
     def s_empty_only_newlines(d):
         write_file(d, 'nl.txt', b'\n' * 40)
@@ -668,8 +668,8 @@ def build_cases():
     def s_opt_jobs_1000(d):
         write_file(d, 'in.txt', _lines_with_boom(25, 13))
         return ['shrink', 'in.txt', '-j', '1000', '--', PY, fixture('contains.py'), '{}', 'BOOM']
-    cases.append(make_case('opt_jobs_1000', 'options', s_opt_jobs_1000,
-                           expect(code=0, file_eq=('in.whittled.txt', b'BOOM'))))
+    cases.append(make_case('opt_jobs_1000', 'options', s_opt_jobs_1000,  # -j capped at 256 since batch B
+                           expect(code=2, contains='-j must be at least 1 and at most 256, not 1000')))
 
     cases.append(make_case('opt_timeout_0', 'options',
                            lambda d: ['check', '--timeout', '0', '--', PY, '-c', 'pass'], expect(code=2)))

@@ -201,13 +201,18 @@ class SignatureProperties(unittest.TestCase):
         for seed in range(CASES):
             rng = random.Random(seed)
             func, exc = rng.choice(('parse', 'load_row', 'main')), rng.choice(('ValueError', 'KeyError', 'OSError'))
+            shape = rng.choice(('number', 'temp name', 'phrase', 'empty'))  # a changing value keeps its shape
+            letters = 'abcdefghijklmnopqrstuvwxyz0123456789_'
 
             def output():
                 path = rng.choice(('/tmp/whittle-' + str(rng.randint(0, 99999)), 'C:\\Users\\x\\AppData\\Local\\Temp\\w'
                                    + str(rng.randint(0, 999)), '/home/u/' + rng.choice(('a', 'bb', 'proj'))))
                 return template.format(path=path, n1=rng.randint(1, 999), n2=rng.randint(1, 999), func=func, exc=exc,
-                                       # a quoted plain word ('price') names a key: another failure, so not drawn here
-                                       quoted=repr(rng.choice(('12,5', 'tmp' + str(rng.randint(0, 999)), 'a b', ''))),
+                                       # a quoted word ('price', 'tax-rate') names a key: another failure, so not
+                                       # drawn here; a temp name is Python's own: tmp + 8 random letters or digits
+                                       quoted=repr({'number': f'{rng.randint(0, 99)},{rng.randint(0, 9)}',
+                                                    'temp name': 'tmp' + ''.join(rng.choice(letters) for _ in range(8)),
+                                                    'phrase': f'a b {rng.randint(0, 9)}', 'empty': ''}[shape]),
                                        hex=hex(rng.getrandbits(48)),
                                        uuid='%08x-%04x-%04x-%04x-%012x' % tuple(rng.getrandbits(b) for b in (32, 16, 16, 16, 48)),
                                        n3=rng.randint(0, 10 ** 6))

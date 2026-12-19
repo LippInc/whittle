@@ -76,11 +76,10 @@ A test that fails only sometimes. `check` runs it and lists every way it ended (
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.10-0.13 s)
-    3x  exit 1: KeyError: 'session' in <module>  (0.16-0.24 s)
-    3x  exit 1: TimeoutError: upstream slow in <module>  (0.16-0.25 s)
-    1x  exit 1: ValueError: invalid literal for int() with base N: <str> in <module>  (0.16-0.16 s)
-[0.5 s, exit 1]
+    5x  pass  (0.05-0.11 s)
+    4x  exit 1: KeyError: 'session' in <module>  (0.12-0.17 s)
+    3x  exit 1: TimeoutError: upstream slow in <module>  (0.13-0.17 s)
+[0.4 s, exit 1]
 ```
 <!-- end check -->
 
@@ -267,13 +266,13 @@ $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
 [0.5 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
-whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: ValueError: invalid literal for int() with base N: <str> in <module> | pass
+whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.5 s, exit 1]
+[0.6 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 git says: fatal: Not a valid object name v0.1
-[0.2 s, exit 1]
+[0.3 s, exit 1]
 ```
 <!-- end bad -->
 

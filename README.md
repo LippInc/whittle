@@ -344,6 +344,6 @@ $ python3 -m unittest discover -s tests
 ...
 
 OK (skipped=2)
-[234.6 s, exit 0]
+[261.7 s, exit 0]
 ```
 <!-- end tests -->

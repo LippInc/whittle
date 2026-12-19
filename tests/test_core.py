@@ -527,12 +527,14 @@ class FormatsTest(unittest.TestCase):
         # and on Windows the whole part was read as cp1252: one failure, two fingerprints as the output's size moved
         trace = 'Traceback (most recent call last):\n  File "x.py", line 3, in load\nValueError: неверная цена в строке\n'
         found = set()
-        for pad in range(4):
-            with tempfile.TemporaryFile() as out:
-                out.write(('ж' * 70000 + 'a' * pad + '\n' + trace).encode())
-                with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):
-                    found.add(whittle.signature(whittle.ends(out)))
-        self.assertEqual(found, {'ValueError: неверная цена в строке in load'})
+        for pad in range(4):  # the last 64 KB start inside a letter or not; then the first 64 KB end inside one or not
+            for output in ('ж' * 70000 + 'a' * pad + '\n' + trace, 'a' * pad + '\nValueError: неверная цена в строке\n'
+                           + 'ж' * 70000):
+                with tempfile.TemporaryFile() as out:
+                    out.write(output.encode())
+                    with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):
+                        found.add(whittle.signature(whittle.ends(out)).replace(' in load', ''))
+        self.assertEqual(found, {'ValueError: неверная цена в строке'})
 
     def test_an_indented_log_line_is_not_a_stack_frame(self):
         # `  --- checking 3 sections ---` and `    ... done` read as lines between frames, so the line above them was

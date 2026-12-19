@@ -559,7 +559,7 @@ def fails_otherwise(target, outcomes):
 
 def differs(target):
     """How an answer that fails as the target by its fingerprint can still differ, for the NOT verified line."""
-    return 'with another whole error' if target.full is not None else 'not exactly'
+    return 'with another whole error' if getattr(target, 'full', None) is not None else 'not exactly'
 
 
 def two_errors(target, outcome):
@@ -1201,8 +1201,8 @@ def shrink(args, runner):
     target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
     replaced = ' (replacing the file that was there)' if out.exists() else ''
-    alike = same if target.full is not None else same_in_full  # the search compares signatures (exactly when there
-    while True:                                                # is no strict fingerprint); the check, strict ones too
+    alike = same if getattr(target, 'full', None) is not None else same_in_full  # the search compares signatures
+    while True:  # (exactly when there is no strict fingerprint: --match, a timeout too); the check, strict ones too
         data = search()
         searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
         ended = [fp for fp, _ in runner.repeat(attempt, data)]
@@ -1664,7 +1664,7 @@ def diff(args, runner):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
                             if in_trees and target != 'timeout' else '') + hint(runner, target))
-    alike = same if target.full is not None else same_in_full  # as in shrink
+    alike = same if getattr(target, 'full', None) is not None else same_in_full  # as in shrink
     if alike is same and any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
         print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
               'errors')

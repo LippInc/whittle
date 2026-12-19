@@ -15,9 +15,10 @@ def search_cap(runner):
     every run, the first runs and the answer's check included, so the search stops where the check still fits.
     (With the check, and a second search's run of the original, on top, --max-runs 8 made 15 runs.)"""
     args = runner.args
-    caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # a search's own (see checking)
+    caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # its own: checking
     if args.max_runs:
-        caps.append(args.max_runs - CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0))
+        checks = CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0)
+        caps.append(args.max_runs - checks)
     return min(caps, default=None)
 
 

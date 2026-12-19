@@ -25,8 +25,10 @@ from .workspace import Workspace
 
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
-MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
-ERROR_WORD = re.compile(rb'error|exception|panic|fatal|fail|abort|assert', re.I)  # as output.ERRORISH, in bytes
+# bytes of a long output's middle searched for lines that look like an error
+MIDDLE = 16 * 1024 * 1024
+# as output.ERRORISH, in bytes
+ERROR_WORD = re.compile(rb'error|exception|panic|fatal|fail|abort|assert', re.I)
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 
@@ -45,10 +47,10 @@ class Stop(Exception):
 
 
 def head_and_tail(file):
-    """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64 KB, and between
-    them the lines of the middle that look like an error (see error_lines_in). The last part holds a traceback printed
-    at the end; the first one an error printed before a long dump on the same stream, and the start of a long line (an
-    exception that echoes a big input)."""
+    """A run's stdout or stderr as text: all of it up to 128 KB, past that its first and its last 64
+    KB, and between them the lines of the middle that look like an error (see error_lines_in). The
+    last part holds a traceback printed at the end; the first one an error printed before a long
+    dump on the same stream, and the start of a long line (an exception that echoes a big input)."""
     size = os.fstat(file.fileno()).st_size
     file.seek(0)
     if size <= 2 * KEEP:
@@ -56,12 +58,14 @@ def head_and_tail(file):
     head = file.read(KEEP)
     middle = error_lines_in(file.read(min(size - 2 * KEEP, MIDDLE)))
     file.seek(size - KEEP)
-    return decoded(head, cut_after=True) + '\n...\n' + middle + decoded(file.read(), cut_before=True)
+    tail = decoded(file.read(), cut_before=True)
+    return decoded(head, cut_after=True) + '\n...\n' + middle + tail
 
 
 def error_lines_in(data):
-    """The lines of a long output's middle that look like an error (100 at most, 2,000 bytes each), each followed by
-    `...`: an error printed between a long banner and a long dump was cut out with the middle."""
+    """The lines of a long output's middle that look like an error (100 at most, 2,000 bytes each),
+    each followed by `...`: an error printed between a long banner and a long dump was cut out with
+    the middle."""
     found, end = [], 0
     for word in ERROR_WORD.finditer(data):
         if word.start() < end:
@@ -124,14 +128,17 @@ class Runner:
         self.reaping = as_program and subreaper()  # Linux, as a program only (see reap)
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
-        self.limit = None  # the runs a search may reach, under --max-runs: one with every line in its check
+        # the runs a search may reach, under --max-runs: one with every line in its check
+        self.limit = None
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once: a Ran."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
-        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays empty
-        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})
+        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays
+        # empty
+        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1',
+                   **{RUN_MARK: mark})
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
                 open(arg if feed else os.devnull, 'rb') as stdin:
             if self.closing:
@@ -213,7 +220,8 @@ class Runner:
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):
-        """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every line (Lines)."""
+        """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every
+        line (Lines)."""
         if self.source is not None:
             outcome.text = text
         return outcome

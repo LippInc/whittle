@@ -36,11 +36,15 @@ EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A
 EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
 RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
 GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
-RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at ((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)"
-                            r"(?::\d+)?:", re.M)  # a named thread or not, with its id or not, a drive or not
-RUST_BACKTRACE = re.compile(r'^stack backtrace:\s*$', re.M)  # RUST_BACKTRACE=1: numbered frames, not errors
-RUST_FRAME = re.compile(r'^\s*\d+: (\S.*)\n\s+at ((?:[A-Za-z]:)?[^\n:]+):(\d+)', re.M)  # `5: app::f` `at x.rs:30`
-RUST_RUNTIME = re.compile(r'^(?:<|enum2\$<|)(?:std|core|alloc|panic_\w+)::|^__rust|^rust_|[/\\](?:rustc|\.cargo)[/\\]')
+# a named thread or not, with its id or not, a drive or not
+RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at "
+                            r"((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
+# RUST_BACKTRACE=1: numbered frames, not errors
+RUST_BACKTRACE = re.compile(r'^stack backtrace:\s*$', re.M)
+# `5: app::f` `at x.rs:30`
+RUST_FRAME = re.compile(r'^\s*\d+: (\S.*)\n\s+at ((?:[A-Za-z]:)?[^\n:]+):(\d+)', re.M)
+RUST_RUNTIME = re.compile(r'^(?:<|enum2\$<|)(?:std|core|alloc|panic_\w+)::|^__rust|^rust_'
+                          r'|[/\\](?:rustc|\.cargo)[/\\]')  # Rust's library: a function or a path
 PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
 FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
 #   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
@@ -49,13 +53,16 @@ BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node
 #   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
-THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread .*|Task exception was never '
-                         r'retrieved|future: <Task .*)$')  # a thread's or a task's traceback, printed before the
-#   program's own: its error is part of the failure (a worker's KeyError under `RuntimeError: N workers failed`)
+# a thread's or a task's traceback, printed before the program's own: its error is part of the
+# failure (a worker's KeyError under `RuntimeError: N workers failed`)
+THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread .*'
+                         r'|Task exception was never retrieved|future: <Task .*)$')
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
-FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S*(?:::|\.py)\S*|\S+(?= \())', re.M)  # pytest's
-#   (`x.py::t`) and unittest's (`t (mod.T)`) summary lines; not `FAILED (failures=1)`, nor a script's `ERROR: Failed to`
+# pytest's (`x.py::t`) and unittest's (`t (mod.T)`) summary lines; not `FAILED (failures=1)`, nor a
+# script's `ERROR: Failed to ...`
+FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S*(?:::|\.py)\S*|\S+(?= \())',
+                         re.M)
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 SUMMARY = re.compile(
     r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)'
@@ -74,15 +81,20 @@ DIAGNOSTIC = re.compile(
 )  # gcc, clang, mypy, javac (`file:line[:col]: [fatal ]error: msg`), tsc (`file:line:col - error TS...: msg`, `file(l,c): error TS...: msg`),
 #    csc/MSBuild (`file(l,c): error CS...: msg`), rustc/cargo (`error[E0308]: msg`, plain `error: msg`), ESLint (`  2:1  error  msg`).
 #    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
-HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error):\s*$')  # ghc's
-#   `x.hs:18:27: error:` with its message on the indented lines under it
+# ghc's `x.hs:18:27: error:` with its message on the indented lines under it
+HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:'
+                    r'\s+((?:fatal )?error):\s*$')
+# a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c,
+# `failed to ...`)
 WRAPPER = re.compile(
-    r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)|(?:yarn|pnpm)\b.*\b(?:failed|ERR)'
-    r'|(?:error )?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)'
+    r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
+    r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error )?Command failed|FAILURE: Build failed'
+    r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
     r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit',
     re.I,
-)  # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c, `failed to ...`)
-PERL_AT = re.compile(r' at \S+ line \d+[.,]')  # perl's place after its message: an error, whatever its words
+)
+# perl's place after its message: an error, whatever its words
+PERL_AT = re.compile(r' at \S+ line \d+[.,]')
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
@@ -98,18 +110,26 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
-GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')  # Python's ExceptionGroup
-GROUP_MEMBER = re.compile(r'\s*\| (?! )(?!Traceback \()\S')  # `| ValueError: x`, not `|   File ...` under it
-AGGREGATE_ERRORS = re.compile(r'\s*\[errors\]: \[\s*$')  # Node's AggregateError lists its errors under this
-AGGREGATE_HEAD = re.compile(r'^\[|\]?\s*\{\s*$')  # `[AggregateError: All promises were rejected] {` around it
+# Python's ExceptionGroup
+GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
+# `| ValueError: x`, not `|   File ...` under it
+GROUP_MEMBER = re.compile(r'\s*\| (?! )(?!Traceback \()\S')
+# Node's AggregateError lists its errors under this
+AGGREGATE_ERRORS = re.compile(r'\s*\[errors\]: \[\s*$')
+# `[AggregateError: All promises were rejected] {` around it
+AGGREGATE_HEAD = re.compile(r'^\[|\]?\s*\{\s*$')
 
 
 GRIND_PREFIX = re.compile(r'(?:==|--|\*\*)\d+(?:==|--|\*\*) ?')  # valgrind's prefix: its process id
-MEMCHECK = re.compile(r'\s*(?:Invalid (?:read|write|free|size|alignment)|Conditional jump|Use of uninitiali[sz]ed'
-                      r'|Syscall param|Mismatched free|Source and destination overlap|Process terminating'
-                      r'|\S+ bytes in \S+ blocks are (?:definitely|possibly) lost)')  # memcheck's errors
-GRIND_FRAME = re.compile(r'\s+(?:at|by) 0x[0-9A-Fa-f]+: (\S+) \(([^()\s]+):(\d+)\)')  # `at 0x1: f (x.c:24)`
-RECURSION = 5  # times a frame recurs in one stack before the stack is read as a recursion (see recursing)
+# memcheck's errors
+MEMCHECK = re.compile(r'\s*(?:Invalid (?:read|write|free|size|alignment)|Conditional jump'
+                      r'|Use of uninitiali[sz]ed|Syscall param|Mismatched free'
+                      r'|Source and destination overlap|Process terminating'
+                      r'|\S+ bytes in \S+ blocks are (?:definitely|possibly) lost)')
+# `at 0x1: f (x.c:24)`
+GRIND_FRAME = re.compile(r'\s+(?:at|by) 0x[0-9A-Fa-f]+: (\S+) \(([^()\s]+):(\d+)\)')
+# times a frame recurs in one stack before the stack is read as a recursion (see recursing)
+RECURSION = 5
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
 LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
@@ -238,10 +258,10 @@ def extract_frames(text, inputs=None):
 
 
 def recursing(frames):
-    """A stack cut deep inside a recursion (a frame RECURSION times or more, the frames recurring that often half the
-    stack or more): the stack from its recursing frame on, the same however deep the cut fell (Java's StackOverflowError
-    ends in HashMap.getNode one run, in the recursing method the next); of frames recurring together, the first by name.
-    None when there is none."""
+    """A stack cut deep inside a recursion (a frame RECURSION times or more, the frames recurring
+    that often half the stack or more): the stack from its recursing frame on, the same however deep
+    the cut fell (Java's StackOverflowError ends in HashMap.getNode one run, in the recursing method
+    the next); of frames recurring together, the first by name. None when there is none."""
     counts = collections.Counter(frames)
     most = counts.most_common(1)[0][1]
     loop = [frame for frame, count in counts.items() if 2 * count >= most]
@@ -269,7 +289,8 @@ def single_failure(text, inputs=None):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
-    if trace:  # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
+    # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
+    if trace:
         text, trace = text[:trace.start()], text[trace.end():]
     lines = text.split('\n')
     grind = memcheck(lines, inputs)
@@ -292,7 +313,8 @@ def single_failure(text, inputs=None):
             else:
                 chain = [exc]
     said, causes = (aggregate(lines) or chain[0]), chain[1:]
-    place = panic_place(text, trace, inputs) if panic and inputs is not None else []  # where a Rust panic happened
+    # where a Rust panic happened
+    place = panic_place(text, trace, inputs) if panic and inputs is not None else []
     if said or frames or tests:
         return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
@@ -302,30 +324,33 @@ def single_failure(text, inputs=None):
             return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')
         header = HEADER.match(line)
         if header and notes(lines[i + 1:]):  # the first error, though its message is under it
-            return Failure([f'{header[1]}: ' + ' '.join(notes(lines[i + 1:]))], [], [], [], 'diagnostic')
+            said = [f'{header[1]}: ' + ' '.join(notes(lines[i + 1:]))]
+            return Failure(said, [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
 
 
 def memcheck(lines, inputs):
-    """Valgrind's report, under its run-varying `==PID==` prefix: its first error (`Invalid read of size 4`,
-    `Conditional jump or move depends on uninitialised value(s)`, `Invalid free()`) in its innermost frame that has
-    a place (`get_cell (prog.c:24)`; the place kept outside the input), as a Failure; None for other output."""
+    """Valgrind's report, under its run-varying `==PID==` prefix: its first error (`Invalid read of
+    size 4`, `Conditional jump or move depends on uninitialised value(s)`, `Invalid free()`) in its
+    innermost frame that has a place (`get_cell (prog.c:24)`; the place kept outside the input), as
+    a Failure; None for other output."""
     plain = [GRIND_PREFIX.sub('', line, 1) for line in lines if GRIND_PREFIX.match(line)]
     for i, line in enumerate(plain):
         if MEMCHECK.match(line):
             under = [GRIND_FRAME.match(frame) for frame in plain[i + 1:i + 30]]
             places = [frame.groups() for frame in under if frame]
-            frames = [f'{func} ({base_of(path)}:{number})' if inputs and not inputs.is_input(path) else func
+            frames = [f'{func} ({base_of(path)}:{number})'
+                      if inputs and not inputs.is_input(path) else func
                       for func, path, number in places[:1]]
             return Failure([line.strip()], [], frames, [], 'exception')
     return None
 
 
 def panic_place(text, trace, inputs):
-    """Where a Rust panic happened, when that is in the program (not the input): [`file:line`], else []. The
-    panic's own place, unless it is in Rust's library (std, core, a crate under .cargo): then the program's
-    innermost frame of its backtrace (`trace`), if it was printed."""
+    """Where a Rust panic happened, when that is in the program (not the input): [`file:line`], else
+    []. The panic's own place, unless it is in Rust's library (std, core, a crate under .cargo):
+    then the program's innermost frame of its backtrace (`trace`), if it was printed."""
     panics = RUST_PANIC_LOC.findall(text)
     places = [(path, line) for path, line in panics[-1:] if not RUST_RUNTIME.search(path)]
     if not places and trace:
@@ -335,14 +360,16 @@ def panic_place(text, trace, inputs):
 
 
 def aggregate(lines):
-    """An error made of others, as one statement: its own line, then the first line of each inner error, each
-    once, in order of their masked text, so an answer that loses one or gains one fails another way (keeping 1 of 3
-    was "verified"): Python's ExceptionGroup (`+-+---- 1 ----`, nested groups too) and Node's AggregateError
-    (`[errors]: [`). None when there is none."""
+    """An error made of others, as one statement: its own line, then the first line of each inner
+    error, each once, in order of their masked text, so an answer that loses one or gains one fails
+    another way (keeping 1 of 3 was "verified"): Python's ExceptionGroup (`+-+---- 1 ----`, nested
+    groups too) and Node's AggregateError (`[errors]: [`). None when there is none."""
     inner = []
     for i, line in enumerate(lines):
-        if GROUP.match(line):  # each `| Name: message` at the margin of its block; frames are indented under it
-            inner = [line.split('|', 1)[1].strip() for line in lines[i + 1:] if GROUP_MEMBER.match(line)]
+        # each `| Name: message` at the margin of its block; frames are indented under it
+        if GROUP.match(line):
+            inner = [line.split('|', 1)[1].strip() for line in lines[i + 1:]
+                     if GROUP_MEMBER.match(line)]
             inner = [line for line in inner if not CHAINED.match(line)]
             break
         if AGGREGATE_ERRORS.match(line):
@@ -434,7 +461,8 @@ def python_chain(lines):
         linked = False
     if not chains:
         return []
-    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]  # a thread's error is a cause
+    # a thread's error is a cause
+    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]
 
 
 def after_message(line):
@@ -536,9 +564,12 @@ def error_lines(lines):
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
-    real = [i for i in telling if not WRAPPER.search(lines[i])]  # a driver's line over the errors is none: the
-    if len(real) < len(telling):  # first of them is the error (perl -c: `Global symbol ... at x.pl line 21.`)
-        real = sorted(real + [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])])[:1]
+    # a driver's line over the errors is none: the first of them is the error (perl -c: `Global
+    # symbol ... at x.pl line 21.`)
+    real = [i for i in telling if not WRAPPER.search(lines[i])]
+    if len(real) < len(telling):
+        perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
+        real = sorted(real + perl)[:1]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (real or telling or erring or located or written)[-1]
     kind = 'line' if (telling or located) else 'summary' if erring else 'last'

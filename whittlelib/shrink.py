@@ -71,24 +71,29 @@ def shrink(args, runner):
         return data
 
     def check(data, strict):
-        """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here). An answer that
-        fails as the target only under the original's name (javac, rustc) is saved under it instead; one that fails
-        by its signature but not on every run of the saved file is run once more as a candidate (when the search did
-        not compare whole errors: not `strict`)."""
+        """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here).
+        An answer that fails as the target only under the original's name (javac, rustc) is saved
+        under it instead; one that fails by its signature but not on every run of the saved file is
+        run once more as a candidate (when the search did not compare whole errors: not
+        `strict`)."""
         if not saved.save(data):
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
         ended = saved.run(runner, data)
-        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs or not has_room(runner, 1):
-            return ended, True  # each run past the check's own must fit under --max-runs too
+        # each run past the check's own must fit under --max-runs too
+        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
+                or not has_room(runner, 1):
+            return ended, True
         probe = attempt(data).outcome
         if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
             if not has_room(runner, args.runs) or not saved.move_to_original_name(data):
                 return ended, True
             runner.inputs.add_path(saved.path)
             return saved.run(runner, data), True
-        if not strict and same(target, probe) and not all(same(target, outcome) for outcome in ended) \
+        if not strict and same(target, probe) \
+                and not all(same(target, outcome) for outcome in ended) \
                 and has_room(runner, args.runs - 1):
-            ended = [probe] + [outcome for outcome, _ in runner.map(lambda _: attempt(data), range(args.runs - 1))]
+            more = runner.map(lambda _: attempt(data), range(args.runs - 1))
+            ended = [probe] + [outcome for outcome, _ in more]
         return ended, False
 
     runner.source = Source(decoded(original))
@@ -122,7 +127,8 @@ def verdict(checked, runner):
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
     if checked.new:
-        return f'NOT verified: the answer fails as the target in {runs}/{runs} runs, but it {checked.new}'
+        return (f'NOT verified: the answer fails as the target in {runs}/{runs} runs, but it '
+                f'{checked.new}')
     if checked.other is not None:
         return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
                 f'{checked.how_it_differs()}')

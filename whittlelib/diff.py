@@ -63,7 +63,8 @@ def diff(args, runner):
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
           f'{compared_by(target)})')
     if target.lines is not None:  # what GOOD prints is no new failure either
-        target.lines.add([outcome.text for outcome in clean if outcome.text is not None], original=False)
+        target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
+                         original=False)
     if any(same_in_full(target, outcome) for outcome in clean):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'

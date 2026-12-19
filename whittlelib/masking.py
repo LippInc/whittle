@@ -183,7 +183,8 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
     text = PATH.sub('<path>', text)
     if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
         text, echoes = copies(text, slot, iter(quoted), source, budget)
-    text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)  # `numbers`: kept as they are
+    # `numbers`: kept as they are
+    text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)
     if kept:
         it = iter(kept)
         text = re.sub(tag, lambda _: next(it), text)

@@ -570,6 +570,16 @@ class FormatShrinkTest(CliTest):
         self.assertNotIn('an empty input fails the same way', out)
         self.assertEqual(answer, b'alpha_' + b'k' * 40 + b'=')  # it fails on beta only while alpha is there
 
+    def test_an_unquoted_echo_of_the_input_is_not_searched_again(self):
+        # the signature keeps 120 characters of a message, the strict fingerprint all of it; the words the message
+        # copies from the input read <in> there, so an answer near 120 bytes matches in full too
+        script = self.write('echo.py', "import sys\nt = open(sys.argv[1]).read()\n"
+                                       "if 'BAD' in t: raise ValueError('bad input: ' + t)\n")
+        code, out, answer = self.shrink('in.txt', 'a' * 125 + 'BAD' + 'b' * 20, PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('another whole error', out)
+        self.assertLess(len(answer), 120)
+
     def test_a_whole_error_that_changes_between_runs_is_not_compared(self):
         # a random token of 54 characters in the message: <str> in the signature, kept whole in the strict fingerprint,
         # which then matches no other run; the first runs show it, and only the signature is compared

@@ -95,6 +95,8 @@ KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: [^\W\d][\w.-]*)*')  # a key or short
 STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
                     re.I)  # `exit status 99`
 #   names a failure (a crash, not a usage error) where other numbers are sizes, counts or places: it is kept
+WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
+COPIED_RUN = re.compile(r'<in>(?:[^\w<>]*<in>)+')  # words copied from the input one after another: one copy
 KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
@@ -131,7 +133,9 @@ def mask(text, source=None):
     A status (`exit status 99`) keeps its number: a crash and a usage error differ only there.
 
     With `source`, the text of the input, the mask is the strict one of the final check: a quoted value reads <in>
-    only when it was copied from the input (it shrinks with the input); any other quoted text stays, of any length."""
+    only when it was copied from the input (it shrinks with the input); any other quoted text stays, of any length.
+    A word copied from the input reads <in> too, and so does a run of such words: a message that repeats a long
+    input unquoted differed in full between the original and every answer, and the second search found nothing."""
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     kept, tag = [], '<\x00>'
@@ -151,6 +155,9 @@ def mask(text, source=None):
 
     text = KEEPABLE.sub(keep, text)
     text = PATH.sub('<path>', text)
+    if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
+        text = WORD.sub(lambda m: '<in>' if not m[0].isdigit() and copied(m[0], source) else m[0], text)
+        text = COPIED_RUN.sub('<in>', text)
     text = NUMBER.sub(lambda m: m[1] or 'N', text)
     if kept:
         it = iter(kept)

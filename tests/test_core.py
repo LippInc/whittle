@@ -554,6 +554,10 @@ class StrictTest(unittest.TestCase):
         self.assertEqual(whittle.strict("ValueError: no 'GOOD' in C:\\t\\x.txt at 12:30\n", 'BAD'),
                          "ValueError: no 'GOOD' in <path> at N:N")  # not copied: stays; paths and numbers do not
         self.assertEqual(whittle.strict('error: exit status 99\n', ''), 'error: exit status 99')
+        words = 'hello ' * 20 + 'BAD world'
+        self.assertEqual(whittle.strict(f'ValueError: bad input: {words} (line 3)\n', words),
+                         'ValueError: bad input: <in> (line N)')  # unquoted, word by word: one copy
+        self.assertEqual(whittle.strict('ValueError: bad input: BAD (line 1)\n', words), 'ValueError: bad input: <in> (line N)')
 
     def test_same_lets_a_long_quoted_value_shrink(self):
         # an echo of 41 characters or more read <str>, of 40 or fewer a key: the shrink stopped at 41 bytes

@@ -763,11 +763,17 @@ def each(units):
     return [([unit], True) for unit in units]
 
 
-def slow(runner, target):
-    """A hint for an answer that may only show a --timeout too short for the program, else ''."""
-    if target != 'timeout':
-        return ''
-    return f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
+def hint(runner, target):
+    """For a failure that does not depend on the input, what may cause it in how whittle was called, else '': a
+    --timeout too short for the program, or a `{}` inside a word (code such as `d={}`) taken for the input's place."""
+    text = ''
+    if target == 'timeout':
+        text += f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
+    inside = [word for word in runner.cmd if '{}' in word and word != '{}']
+    if inside:
+        text += (f"\n`{{}}` inside {cut(inside[0], 40)!r} was replaced by the input's path too: if that is code, "
+                 'not a path, put the code in a file')
+    return text
 
 
 def trust(runner, args, what, attempt, candidate):
@@ -1020,7 +1026,7 @@ def shrink(args, runner):
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
              '(`whittle check` shows how often) or depends on something outside the input'))
     if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
-        print('an empty input fails the same way, so this failure does not depend on the input' + slow(runner, target))
+        print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
     if len(data) <= 400 or save_error:  # never lose the answer when saving failed
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
     if save_error:
@@ -1458,7 +1464,7 @@ def diff(args, runner):
         in_trees = not args.env and not single
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
-                            if in_trees and target != 'timeout' else '') + slow(runner, target))
+                            if in_trees and target != 'timeout' else '') + hint(runner, target))
     alike = same  # the search compares signatures; the check of its answer compares strict fingerprints too
     if any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
         print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '

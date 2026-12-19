@@ -1210,6 +1210,19 @@ class HostileTest(CliTest):
         self.assertIn('an empty input fails the same way', out)
         self.assertIn('raise --timeout', out)
 
+    def test_braces_inside_code_are_named_when_the_input_does_not_matter(self):
+        # `{}` is the input's place even inside a word, so `d={}` in a -c script becomes a path and a SyntaxError
+        # that no input changes: the answer is empty, and whittle names the word it replaced in
+        path = self.write('x.txt', 'a\nBAD\nb\n')
+        code, out = whittle('shrink', path, '--', PY, '-c',
+                            "import sys; d={}; assert 'BAD' not in open(sys.argv[1]).read()", '{}')
+        self.assertIn('an empty input fails the same way', out)
+        self.assertIn("replaced by the input's path too", out)
+        self.assertIn('import sys; d={}', out)
+        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)', '{}')
+        self.assertIn('an empty input fails the same way', out)
+        self.assertNotIn("replaced by the input's path too", out)  # `{}` alone is the input's place: nothing to name
+
     def test_a_device_or_an_empty_name_is_one_sentence(self):
         # a device (CON or NUL on Windows, /dev/null elsewhere) would be read forever (CON hung): refused before a run
         for argv, said in ((['shrink', os.devnull], 'is not a regular file'), (['shrink', ''], 'the file name is empty'),

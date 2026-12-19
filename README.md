@@ -302,8 +302,8 @@ $ python3 tests/real/hostile_survey.py
   twice), or whose messages differ only in text copied from the input, are one failure; `--match` pins one. A message
   repeating the input unquoted changes as it shrinks: only its first 120 characters count, so the answer stops near
   that size.
-- A quoted key stays in the fingerprint (digits included), so one changing between runs looks flaky; `--match` pins
-  it.
+- Quoted text of 40 characters or fewer is a key and stays (digits included): one changing between runs looks flaky
+  (`--match` pins it); an error quoting that much of the input keeps it whole.
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
 - Binary files change only as a whole.
@@ -319,14 +319,14 @@ $ python3 tests/real/hostile_survey.py
   differently; `target:` shows this first.
 - A git revision is read as the folder whittle runs in: run it from the repository's top to diff all of it.
 - Each indentation level is a round; files nested hundreds of levels deep cost a run or more per level.
-- An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
-  token in the last round; `--max-runs` caps it.
+- An input that will not shrink (a minified line, a checksummed file) costs about four runs per token in the last
+  round; `--max-runs` caps it.
 - On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs, and a work
   folder it holds open stays.
-- Under `--max-runs`, `-j` can change how far the search gets: a round's parallel runs count even when an earlier
-  one already won.
+- Under `--max-runs`, `-j` changes how far the search gets: a round's parallel runs all count.
 - A `KEY=VALUE` dump breaks a value at its newlines; dump such an environment with `env -0`.
-- `{}` is replaced inside every word after `--`: a `python3 -c` script holding `{}` breaks; put it in a file.
+- `{}` is replaced inside every word after `--`: a `python3 -c` script holding `{}` breaks (whittle names the word);
+  put it in a file.
 - A second search (whole errors differ) can cost as many runs as the first.
 
 ## How AI tools were used

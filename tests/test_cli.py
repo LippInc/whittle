@@ -513,13 +513,13 @@ class ShrinkTest(CliTest):
         # round 3 (L1): Linux: a run's `setsid x &` and a double-fork daemon are outside its process group, and 26 of
         # 26 outlived the search; Windows: a run's `cmd /c start /b` child outlived its run (taskkill ran only on a
         # run that hung, and found no tree once the parent had ended). The first run starts a child that writes its
-        # mark 1 s later and ends at once; the second run takes 2 s, so a child that outlives its run writes the mark
-        # while whittle still runs (at whittle's end a job is closed anyway)
-        later = 'import pathlib, sys, time; time.sleep(1); pathlib.Path(sys.argv[1]).write_text("x")'
+        # mark 0.6 s later and ends at once; the second run takes 1.2 s, so a child that outlives its run writes the
+        # mark while whittle still runs (at whittle's end a job is closed anyway). The cases run side by side.
+        later = 'import pathlib, sys, time; time.sleep(0.6); pathlib.Path(sys.argv[1]).write_text("x")'
         starter = self.write('starter.py', (
             'import os, subprocess, sys, time\ncount = sys.argv[1] + ".n"\n'
             'n = int(open(count).read()) + 1 if os.path.exists(count) else 1\nopen(count, "w").write(str(n))\n'
-            'if n > 1:\n    time.sleep(2)\n    sys.exit()\n'
+            'if n > 1:\n    time.sleep(1.2)\n    sys.exit()\n'
             f'later = [sys.executable, "-c", {later!r}, sys.argv[1]]\n'
             'if sys.argv[2] == "start":\n    subprocess.Popen(["cmd", "/c", "start", "/b"] + later)\n'
             'elif sys.argv[2] == "setsid":\n    subprocess.Popen(later, start_new_session=True)\n'
@@ -529,10 +529,12 @@ class ShrinkTest(CliTest):
             '        if os.fork() == 0:\n            os.execv(later[0], later)\n        os._exit(0)\n'))
         hows = ['start'] if os.name == 'nt' else ['setsid', 'daemon', 'bare']
         marks = [os.path.join(self.dir, f'mark-{how}') for how in hows]
-        for how, mark in zip(hows, marks):
-            code, out = whittle('check', '--runs', '2', '-j', '1', '--', PY, starter, mark, how)
-            self.assertEqual(code, 0, out)
-        time.sleep(1.5)
+        procs = [subprocess.Popen([PY, WHITTLE, 'check', '--runs', '2', '-j', '1', '--', PY, starter, mark, how],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for how, mark in zip(hows, marks)]
+        for proc in procs:
+            out = proc.communicate(timeout=120)[0].decode('utf-8', 'replace')
+            self.assertEqual(proc.returncode, 0, out)
+        time.sleep(0.8)
         self.assertEqual([mark for mark in marks if os.path.exists(mark)], [], 'a process a run left outlived the run')
 
     @unittest.skipIf(os.name == 'nt', 'Windows cannot send SIGTERM or SIGHUP (TerminateProcess is not a signal)')
@@ -543,22 +545,28 @@ class ShrinkTest(CliTest):
                                      'open(sys.argv[2], "a").write(f"{os.getpid()}\\n")\n'
                                      'if "BOOM" in open(sys.argv[1]).read():\n    time.sleep(600)\nsys.exit(1)\n')
         path = self.write('in.txt', ''.join(f'line {i}\n' for i in range(200)) + 'BOOM\n')
-        for number, name in ((signal.SIGTERM, 'SIGTERM'), (signal.SIGHUP, 'SIGHUP')):
+        cases = []
+        for number, name in ((signal.SIGTERM, 'SIGTERM'), (signal.SIGHUP, 'SIGHUP')):  # side by side
             temp, env = os.path.join(self.dir, f'temp-{name}'), dict(os.environ, TMPDIR=os.path.join(self.dir, f'temp-{name}'))
             pids = os.path.join(self.dir, f'pids-{name}')
             os.makedirs(temp)
-            proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '-j', '2', '--', PY, hang, '{}', pids], env=env,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            cases.append((number, temp, pids, subprocess.Popen(
+                [PY, WHITTLE, 'shrink', path, '-j', '2', '--', PY, hang, '{}', pids], env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, start_new_session=True)))
+        for number, temp, pids, proc in cases:
             deadline = time.monotonic() + 30
             while not (os.path.exists(pids) and len(read(pids).split()) >= 2) and time.monotonic() < deadline:
                 time.sleep(0.1)
-            time.sleep(0.5)
+        time.sleep(0.5)
+        for number, temp, pids, proc in cases:
             proc.send_signal(number)
+        for number, temp, pids, proc in cases:
             out = proc.communicate(timeout=30)[0].decode('utf-8', 'replace')
             self.assertEqual(proc.returncode, 128 + number, out)
             self.assertNotIn('Traceback', out)
-            time.sleep(0.5)
-            self.assertEqual(os.listdir(temp), [], out)
+        time.sleep(0.5)
+        for number, temp, pids, proc in cases:
+            self.assertEqual(os.listdir(temp), [], number)
             self.assertFalse([pid for pid in read(pids).split() if alive(int(pid))], 'a run outlived whittle')
 
     @unittest.skipIf(os.name == 'nt', 'a closed stdout (`>&-`) is a POSIX shell thing')

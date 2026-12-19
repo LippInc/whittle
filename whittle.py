@@ -69,11 +69,14 @@ READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files 
 #               68 s this way, as antivirus scans every file on its first read
 CLOSER = re.compile(rb'[)\]}][)\]},;]*')  # a line of closers alone (`}`, `},`, `});`): it ends a block
 DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
-VOLATILE = [  # what mask() blanks out, in this order
+QUOTED = re.compile(r"\B(?:'[^'\n]*'|\"[^\"\n]*\")\B")  # a quote next to a letter (can't) starts no value
+KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: [^\W\d][\w.-]*)*')  # a key or short phrase kept in the fingerprint
+VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
-    (r'\B(\'(?![A-Za-z_][\w.-]*\')[^\'\n]*\'|"(?![A-Za-z_][\w.-]*")[^"\n]*")\B', '<str>'),  # a quoted word stays
+]
+VOLATILE_REST = [  # blanked out after kept quoted text is set aside (so its digits stay)
     (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'),
     (r'\d+', 'N'),
 ]
@@ -86,13 +89,32 @@ class Stop(Exception):
 def mask(text):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
-    A quoted word stays (a letter or _, then letters, digits, _ . -: a key, a name, a type, a module): `KeyError:
-    'price'` and `KeyError: 'name'` are two bugs, and shrinking drifted from the first to the second while both read
-    `KeyError: <str>`; letters and _ alone still let 'tax-rate' drift to 'unit-price'. Its digits are masked like any
-    other, so tmp123 and tmp456 stay one name, and Python's own temp names (tmp + 8 random characters)
-    are masked as such."""
-    for pattern, placeholder in VOLATILE:
+    A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
+    to 'šokk') or _, then letters, digits, _ . - — separated by single spaces: a key, a name, a type, a module): `KeyError: 'price'` and `KeyError: 'name'`
+    are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _
+    alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside
+    quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own
+    temp names (tmp + 8 random characters) are masked as <tmp> first."""
+    for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
+    kept, tag = [], '<\x00>'
+    while tag in text:
+        tag = tag[:-1] + '\x00>'
+
+    def quote(match):
+        word = match.group(0)
+        inner = word[1:-1]
+        if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):
+            kept.append(word)
+            return tag
+        return '<str>'
+
+    text = QUOTED.sub(quote, text)
+    for pattern, placeholder in VOLATILE_REST:
+        text = re.sub(pattern, placeholder, text, flags=re.I)
+    if kept:
+        it = iter(kept)
+        text = re.sub(tag, lambda _: next(it), text)
     return text
 
 

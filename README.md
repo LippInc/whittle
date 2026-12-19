@@ -156,7 +156,7 @@ Input", 2002), with a thin layer per mode:
    rest (three times as long, plus a second).
 2. **Name the failure.** A run's fingerprint is how it ended (exit code, signal or timeout) plus what survives any
    change to the input: the exception, its message, the innermost function, the names of failed tests. Paths,
-   numbers, quoted values (not a single word: a key, a name), addresses and times are masked. A candidate counts
+   numbers, quoted values (not a key or short name), addresses and times are masked. A candidate counts
    only if it fails with the *same* fingerprint.
 3. **Search.** The units (blocks, lines, tokens, changes, variables) are split into chunks; each chunk alone, then
    everything but each chunk, is tried. A candidate that still fails the same way becomes the new set; when none
@@ -235,7 +235,7 @@ Input", 2002), with a thin layer per mode:
 | a flaky failure | refuses; `check` lists every outcome; an answer that does not fail again is NOT verified (exit 1) | `test_flaky_input_is_refused`, `test_check_lists_every_outcome`, `test_an_answer_that_does_not_fail_again_is_not_verified` |
 | GOOD equal to BAD, or GOOD failing the same way | refuses: the difference is not the cause | `test_good_equal_to_bad`, `test_good_fails_too` |
 | two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
-| one exception for two keys (`KeyError: 'name'`, `'tax-rate'`) | two failures: a quoted word stays in the fingerprint | `test_a_different_key_is_a_different_failure`, `test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too` |
+| one exception for two keys (`KeyError: 'name'`, `'col1'`, `'first name'`, `'žanr'`) | two failures: a quoted key stays, digits and spaces included | `test_a_different_key_is_a_different_failure`, `test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too`, `test_keys_differing_only_in_digits_are_different_failures`, `test_keys_with_spaces_are_different_failures`, `test_mask_keeps_keys_in_any_script` |
 | paths, numbers, ids or times that change between runs; colour codes | the same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure`, `test_colour_codes_are_not_part_of_it` |
 | another message, innermost function, failed test or exception it was raised from | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause` |
 | C with `{` on its own line; a JSON array of unindented items | the `{` joins the line before it; an item ends at its own closer | `test_a_brace_on_its_own_line_goes_with_its_header`, `test_an_item_ends_at_its_own_closer` |
@@ -295,11 +295,11 @@ $ python3 tests/real/hostile_survey.py
 - A flaky failure is detected (`check`, the trust step), not fixed; `--match` pins one outcome. A failure that
   comes 1 time in 10 passes 3 trust runs most of the time: raise `--runs` for those.
 - Two bugs with the same exception, masked message and innermost function (`IndexError: list index out of range`
-  twice, or a `KeyError` on two keys with spaces) are one failure to whittle; `--match` on what tells them apart
-  pins one. A message that repeats the input unquoted changes as it shrinks: only its first 120 characters count, so
-  the answer stops near that size.
-- A quoted word stays in the fingerprint, so a name whose letters change from run to run looks flaky;
-  `--match` pins it.
+  twice, or a `KeyError` on two keys past 40 characters or with punctuation) are one failure to whittle; `--match`
+  pins one. A message repeating the input unquoted changes as it shrinks: only its first 120 characters count, so the
+  answer stops near that size.
+- A quoted key stays in the fingerprint (digits included), so one changing between runs looks flaky; `--match` pins
+  it.
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole.

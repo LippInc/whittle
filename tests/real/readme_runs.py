@@ -41,9 +41,9 @@ KEEP = {'tests': 3, 'pytest': '$ python whittle.py', 'survey': 1}  # README show
 # that starts with this text (unittest prints a dot per test; the pytest script prints a clone, a bisect and two runs)
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
 FACTS = {'300', '2002', '2026', '3.9', '3.10', '3.12', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0',
-         '10', '20', '64', '100', '50,000', '130', '16', '11', '5', '100,000', '256', '120'}  # not results: the line limit, the paper's year,
+         '10', '20', '40', '64', '100', '50,000', '130', '16', '11', '5', '100,000', '256', '120'}  # not results: the line limit, the paper's year,
 # the oldest Python, the default --runs, issue numbers, git's rename rule; the edge-case table's test sizes (10 units,
-# a 20 MB file, the survey's 50,000 files), the 64 KB output tail, the 100 % a test asserts, 130, the exit code after
+# a 20 MB file, the survey's 50,000 files), the 40-character cap on kept quoted keys, the 64 KB output tail, the 100 % a test asserts, 130, the exit code after
 # Ctrl-C; 16, the word length past which bytes are tried (and UTF-16); 11 days, the --timeout cap; PowerShell 5;
 # 100,000, the --runs cap; 256, the -j cap; 120, the characters of an unquoted message that count
 NUMBER = re.compile(r'(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?(?![\w])')

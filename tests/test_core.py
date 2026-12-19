@@ -277,10 +277,37 @@ class SignatureTest(unittest.TestCase):
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
-        self.assertEqual(whittle.mask("can't read 'x 1' or \"y z\""), "can't read <str> or <str>")  # an apostrophe opens nothing
-        self.assertEqual(whittle.mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'priceN'")
+        self.assertEqual(whittle.mask("can't read 'x 1' or \"y 2\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("it's 1 thing' now"), "it's N thing' now")  # nor with a stray quote after it
+        self.assertEqual(whittle.mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'price2'")  # digits stay: 'col1' drifted to 'col2'
         self.assertEqual(whittle.mask("['git', '-C']"), "['git', <str>]")
         self.assertEqual(whittle.mask("KeyError: 'price' in 'tmpxu30sxln'"), "KeyError: 'price' in <str>")  # a word stays
+
+    def test_mask_keeps_digits_in_quoted_words(self):
+        self.assertEqual(whittle.mask("KeyError: 'col1'"), "KeyError: 'col1'")
+        self.assertNotEqual(whittle.mask("KeyError: 'col1'"), whittle.mask("KeyError: 'col2'"))
+        self.assertNotEqual(whittle.mask('KeyError: "col1"'), whittle.mask('KeyError: "col2"'))
+        self.assertEqual(whittle.mask("KeyError: 'col1' at line 42"), "KeyError: 'col1' at line N")
+        self.assertEqual(whittle.mask("tmpxu30sxln"), '<tmp>')
+        self.assertEqual(whittle.mask("KeyError: 'tmpxu30sxln'"), 'KeyError: <str>')
+
+    def test_mask_keeps_keys_in_any_script(self):
+        # held-out attacker 6: KeyError 'žanr' and 'šokk' both read <str>, and the shrink drifted to the other key
+        for a, b in (('žanr', 'šokk'), ('цена', 'имя'), ('価格', '名前')):
+            self.assertEqual(whittle.mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
+            self.assertNotEqual(whittle.mask(f"KeyError: '{a}'"), whittle.mask(f"KeyError: '{b}'"))
+        self.assertEqual(whittle.mask("KeyError: '9lives'"), 'KeyError: <str>')  # a digit first is a value, not a key
+
+    def test_mask_keeps_short_spaced_quoted_keys(self):
+        self.assertEqual(whittle.mask("KeyError: 'first name'"), "KeyError: 'first name'")
+        self.assertNotEqual(whittle.mask("KeyError: 'first name'"), whittle.mask("KeyError: 'last name'"))
+        self.assertNotEqual(whittle.mask('KeyError: "first name"'), whittle.mask('KeyError: "last name"'))
+        self.assertEqual(whittle.mask("KeyError: 'user-name' 'db.host'"), "KeyError: 'user-name' 'db.host'")
+        self.assertEqual(whittle.mask("ValueError: 'this quoted sentence is definitely longer than forty characters'"),
+                         'ValueError: <str>')
+        self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 19}'"), f"KeyError: '{'a' * 20} {'b' * 19}'")
+        self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
+        self.assertEqual(whittle.mask("KeyError: 'first  name' 'x 1' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
 
 
 class FingerprintTest(unittest.TestCase):

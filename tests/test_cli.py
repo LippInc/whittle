@@ -124,6 +124,32 @@ class ShrinkTest(CliTest):
             done = subprocess.run([PY, script, os.path.join(self.dir, 'inv.whittled.json')], capture_output=True)
             self.assertIn(f"KeyError: '{rate}'", done.stderr.decode(), out)  # the answer still lacks the rate
 
+    def test_keys_differing_only_in_digits_are_different_failures(self):
+        # 'col1' and 'col2' both became 'colN' when digits inside kept quotes were masked, drifting to BUG_2
+        path = self.write('keys.txt', 'BUG_1\nBUG_2\n')
+        script = self.write('key_prog.py', 'import sys\nt = open(sys.argv[1]).read()\n'
+                                           "if 'BUG_1' in t and 'BUG_2' in t: {}['col1']\n"
+                                           "elif 'BUG_2' in t: {}['col2']\n")
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'col1'", out)
+        self.assertEqual(read(os.path.join(self.dir, 'keys.whittled.txt')), b'BUG_1BUG_2')
+        done = subprocess.run([PY, script, os.path.join(self.dir, 'keys.whittled.txt')], capture_output=True)
+        self.assertIn("KeyError: 'col1'", done.stderr.decode(), out)
+
+    def test_keys_with_spaces_are_different_failures(self):
+        # quoted keys with a space ('first name', 'last name') both became <str>, drifting to BUG_2
+        path = self.write('keys.txt', 'BUG_1\nBUG_2\n')
+        script = self.write('key_prog.py', 'import sys\nt = open(sys.argv[1]).read()\n'
+                                           "if 'BUG_1' in t and 'BUG_2' in t: {}['first name']\n"
+                                           "elif 'BUG_2' in t: {}['last name']\n")
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'first name'", out)
+        self.assertEqual(read(os.path.join(self.dir, 'keys.whittled.txt')), b'BUG_1BUG_2')
+        done = subprocess.run([PY, script, os.path.join(self.dir, 'keys.whittled.txt')], capture_output=True)
+        self.assertIn("KeyError: 'first name'", done.stderr.decode(), out)
+
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
         minified = self.write('prices.min.json', 'a real minified file, which whittle must never overwrite')

@@ -1334,7 +1334,7 @@ class StageTest(unittest.TestCase):
         # round 3 (L4): Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
         # in place within the step in which whittle wrote it left time, size and change time as they were, and 6 runs
         # in 15 saw the rewritten file. A clock that does not move is played here by handing back the old stamps.
-        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n', 'other.txt': b'x\n'})
+        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
         path = os.path.join(folder, 'cfg.txt')
         walk = getattr(whittle, 'survey', None) or whittle.file_stamps
         frozen = walk(folder)
@@ -1344,7 +1344,7 @@ class StageTest(unittest.TestCase):
         def same_clock(at):
             return frozen
         with mock.patch.object(whittle, walk.__name__, same_clock):
-            whittle.stage(self.runner, {'cfg.txt': b'one\n', 'other.txt': b'x\n'})
+            whittle.stage(self.runner, {'cfg.txt': b'one\n'})
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 

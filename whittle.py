@@ -1105,7 +1105,8 @@ def writable_then_retry(func, path, _):
         else:
             parent = os.path.dirname(path) or '.'
             os.chmod(parent, stat.S_IMODE(os.stat(parent).st_mode) | stat.S_IRWXU)
-        func(path)
+        if func in (os.remove, os.unlink, os.rmdir):  # not a folder's listing (os.open, os.scandir): rmtree opens
+            func(path)                                  # such a folder and tries again
 
 
 def rmtree(folder):
@@ -1385,6 +1386,8 @@ def restage(runner, folder, wanted):
         if relative in needed and modes.get(relative, mode) != mode:
             os.chmod(os.path.join(folder, relative), stat.S_IMODE(modes[relative]))
             touched = True
+    if touched:  # and what is in a folder it made unreadable (chmod 000) can be seen now
+        stamps, folders, links = survey(folder)
     gone = []
     for relative in sorted(folders, key=len):  # folders the candidate has no file in: made by a run, or emptied
         if relative not in needed and not any(relative.startswith(g + '/') for g in gone):
@@ -1436,7 +1439,13 @@ def survey(folder):
     pending = ['']
     while pending:
         relative = pending.pop()
-        with os.scandir(os.path.join(folder, relative)) as entries:
+        try:
+            entries = os.scandir(os.path.join(folder, relative))
+        except PermissionError:  # a folder a run made unreadable (chmod 000): known by its mode, opened by stage()
+            if not relative:
+                raise
+            continue
+        with entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
                     if linked(entry.path):

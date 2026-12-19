@@ -753,7 +753,10 @@ class Runner:
         self.args = args
         self.timeout = args.timeout
         self.runs = []
-        self.staged = {}  # per file written by stage(): (its bytes, its mtime right after writing)
+        self.staged = {}  # per work folder, per file written by stage(): (its bytes, its stamp right after writing)
+        self.folders = {}  # per worker thread, its work folder (a new one when a run left the last one unusable)
+        self.modes = {}  # per work folder, the mode of each folder in it as stage() left it
+        self.latest = {}  # per work folder, the latest file time stage() saw there (see stage)
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         self.matcher = args.match and multiprocessing.get_context('spawn').Pool(1, helper_start)  # see matches()
         self.temp = tempfile.mkdtemp(prefix='whittle-')
@@ -923,15 +926,52 @@ def found(pattern, text):
 
 
 def writable_then_retry(func, path, _):
-    """For rmtree, and for stage(): clear a file's read-only mark and delete it again; give up quietly if that fails."""
+    """For rmtree, and for stage(): make way for a removal and try it again; give up quietly if that fails. On
+    Windows a file's read-only mark goes; on Linux and macOS its folder gets back the owner's rwx (a run's chmod 555:
+    removing a file takes its folder's w and x). Setting the file to S_IWRITE (0200) left a file write-only, and a
+    folder without r-x, so the next run read an unreadable file and the work folder stayed."""
     with contextlib.suppress(OSError):
-        os.chmod(path, stat.S_IWRITE)
+        if os.name == 'nt':
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        else:
+            parent = os.path.dirname(path) or '.'
+            os.chmod(parent, stat.S_IMODE(os.stat(parent).st_mode) | stat.S_IRWXU)
         func(path)
 
 
 def rmtree(folder):
-    """Delete a folder and all it holds, read-only files too; a link in it goes, never what it points to."""
-    shutil.rmtree(folder, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
+    """Delete a folder and all it holds, read-only files too; a link in it goes, never what it points to. On Linux
+    and macOS a folder a run left without the owner's rwx (chmod 555, 000) is opened first, from the top down, if the
+    first try leaves anything."""
+    how = {'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry}
+    shutil.rmtree(folder, **how)
+    if os.name != 'nt' and os.path.lexists(folder) and not os.path.islink(folder):
+        opened(folder)
+        shutil.rmtree(folder, **how)
+
+
+def opened(folder):
+    """Give every folder under `folder` (itself too) the owner's rwx, never through a link."""
+    with contextlib.suppress(OSError):
+        os.chmod(folder, stat.S_IMODE(os.lstat(folder).st_mode) | stat.S_IRWXU)
+    for top, folders, _ in os.walk(folder):
+        for name in folders:
+            path = os.path.join(top, name)
+            with contextlib.suppress(OSError):
+                if not os.path.islink(path):
+                    os.chmod(path, stat.S_IMODE(os.lstat(path).st_mode) | stat.S_IRWXU)
+
+
+def delete(path):
+    """Remove a file, or a link (to a folder too: never what it points to), read-only or not; OSError if it stays."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        writable_then_retry(os.remove, path, None)
+        if os.path.lexists(path):
+            raise
 
 
 def clear(folder, path):
@@ -1132,58 +1172,113 @@ def search_again(runner, attempt, original, target, ended, what):
 
 
 def stage(runner, files, seed=None):
-    """Write a candidate's files ({relative path: bytes}, None deletes) into this worker thread's own folder.
+    """Write a candidate's files ({relative path: bytes}, None: absent) into this worker thread's own folder, which
+    then holds them and nothing else: each run sees only its candidate.
 
     Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
     test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
-    A file counts as changed when its modification time or its size is not what it was right after whittle wrote it
-    (as make decides, plus the size for clocks too coarse to tell two writes apart), or on Linux and macOS its
-    change time (a run that writes the same size and sets the old modification time back): checking 629 files of pytest
-    that way takes 0.02 s, writing them all before every run took 0.4 s. The stamps come from one walk of the
-    folder, not a call per file (2,000 files on Windows: 2.5 ms instead of 20 ms). Files a run creates do stay.
+    A file counts as changed when its modification time, size or mode is not what it was right after whittle wrote
+    it (as make decides, plus the size for clocks too coarse to tell two writes apart and the mode for a read-only
+    mark), or on Linux and macOS its change time (a run that writes the same size and sets the old modification time
+    back). A file whose times are as late as the latest whittle wrote may have been rewritten within the same tick of
+    the clock (about 4 ms on Linux: a fast program rewrote one in place, 6 runs in 15 saw it), so its bytes are
+    compared, as git does for a racily clean file. Checking 629 files of pytest by stamp takes 0.02 s, writing them
+    all before every run took 0.4 s; the stamps come from one walk of the folder (2,000 files on Windows: 2.5 ms).
+    What a run made goes before the next one: new files and links, new folders, and the mode of a folder it changed
+    (chmod 555): a run that left a read-only out.log made the next one fail to append, another failure. Where that
+    cannot be done (a folder it made unreadable), the thread takes a new folder and the old one goes at the end.
     Every file is closed before the run starts (Windows will not let a program open a file still open for writing).
     """
-    folder = os.path.join(runner.temp, str(threading.get_ident()))
+    wanted = {**(seed or {}), **files}
+    ident = threading.get_ident()
+    try:
+        return restage(runner, runner.folders.setdefault(ident, os.path.join(runner.temp, str(ident))), wanted)
+    except OSError:
+        runner.folders[ident] = tempfile.mkdtemp(dir=runner.temp)
+        return restage(runner, runner.folders[ident], wanted)
+
+
+def restage(runner, folder, wanted):
+    """stage() in `folder`: put back what the last run there changed, remove what it made."""
     os.makedirs(folder, exist_ok=True)
-    staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, or None; its stamp)
-    stamps = file_stamps(folder)
-    changed = [(path, data) for path, data in {**(seed or {}), **files}.items() if staged.get(path) != (data, stamps.get(path))]
-    for path, data in sorted(changed, key=lambda item: item[1] is not None):  # deletions first: GOOD's file conf
-        target = os.path.join(folder, *path.split('/'))                         # must go before BAD's conf/ can come
+    staged = runner.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote; their stamp)
+    modes = runner.modes.setdefault(folder, {})  # relative folder ('' itself) -> its mode as whittle left it
+    stamps, folders, links = survey(folder)
+    needed = {''}  # the folders the candidate's files are in
+    for path, data in wanted.items():
+        if data is not None:
+            parent = path.rpartition('/')[0]
+            while parent not in needed:
+                needed.add(parent)
+                parent = parent.rpartition('/')[0]
+    touched = False
+    for relative, mode in folders.items():  # a folder the run made read-only (chmod 555): its files must change
+        if relative in needed and modes.get(relative, mode) != mode:
+            os.chmod(os.path.join(folder, relative), stat.S_IMODE(modes[relative]))
+            touched = True
+    gone = []
+    for relative in sorted(folders, key=len):  # folders the candidate has no file in: made by a run, or emptied
+        if relative not in needed and not any(relative.startswith(g + '/') for g in gone):
+            rmtree(os.path.join(folder, relative))
+            if os.path.lexists(os.path.join(folder, relative)):
+                raise OSError(f'could not remove {relative}')
+            gone.append(relative)
+    for relative in links + [path for path in stamps if wanted.get(path) is None]:  # files and links it made
+        if not any(relative.startswith(g + '/') for g in gone):
+            delete(os.path.join(folder, *relative.split('/')))
+        staged.pop(relative, None)
+    touched = touched or bool(gone or links or any(wanted.get(path) is None for path in stamps))
+    since = runner.latest.get(folder)
+
+    def unchanged(path, data):
+        written = staged.get(path)
+        if written is None or written[0] is not data and written[0] != data or written[1] != stamps.get(path):
+            return False
+        stamp = written[1]  # as late as whittle's latest write: a rewrite in the same tick keeps every time
+        if since is None or max(stamp[0], stamp[2]) < since:
+            return True
+        with contextlib.suppress(OSError), open(os.path.join(folder, *path.split('/')), 'rb') as f:
+            return f.read() == data
+        return False
+
+    changed = [(path, data) for path, data in wanted.items() if data is not None and not unchanged(path, data)]
+    for path, data in changed:
+        target = os.path.join(folder, *path.split('/'))
         clear(folder, target)
-        if data is None:
-            parent = os.path.dirname(target)
-            with contextlib.suppress(OSError):  # a folder left empty goes too, as git keeps none; stops at one in use
-                while parent != folder:
-                    os.rmdir(parent)
-                    parent = os.path.dirname(parent)
-        else:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with open(target, 'wb') as f:
-                f.write(data)
-    if changed:
-        stamps = file_stamps(folder)  # read back the same way they will be checked
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, 'wb') as f:
+            f.write(data)
+    if changed or touched:
+        stamps, folders, _ = survey(folder)  # read back the same way they will be checked
         for path, data in changed:
             staged[path] = data, stamps.get(path)
+        modes.clear()
+        modes.update(folders)
+        runner.latest[folder] = max((max(stamp[0], stamp[2]) for stamp in stamps.values()), default=None)
     return folder
 
 
-def file_stamps(folder):
-    """{relative path: (modification time in ns, size)} of every file under `folder`, from one walk of its folders.
-    A link to a folder (a junction too, which Python does not call a link) is not entered: a run may have made it."""
-    stamps = {}
+def survey(folder):
+    """What a work folder holds, from one walk: ({file: stamp}, {folder: mode}, [link to a folder]), each by its path
+    relative to `folder` with /, the folder itself as ''. A stamp is (modification time in ns, size, change time in ns
+    (Windows: creation), mode); a file is anything not a folder (a link to a file, a pipe), read without following
+    it. A link to a folder (a junction too, which Python does not call a link) is not entered: a run may have made it."""
+    stamps, folders, links = {}, {'': os.stat(folder).st_mode}, []
     pending = ['']
     while pending:
         relative = pending.pop()
         with os.scandir(os.path.join(folder, relative)) as entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
-                    if not linked(entry.path):
+                    if linked(entry.path):
+                        links.append(relative + entry.name)
+                    else:
+                        folders[relative + entry.name] = entry.stat(follow_symlinks=False).st_mode
                         pending.append(relative + entry.name + '/')
-                else:  # st_ctime: on Linux/macOS last change (Windows: creation); st_mode: catches read-only chmod
+                else:
                     info = entry.stat(follow_symlinks=False)
                     stamps[relative + entry.name] = info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_mode
-    return stamps
+    return stamps, folders, links
 
 
 def indent(line):
@@ -1809,8 +1904,10 @@ def diff(args, runner):
         good = load(args.inputs[0], single)
         bad = load(args.inputs[1])
         same_kind(*args.inputs[:2])
-        if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, len(good)))):
-            print(f'{len(good):,} files in GOOD: {args.jobs} runs at a time, as each needs its own copy of the tree')
+        most = len(good.keys() | bad.keys())  # the most files one candidate can hold: GOOD's alone undercounted a
+        if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, most))):  # small GOOD against a large BAD
+            print(f'{most:,} files in GOOD and BAD: {args.jobs} run{"s" * (args.jobs > 1)} at a time, as each needs its '
+                  'own copy of the tree')
         slots, groups = plan(good, bad)
         by_file = [[line for e in group for line in refine(e)] for group in groups]
         by_hunk = [refine(e) for group in groups for e in group]

@@ -1075,6 +1075,65 @@ class DiffTest(CliTest):
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('+ readonly_lock=1', out)
 
+    def temp_env(self):
+        """An environment whose temp folder is a new empty one here, to see what whittle leaves in it."""
+        temp = os.path.join(self.dir, 'temp')
+        os.makedirs(temp, exist_ok=True)
+        return temp, dict(os.environ, TMP=temp, TEMP=temp, TMPDIR=temp)
+
+    def test_what_a_run_creates_in_its_folder_is_gone_before_the_next(self):
+        # round 2b (k9): a run appended to a new out.log and, on BAD, made it read-only; the next run could not
+        # append (PermissionError), and BAD "ends in more than one way". The class: anything a run makes in its folder
+        # (files, folders, read-only marks) must not reach the next run, which sees its candidate's files only
+        k9 = ('import os, stat\ncfg = open("job.cfg").read()\nwith open("out.log", "a") as f:\n    f.write("run\\n")\n'
+              'if "freeze=yes" in cfg:\n    os.chmod("out.log", stat.S_IREAD)\n    raise RuntimeError("frozen output")\n')
+        made = ('import os, stat\nseen = sorted(os.listdir("."))\nif seen != ["job.cfg", "run.py"]:\n'
+                '    raise RuntimeError("left by an earlier run: " + " ".join(seen))\n'
+                'os.makedirs("cache/deep")\nopen("cache/deep/x.bin", "w").write("x")\nos.chmod("cache/deep/x.bin", stat.S_IREAD)\n'
+                'open("lock", "w").close()\nos.chmod("lock", stat.S_IREAD)\n'
+                'if "freeze=yes" in open("job.cfg").read():\n    raise RuntimeError("frozen output")\n')
+        for name, run in (('k9', k9), ('made', made)):
+            for side, cfg in (('good', 'freeze=no\nname=a\n'), ('bad', 'freeze=yes\nname=b\n')):
+                self.write(f'{name}/{side}/run.py', run)
+                self.write(f'{name}/{side}/job.cfg', cfg)
+            for jobs in ('1', '2'):
+                temp, env = self.temp_env()
+                code, out = whittle('diff', 'good', 'bad', '-j', jobs, '--', PY, 'run.py', cwd=os.path.join(self.dir, name), env=env)
+                self.assertEqual(code, 0, out)
+                self.assertIn('1 of 2 changes cause it', out)
+                self.assertIn('+ freeze=yes', out)
+                self.assertEqual(os.listdir(temp), [], out)
+
+    def test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next(self):
+        # the same in shrink: a run that leaves a backup beside its input made the next run see two files
+        script = self.write('bak.py', 'import os, sys\nfolder = os.path.dirname(sys.argv[1])\n'
+                                      'if len(os.listdir(folder)) != 1:\n    raise RuntimeError("a backup is left")\n'
+                                      'open(sys.argv[1] + ".bak", "w").close()\nos.makedirs(os.path.join(folder, "made"))\n'
+                                      'if "BAD" in open(sys.argv[1]).read():\n    raise ValueError("bad")\n')
+        path = self.write('in.txt', 'a\nb\nBAD\nc\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BAD')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows does not keep a program out of a read-only folder')
+    def test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back(self):
+        # round 3 (L3): a run that wrote sub/f.txt and then made sub read-only (chmod 555): whittle could not delete the
+        # file, made it write-only (chmod 0200) and wrote GOOD's bytes into it; every later run saw an unreadable
+        # file, and the work folder stayed behind in the temp folder
+        run = ('import os\nif open("sub/f.txt").read() != "one":\n    raise AssertionError("an earlier run leaked")\n'
+               'open("sub/f.txt", "w").write("changed")\nos.chmod("sub", 0o555)\nos.makedirs("gone")\nos.chmod("gone", 0)\n'
+               'if "BOOM" in open("pad.txt").read():\n    raise ValueError("bad token BOOM")\n')
+        for side, pad in (('good', 'pad\n'), ('bad', 'BOOM here\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/sub/f.txt', 'one')
+            self.write(f'{side}/pad.txt', pad)
+        temp, env = self.temp_env()
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: ValueError: bad token BOOM  (BAD fails this way 3/3; GOOD: pass)', out)
+        self.assertIn('+ BOOM here', out)
+        self.assertEqual(os.listdir(temp), [], out)
+
     def test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search(self):
         # after the initial trust runs (2 * --runs in diff), the search never passes --max-runs at any -j, and a
         # second search never starts once --max-runs is already spent

@@ -1270,8 +1270,68 @@ class LargeTreeTest(unittest.TestCase):
                     contextlib.redirect_stderr(io.StringIO()):
                 code = whittle.main(argv)
         self.assertEqual(code, 0, out.getvalue())
-        self.assertIn('6 files in GOOD: 2 runs at a time', out.getvalue())
+        self.assertIn('6 files in GOOD and BAD: 2 runs at a time', out.getvalue())
         self.assertIn('f3.txt:1', out.getvalue())
+
+    def test_a_small_good_against_a_large_bad_gets_fewer_parallel_runs(self):
+        # round 3 (N3): the budget counted GOOD's files only; a 1-file GOOD against a 7,000-file BAD at -j 16 could
+        # copy 112,000 files at once. A candidate holds at most every file of GOOD and of BAD.
+        with tempfile.TemporaryDirectory() as folder:
+            for side, count in (('good', 1), ('bad', 12)):
+                for i in range(count):
+                    path = os.path.join(folder, side, f'f{i}.txt')
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, 'w') as f:
+                        f.write('BOOM' if i == 3 else 'ok')
+            argv = ['diff', os.path.join(folder, 'good'), os.path.join(folder, 'bad'), '-j', '8', '--', sys.executable,
+                    '-c', 'import os, sys; sys.exit(os.path.exists("f3.txt") and "BOOM" in open("f3.txt").read())']
+            out = io.StringIO()
+            with mock.patch.object(whittle, 'COPIED_FILES', 24), contextlib.redirect_stdout(out), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                code = whittle.main(argv)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn('12 files in GOOD and BAD: 2 runs at a time', out.getvalue())
+        self.assertIn('f3.txt: added', out.getvalue())
+
+
+class StageTest(unittest.TestCase):
+    """A run's work folder holds its candidate's files and nothing a run before it left there."""
+
+    def setUp(self):
+        self.runner = whittle.Runner([sys.executable], SimpleNamespace(timeout=None, jobs=1, match=None))
+        self.addCleanup(self.runner.close)
+
+    def test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content(self):
+        # round 3 (L4): Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
+        # in place within the step in which whittle wrote it left time, size and change time as they were, and 6 runs
+        # in 15 saw the rewritten file. A clock that does not move is played here by handing back the old stamps.
+        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n', 'other.txt': b'x\n'})
+        path = os.path.join(folder, 'cfg.txt')
+        walk = getattr(whittle, 'survey', None) or whittle.file_stamps
+        frozen = walk(folder)
+        with open(path, 'r+b') as f:
+            f.write(b'ONE\n')
+
+        def same_clock(at):
+            return frozen
+        with mock.patch.object(whittle, walk.__name__, same_clock):
+            whittle.stage(self.runner, {'cfg.txt': b'one\n', 'other.txt': b'x\n'})
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), b'one\n')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no folder a program cannot open or write in by its mode')
+    def test_folders_a_run_made_read_only_or_unreadable_still_go(self):
+        # round 3 (L3): rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
+        # left at 555 or 000 kept the work folder in /tmp
+        folder = whittle.stage(self.runner, {'sub/f.txt': b'one'})
+        for name in ('made', 'made2/deep'):
+            os.makedirs(os.path.join(folder, name))
+            with open(os.path.join(folder, name, 'x'), 'w'):
+                pass
+        for name, mode in (('made2/deep', 0o500), ('made2', 0o500), ('sub', 0o555), ('made', 0)):
+            os.chmod(os.path.join(folder, name), mode)
+        whittle.rmtree(folder)
+        self.assertFalse(os.path.lexists(folder))
 
 
 class ProgressTest(unittest.TestCase):

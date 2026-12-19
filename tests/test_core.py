@@ -309,6 +309,41 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
         self.assertEqual(whittle.mask("KeyError: 'first  name' 'x 1' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
 
+    def test_compiler_diagnostic_takes_the_first_error_without_location(self):
+        # held-out attack: clang printed the real error first and `1 error generated.` last; picking the last error
+        # line made two different errors read alike and shrank repro.c to 0 bytes
+        clang = ('C:\\Users\\x\\repro.c:2:9: warning: unused variable\n'
+                 'C:\\Users\\x\\repro.c:3:5: error: internal compiler codegen failure\n'
+                 'C:\\Users\\x\\repro.c:9:1: error: cascading noise\n'
+                 '2 errors generated.\n')
+        moved = 'repro.c:1:2: error: internal compiler codegen failure\n1 error generated.\n'
+        self.assertEqual(whittle.signature(clang), 'error: internal compiler codegen failure')
+        self.assertEqual(whittle.signature(clang), whittle.signature(moved))
+        self.assertEqual(whittle.signature('a.c:4:1: fatal error: missing.h: No such file\n1 error generated.\n'),
+                         'fatal error: missing.h: No such file')
+        self.assertEqual(whittle.signature('src/a.py:12: error: Incompatible types\nFound 1 error in 1 file\n'),
+                         'error: Incompatible types')
+        rustc = ('error[E0308]: mismatched types\n  --> src/main.rs:3:14\n'
+                 'error: aborting due to 1 previous error\n')
+        self.assertEqual(whittle.signature(rustc), 'error[E0308]: mismatched types')
+        # a plain `error:` line with no location and no code uses the old last-error-line fallback
+        self.assertEqual(whittle.signature('error: first plain\nerror: aborting due to 1 previous error\n'),
+                         'error: aborting due to N previous error')
+        # a Python exception still takes precedence over a compiler-style diagnostic
+        mixed = 'repro.c:1:1: error: bad\nRuntimeError: wrapper failed\n'
+        self.assertEqual(whittle.signature(mixed), 'RuntimeError: wrapper failed')
+
+    def test_mask_keeps_backslash_escapes_and_masks_real_paths(self):
+        # held-out attack: `\z` and `\q` both matched the path rule and became `<path>`, shrinking patterns.txt to 0 bytes
+        self.assertEqual(whittle.mask(r'PatternError: bad escape \z at position 0'),
+                         r'PatternError: bad escape \z at position N')
+        self.assertNotEqual(whittle.mask(r'bad escape \z at position 0'), whittle.mask(r'bad escape \q at position 0'))
+        for esc in (r'\x81', r'\u00e9', r'\U0001f600', r'\N{LATIN SMALL LETTER A}', r'\N{FOO}'):
+            self.assertEqual(whittle.mask(f'bad escape {esc} at position 3'), f'bad escape {esc} at position N')
+        self.assertNotEqual(whittle.mask(r'bad escape \x81'), whittle.mask(r'bad escape \x82'))
+        for path in (r'C:\Users\x\a.py', r'C:\z', r'\\server\share\f', r'\Temp\tmp1\f.txt', r'\x\y', r'\z/a', '/tmp/x'):
+            self.assertEqual(whittle.mask(f'in {path} line 7'), 'in <path> line N', path)
+
 
 class FingerprintTest(unittest.TestCase):
     def fingerprint(self, code, text='', **options):
@@ -333,6 +368,19 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual(self.fingerprint(1, 'segfault in parse', match='segfault'), 'output matches')
         self.assertEqual(self.fingerprint(0, 'segfault in parse', match='segfault'), 'output matches')
         self.assertEqual(self.fingerprint(1, 'other', match='segfault'), 'no match')
+
+    def test_match_handles_crlf_and_multiline_anchors(self):
+        # held-out attack: `--match '^ERROR_42$'` missed `ERROR_42\r\n` on Windows because `$` never matched before `\r`
+        self.assertEqual(self.fingerprint(1, 'ERROR_42\r\n', match='^ERROR_42$'), 'output matches')
+        args, _ = whittle.parse(['shrink', '--match', '^ERROR_42$', 'm.txt', '--', sys.executable])
+        runner = whittle.Runner([sys.executable], args)
+        try:
+            self.assertEqual(runner.fingerprint(1, 'ERROR_42\r\n\n'), 'output matches')
+            self.assertEqual(runner.fingerprint(1, 'info\r\nERROR_42\r\nother\r\n'), 'output matches')
+            self.assertEqual(runner.fingerprint(1, '\nERROR_42\r\n'), 'output matches')
+            self.assertEqual(runner.fingerprint(1, 'ERROR_420\r\n'), 'no match')
+        finally:
+            runner.close()
 
 
 def joined(groups):

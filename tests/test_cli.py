@@ -290,6 +290,55 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
 
+    def test_compiler_output_keeps_the_real_error_instead_of_the_summary(self):
+        # held-out attack: clang_sim printed the real error first and `1 error generated.` last; signature() took the
+        # summary line and shrank repro.c to 0 bytes with "verified"
+        path = self.write('repro.c', 'int main() {\n    int unused = 42;\n    TRIGGER_ICE;\n    return 0;\n}\n')
+        script = self.write('clang_sim.py',
+                            'import sys\nfn = sys.argv[1]\nsrc = open(fn).read()\n'
+                            "if 'int main()' not in src or 'return 0;' not in src:\n"
+                            "    sys.stderr.write(f'{fn}:1:1: error: expected external declaration\\n1 error generated.\\n')\n"
+                            '    sys.exit(1)\n'
+                            "if 'TRIGGER_ICE' in src:\n"
+                            "    sys.stderr.write(f'{fn}:3:5: error: internal compiler codegen failure\\n1 error generated.\\n')\n"
+                            '    sys.exit(1)\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: error: internal compiler codegen failure', out)
+        result = read(os.path.join(self.dir, 'repro.whittled.c'))
+        self.assertIn(b'TRIGGER_ICE', result)
+        self.assertIn(b'int main()', result)
+        self.assertIn(b'return 0;', result)
+
+    def test_backslash_escapes_are_not_masked_as_paths(self):
+        # held-out attack: `\z` and `\q` both became `<path>` in mask(), so shrinking drifted and ended at 0 bytes
+        path = self.write('patterns.txt', 'HEADER\nnoise1\nnoise2\nBAD_REGEX\n')
+        script = self.write('re_check.py',
+                            'import re, sys\nt = open(sys.argv[1]).read()\n'
+                            "if 'HEADER' not in t:\n    re.compile(r'\\q')\n"
+                            "if 'BAD_REGEX' in t:\n    re.compile(r'\\z')\n")
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn(r'bad escape \z at position N', out)
+        self.assertEqual(read(os.path.join(self.dir, 'patterns.whittled.txt')), b'HEADERBAD_REGEX')
+
+    def test_match_anchors_work_with_crlf_and_no_match_says_so(self):
+        # held-out attack: `--match '^ERROR_42$'` missed `ERROR_42\r\n` on Windows and falsely said "passes in all 3 runs"
+        path = self.write('m.txt', 'keep\nBOOM\n')
+        script = self.write('crlf_err.py',
+                            'import sys\n'
+                            "if 'BOOM' in open(sys.argv[1]).read():\n"
+                            "    sys.stdout.buffer.write(b'ERROR_42\\r\\n')\n"
+                            '    sys.exit(1)\n')
+        code, out = whittle('shrink', '--match', '^ERROR_42$', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'm.whittled.txt')), b'BOOM')
+        code, out = whittle('shrink', '--match', '^OTHER$', path, '--', PY, script, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn("--match '^OTHER$' was not found in the output", out)
+        self.assertNotIn('passes', out)
+        self.assertCleanExit(out)
+
     def test_an_earlier_answer_is_replaced_and_said(self):
         path = self.write('data.json', '{"a": 1, "b": "BOOM"}')
         earlier = self.write('data.whittled.json', 'an earlier answer')

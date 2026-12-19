@@ -52,6 +52,10 @@ PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the 
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
+DIAGNOSTIC = re.compile(
+    r'^(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):\s+(\S.*?)\s*$',
+    re.M,
+)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`) and rustc (`error[E0308]: msg`); plain `error:` is not
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
 COLOUR = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')  # terminal colours, titles, links
@@ -76,10 +80,9 @@ VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quo
     (r'0x[0-9a-f]+', '<hex>'),
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
 ]
-VOLATILE_REST = [  # blanked out after kept quoted text is set aside (so its digits stay)
-    (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'),
-    (r'\d+', 'N'),
-]
+ESCAPE = r'(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|N\{[^}\r\n]+\}|[A-Za-z])(?![\\/\w]|[.-]\w)'
+PATH = re.compile(rf'(?:[A-Za-z]:[\\/]|/|\\(?!{ESCAPE}))[^\s:"\'<>|]+')  # short escapes (\z, \x81, \u00e9, \N{...}) are not paths
+NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep hex digits inside a short escape
 
 
 class Stop(Exception):
@@ -94,7 +97,8 @@ def mask(text):
     are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _
     alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside
     quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own
-    temp names (tmp + 8 random characters) are masked as <tmp> first."""
+    temp names (tmp + 8 random characters) are masked as <tmp> first. A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`,
+    `\\N{...}`) not followed by another path component stays intact (`\\z` and `\\q` both read `<path>` before)."""
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     kept, tag = [], '<\x00>'
@@ -110,8 +114,8 @@ def mask(text):
         return '<str>'
 
     text = QUOTED.sub(quote, text)
-    for pattern, placeholder in VOLATILE_REST:
-        text = re.sub(pattern, placeholder, text, flags=re.I)
+    text = PATH.sub('<path>', text)
+    text = NUMBER.sub(lambda m: m[1] or 'N', text)
     if kept:
         it = iter(kept)
         text = re.sub(tag, lambda _: next(it), text)
@@ -125,10 +129,12 @@ def signature(text):
     Without this, plain delta debugging drifts: shrinking a crash in a JSON parser happily ends at an empty file,
     which also exits 1, but with a syntax error, a different and much easier bug. The message matters where no
     function is printed (pytest's tracebacks): there "TypeError" alone let a diff drift from the real check to
-    `__init__() takes 1 positional argument` (measured on pytest #15412). Programs that print none of these get
-    their last error-looking line instead, masked, so a path or a number in it cannot split one failure in two.
-    An exception raised from another one names that first one too (`RuntimeError: wrapper` from a ValueError and from
-    a KeyError are two bugs), and terminal colour codes are dropped first.
+    `__init__() takes 1 positional argument` (measured on pytest #15412). With no exception, a compiler-style
+    diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`) takes its first match without
+    the location, since compilers print the real error first and a summary (`1 error generated.`) last. Other
+    programs get their last error-looking line instead, masked, so a path or a number in it cannot split one failure
+    in two. An exception raised from another one names that first one too (`RuntimeError: wrapper` from a ValueError
+    and from a KeyError are two bugs), and terminal colour codes are dropped first.
     """
     text = COLOUR.sub('', text)
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
@@ -139,6 +145,9 @@ def signature(text):
     parts = kind + ['in ' + f for f in frames] + [f'(from {c})' for c in cause] + sorted(set(FAILED_TEST.findall(text)))
     if parts:
         return ' '.join(parts)
+    diag = DIAGNOSTIC.search(text)
+    if diag:
+        return cut(f'{diag[1] or diag[2]}: {mask(diag[3])}', 200)
     lines = [line.strip() for line in mask(text).splitlines() if line.strip()] or ['(no output)']
     last_error = next((line for line in reversed(lines) if ERRORISH.search(line)), lines[-1])
     return cut(last_error, 200)
@@ -239,9 +248,10 @@ class Runner:
 
     def matches(self, text):
         """--match searches in a helper process: a pattern that backtracks without end (`(a+)+b` on a long run of a's)
-        holds Python's lock, so in this process nothing could stop it, Ctrl-C included. After MATCH_LIMIT seconds
+        holds Python's lock, so in this process nothing could stop it, Ctrl-C included. Windows CRLF becomes LF first so
+        `$` matches line ends as on Linux (`--match '^ERROR_42$'` missed `ERROR_42\\r\\n`). After MATCH_LIMIT seconds
         whittle says so and ends; it looks every 0.2 s whether Ctrl-C or the end of the search came first."""
-        job, start = self.matcher.apply_async(found, (self.args.match, text)), time.monotonic()
+        job, start = self.matcher.apply_async(found, (self.args.match, text.replace('\r\n', '\n'))), time.monotonic()
         while True:
             try:
                 return job.get(0.2)
@@ -500,7 +510,10 @@ def trust(runner, args, what, attempt, candidate):
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run."""
     results = runner.repeat(attempt, candidate)
     outcomes = {fp for fp, _ in results}
-    if outcomes <= {'pass', 'no match'}:
+    if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
+        raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
+                         f'{args.runs} runs, so there is nothing to find')
+    if outcomes == {'pass'}:
         raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find')
     if len(outcomes) > 1:
         raise SystemExit(f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
@@ -1182,7 +1195,7 @@ def parse(argv):
         if not args.match:
             p.error('--match needs a pattern: an empty one matches every output, passing runs too')
         try:
-            args.match = re.compile(args.match)
+            args.match = re.compile(args.match, re.M)  # ^ and $ match each line (stdout and stderr are joined with \n)
         except (re.error, OverflowError, RecursionError) as error:  # a{5000000000}, ((((... 2,000 deep
             p.error(f'--match {args.match!r} is not a valid regular expression: {error}')
     return args, argv[cut + 1:]

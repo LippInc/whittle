@@ -140,29 +140,23 @@ so reverting just these ends this failure
 
 ## Next to the tools you know
 
-- **git bisect** names a commit. whittle names the lines inside it, and diffs files, folders and environments too.
-- **Shrink Ray** and **picire** shrink one input, given a script you write that exits 0 while the input is still
-  "interesting" (Shrink Ray needs Python 3.12+, picire 3.10+). whittle runs the failing command as
-  is, works out "the same failure" itself, also diffs two versions, and is one file on Python 3.9.
+- **git bisect** names a commit; whittle names the lines inside it, and diffs files, folders and environments.
+- **Shrink Ray** and **picire** shrink one input via an interestingness script you write (Python 3.12+ / 3.10+).
+  whittle runs the failing command as is, fingerprints the failure itself, also diffs two versions, and is one file on Python 3.9.
 
 ## How it works
 
-whittle is one algorithm, delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing
-Input", 2002), with a thin layer per mode:
+whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing Input", 2002), with a thin layer per mode:
 
-1. **Trust the failure first.** The failing case runs `--runs` times (default 3). If it passes, or ends in more than
-   one way, whittle stops and says so. The slowest of these runs sets the timeout for the
-   rest (three times as long, plus a second).
-2. **Name the failure.** A run's fingerprint is how it ended (exit code, signal or timeout) plus what survives any
-   change to the input: the exception, its message, the innermost function, the names of failed tests. Paths,
-   numbers, quoted values (not a key or short name), addresses and times are masked. A candidate counts
-   only if it fails with the *same* fingerprint.
-3. **Search.** The units (blocks, lines, tokens, changes, variables) are split into chunks; each chunk alone, then
-   everything but each chunk, is tried. A candidate that still fails the same way becomes the new set; when none
-   does, the chunks get smaller, down to single units: the answer is 1-minimal.
-4. **Check the answer both ways.** For a diff, GOOD plus the answer must fail as the target, and BAD minus the
-   answer must not. If BAD minus the answer still fails, whittle says that other changes cause it too; if the
-   answer does not fail again, it says NOT verified.
+1. **Trust the failure first.** The failing case runs `--runs` times (default 3); passing or flaky cases stop here.
+   The slowest run sets the timeout for later runs (three times as long, plus a second).
+2. **Name the failure.** A fingerprint is how the run ended (exit code, signal or timeout) plus what survives input
+   changes: exception, message, innermost function, failed tests (or first compiler diagnostic). Paths, numbers,
+   quoted values (not keys or short names), addresses and times are masked. Candidates must match the *same* fingerprint.
+3. **Search.** Units (blocks, lines, tokens, changes, variables) split into chunks; each chunk and its complement are
+   tried. Any failing candidate becomes the new set; otherwise chunks halve down to single units (1-minimal).
+4. **Check both ways.** For a diff, GOOD plus the answer must fail as the target and BAD minus it must not. If BAD
+   minus it still fails, whittle says other changes cause it too; if the answer does not fail again, it says NOT verified.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
@@ -173,14 +167,14 @@ Input", 2002), with a thin layer per mode:
 
 ## Decisions
 
-- **Same failure, not the same words.** A grep for the message drifts on pytest (above), and any non-zero exit to
-  the easiest bug in the file (the mailbox), so whittle compares fingerprints (step 2). The type alone let pytest's
-  `TypeError` from a broken constructor pass for the real one, so the message counts too.
-- **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket (a `{` alone on
-  the next line counts too), so a whole JSON object or function goes in one step and the input stays well-formed.
-  No parser: JSON, Python, YAML, C and logs alike. Diffs use the same blocks.
-- **Bytes only inside long runs** (more than 16 letters, digits or blanks): over the whole answer, a byte round
-  cost runs and removed nothing on the price list.
+- **Same failure, not the same words.** Grep drifts on pytest (above), and any non-zero exit drifts to the easiest
+  bug (the mailbox), so whittle compares fingerprints (step 2). Type alone let pytest's broken constructor pass for
+  the real `TypeError`, so the message counts too.
+- **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket (a lone `{` on
+  the next line too), so a JSON object or function goes in one step and stays well-formed. No parser: JSON, Python,
+  YAML, C and logs alike. Diffs use the same blocks.
+- **Bytes only inside long runs** (over 16 letters, digits or blanks): a whole-file byte round cost runs and
+  removed nothing on the price list.
 - **The answer is `FILE.whittled.EXT`** (an earlier one is replaced, and says so), not `FILE.min.EXT`, often a
   real minified file.
 - **No shell.** The words after `--` run as given; `{}` becomes the candidate's path, inside a word too (as in
@@ -218,6 +212,7 @@ Input", 2002), with a thin layer per mode:
 | a folder holding a link back to itself (a symlink, or a junction on Windows) | the link is not entered | `test_a_link_to_a_folder_is_not_entered` |
 | a bad, empty or too big `--match` pattern (`a{5000000000}`) | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
 | a `--match` pattern that backtracks without end (`(a+)+b`) | one sentence after 10 s; Ctrl-C works meanwhile; a killed whittle leaves no search behind | `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind` |
+| `--match` with `^`/`$` on CRLF output, or a pattern that misses | normalizes CRLF to LF per line; says the pattern was not found | `test_match_handles_crlf_and_multiline_anchors`, `test_match_anchors_work_with_crlf_and_no_match_says_so` |
 | a folder or a read-only file where the answer goes | one sentence before the search | `test_an_answer_path_in_the_way_stops_before_the_search` |
 | a `--timeout` too short for the program to start | `shrink`'s empty answer, or `diff`'s refusal, says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so`, `test_a_timeout_too_short_for_a_diff_says_to_raise_it` |
 | wrong inputs, no `--`, an option set to 0, a negative, `nan`, `inf`, a `--timeout` past 11 days, `--runs` past 100,000, `-j` past 256, an option the mode does not use | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
@@ -236,6 +231,8 @@ Input", 2002), with a thin layer per mode:
 | two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
 | one exception for two keys (`KeyError: 'name'`, `'col1'`, `'first name'`, `'žanr'`) | two failures: a quoted key stays, digits and spaces included | `test_a_different_key_is_a_different_failure`, `test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too`, `test_keys_differing_only_in_digits_are_different_failures`, `test_keys_with_spaces_are_different_failures`, `test_mask_keeps_keys_in_any_script` |
 | paths, numbers, ids or times that change between runs; colour codes | the same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure`, `test_colour_codes_are_not_part_of_it` |
+| backslash escapes (`\z`, `\x81`, `\u00e9`, `\N{...}`) | kept intact, not masked as paths | `test_mask_keeps_backslash_escapes_and_masks_real_paths`, `test_backslash_escapes_are_not_masked_as_paths` |
+| compiler output with a trailing summary (clang, gcc, mypy, rustc) | takes the first diagnostic without file, line or column | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary` |
 | another message, innermost function, failed test or exception it was raised from | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause` |
 | C with `{` on its own line; a JSON array of unindented items | the `{` joins the line before it; an item ends at its own closer | `test_a_brace_on_its_own_line_goes_with_its_header`, `test_an_item_ends_at_its_own_closer` |
 | two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |

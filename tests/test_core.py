@@ -519,9 +519,20 @@ class FormatsTest(unittest.TestCase):
     def test_output_in_the_windows_code_page_is_read(self):
         # Python on Windows writes to a pipe in cp1252: ‘ arrived as byte 0x91, U+FFFD in UTF-8, and no longer paired
         self.assertEqual(whittle.decoded('\u2018caf\u00e9\u2019'.encode()), '\u2018caf\u00e9\u2019')
-        code_page = locale.getpreferredencoding(False)
-        self.assertEqual(whittle.decoded(b'\x91x\x92'), b'\x91x\x92'.decode(code_page, 'replace'))
+        with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):  # as on Windows
+            self.assertEqual(whittle.decoded(b'\x91x\x92'), '\u2018x\u2019')
 
+    def test_a_utf8_output_cut_inside_a_character_is_still_utf8(self):
+        # past 128 KB the first and last 64 KB are read; a cut inside a Cyrillic letter made that part fail as UTF-8,
+        # and on Windows the whole part was read as cp1252: one failure, two fingerprints as the output's size moved
+        trace = 'Traceback (most recent call last):\n  File "x.py", line 3, in load\nValueError: неверная цена в строке\n'
+        found = set()
+        for pad in range(4):
+            with tempfile.TemporaryFile() as out:
+                out.write(('ж' * 70000 + 'a' * pad + '\n' + trace).encode())
+                with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):
+                    found.add(whittle.signature(whittle.ends(out)))
+        self.assertEqual(found, {'ValueError: неверная цена в строке in load'})
 
     def test_an_indented_log_line_is_not_a_stack_frame(self):
         # `  --- checking 3 sections ---` and `    ... done` read as lines between frames, so the line above them was

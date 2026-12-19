@@ -429,14 +429,22 @@ def ends(file):
         return decoded(file.read())
     head = file.read(KEEP)
     file.seek(size - KEEP)
-    return decoded(head) + '\n...\n' + decoded(file.read())
+    return decoded(head, cut_after=True) + '\n...\n' + decoded(file.read(), cut_before=True)
 
 
-def decoded(data):
+def decoded(data, cut_before=False, cut_after=False):
     """Bytes a program wrote, as text: UTF-8, or else the system's code page. Python on Windows writes to a pipe in
-    cp1252, so a curly quote in a message came out as U+FFFD and no longer paired."""
+    cp1252, so a curly quote in a message came out as U+FFFD and no longer paired. A part cut from a longer output
+    may start or end inside a UTF-8 character: those bytes go first, else the whole part read as the code page, and
+    one failure printed after 140 KB of Cyrillic got two fingerprints, as the cut moved with the output's length."""
+    text = data
+    if cut_before:  # at most 3 bytes of a character begun before the cut (UTF-8's continuation bytes: 0x80-0xBF)
+        skip = 0
+        while skip < min(3, len(text)) and 0x80 <= text[skip] <= 0xBF:
+            skip += 1
+        text = text[skip:]
     try:
-        return data.decode('utf-8')
+        return codecs.getincrementaldecoder('utf-8')().decode(text, final=not cut_after)  # leaves a cut character out
     except UnicodeDecodeError:
         return data.decode(locale.getpreferredencoding(False), 'replace')
 

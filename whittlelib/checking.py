@@ -3,7 +3,7 @@ checked, and searched for again comparing whole errors when it failed only by it
 these steps and report the result each in its own words."""
 
 from .text import cut
-from .fingerprint import fails_otherwise, in_full, two_errors
+from .fingerprint import differs, fails_otherwise, in_full, same, same_in_full, two_errors
 from .search import search_cap
 
 
@@ -73,3 +73,57 @@ def search_again(runner, attempt, original, target, ended, what):
         print(f'{what} fail as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
               'so whittle searches again from the start, comparing fingerprints exactly')
     return other
+
+
+def compared_by(target):
+    """For the `target:` line: what was compared, when whittle read no specific error message, else ''."""
+    return f'; compared by {target.basis}' if target.basis else ''
+
+
+class Checked:
+    """An answer and its check, for the mode to report: `answer`; `searched`, the runs that found it (the check's own
+    are counted apart); `ended`, the outcomes of the check's runs, none when Ctrl-C stopped the search;
+    `confirmed`, how many of them failed as the target in full; `other`, the first that failed as the target by its
+    signature only, when every run did (else None)."""
+
+    def __init__(self, answer, searched, ended, target, runner):
+        self.answer, self.searched, self.ended, self.target = answer, searched, ended, target
+        self.interrupted = runner.interrupted
+        self.verified_runs = runner.args.runs
+        self.other = None if self.interrupted else fails_otherwise(target, ended)
+        self.confirmed = sum(same_in_full(target, outcome) for outcome in ended)
+
+    @property
+    def verified(self):
+        """Did every run of the check fail as the target, in full?"""
+        return self.confirmed == self.verified_runs
+
+    @property
+    def label(self):
+        """How a verified answer is called: by what it was compared, when that was not a specific error message."""
+        return f'verified (by {self.target.basis})' if self.target.basis else 'verified'
+
+    def how_it_differs(self):
+        """For NOT verified: how the answer that failed by its signature differs, and both errors."""
+        return f'{differs(self.target)}:\n{two_errors(self.target, self.other)}'
+
+
+def search_and_check(runner, target, strict, search, check, attempt, original, what):
+    """The steps after trust() that shrink and diff share: search, check the answer, and when each check run failed
+    as the target by its signature but one not in full, search once more from the start, comparing whole errors.
+
+    `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
+    same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
+    count when alike(target, outcome); `check(answer, alike)`: the outcomes of the answer's check runs, and whether
+    the mode is done with it (no second search); `attempt`, `original`: to run the original again (see steady);
+    `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
+    alike = same_in_full if strict else same
+    while True:
+        answer = search(alike)
+        searched = len(runner.runs)
+        if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
+            return Checked(answer, searched, [], target, runner)
+        ended, done = check(answer, alike)
+        if done or alike is same_in_full or search_again(runner, attempt, original, target, ended, what(answer)) is None:
+            return Checked(answer, searched, ended, target, runner)
+        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified

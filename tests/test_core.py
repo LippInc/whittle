@@ -35,7 +35,7 @@ from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
 from whittlelib.runner import decoded, ends, Runner, Stop  # noqa: E402
 from whittlelib.search import ddmin, reduce  # noqa: E402
-from whittlelib.workspace import stage, survey  # noqa: E402
+from whittlelib.workspace import survey  # noqa: E402
 
 
 def fake_runner(jobs=4, max_runs=None):
@@ -169,7 +169,7 @@ class DdminTest(unittest.TestCase):
         # alive are killed, and the answer is the smallest failing case found so far, already saved when found.
         runner, saved, stopped = fake_runner(jobs=1), [], []
         runner.stop_all = lambda: stopped.append(True)
-        runner.progress = lambda status=None: None
+        runner.progress = SimpleNamespace(show=lambda status=None: None)
 
         def fails_on(units):
             runner.runs.append(units)
@@ -1688,7 +1688,7 @@ class StageTest(unittest.TestCase):
         # round 3 (L4): Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
         # in place within the step in which whittle wrote it left time, size and change time as they were, and 6 runs
         # in 15 saw the rewritten file. A clock that does not move is played here by handing back the old stamps.
-        folder = stage(self.runner, {'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
+        folder = self.runner.workspace.stage({'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
         path = os.path.join(folder, 'cfg.txt')
         walk = survey
         frozen = walk(folder)
@@ -1698,7 +1698,7 @@ class StageTest(unittest.TestCase):
         def same_clock(at):
             return frozen
         with mock.patch('whittlelib.workspace.survey', same_clock):
-            stage(self.runner, {'cfg.txt': b'one\n'})
+            self.runner.workspace.stage({'cfg.txt': b'one\n'})
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 
@@ -1706,14 +1706,14 @@ class StageTest(unittest.TestCase):
         # a file whittle did not write in its latest clock tick is trusted by its stamp; a run that rewrote it at
         # another size and put the old modification time back is seen by the size (on Windows, where no change time
         # moves, by the size alone)
-        folder = stage(self.runner, {'cfg.txt': b'one\n'})
+        folder = self.runner.workspace.stage({'cfg.txt': b'one\n'})
         path = os.path.join(folder, 'cfg.txt')
         before = os.stat(path)
-        self.runner.latest[folder] = before.st_mtime_ns + before.st_ctime_ns + 10 ** 12  # far later writes since
+        self.runner.workspace.latest[folder] = before.st_mtime_ns + before.st_ctime_ns + 10 ** 12  # far later writes since
         with open(path, 'wb') as f:
             f.write(b'one and more\n')
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-        stage(self.runner, {'cfg.txt': b'one\n'})
+        self.runner.workspace.stage({'cfg.txt': b'one\n'})
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 
@@ -1721,7 +1721,7 @@ class StageTest(unittest.TestCase):
     def test_folders_a_run_made_read_only_or_unreadable_still_go(self):
         # round 3 (L3): rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
         # left at 555 or 000 kept the work folder in /tmp
-        folder = stage(self.runner, {'sub/f.txt': b'one'})
+        folder = self.runner.workspace.stage({'sub/f.txt': b'one'})
         for name in ('made', 'made2/deep'):
             os.makedirs(os.path.join(folder, name))
             with open(os.path.join(folder, name, 'x'), 'w'):
@@ -1737,18 +1737,18 @@ class ProgressTest(unittest.TestCase):
         options = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
         runner = Runner([sys.executable], options)
         self.addCleanup(runner.close)
-        runner.live = live
+        runner.progress.live = live
         return runner
 
     def test_a_terminal_gets_one_line_that_is_cleared_at_the_end(self):
         runner, err = self.runner(live=True), io.StringIO()
         with contextlib.redirect_stderr(err):
-            runner.progress('round 1 of 2: 5 pieces left')
+            runner.progress.show('round 1 of 2: 5 pieces left')
             runner.runs.extend([None] * 1234)
-            runner.progress()  # within a second of the last line: not drawn again
-            runner.shown -= 2
-            runner.progress()
-            runner.progress('')
+            runner.progress.show()  # within a second of the last line: not drawn again
+            runner.progress.drawn_at -= 2
+            runner.progress.show()
+            runner.progress.show('')
         runner.runs.clear()  # they stood in for runs; close() must not try to stop them
         self.assertEqual(err.getvalue().split('\r'), ['', '  round 1 of 2: 5 pieces left, 0 runs so far',
                                                        '  round 1 of 2: 5 pieces left, 1,234 runs so far',
@@ -1757,8 +1757,8 @@ class ProgressTest(unittest.TestCase):
     def test_a_log_or_a_pipe_gets_nothing(self):
         runner, err = self.runner(live=False), io.StringIO()
         with contextlib.redirect_stderr(err):
-            runner.progress('round 1 of 2: 5 pieces left')
-            runner.progress('')
+            runner.progress.show('round 1 of 2: 5 pieces left')
+            runner.progress.show('')
         self.assertEqual(err.getvalue(), '')
 
 

@@ -2,6 +2,7 @@
 import collections
 import difflib
 import itertools
+from typing import NamedTuple
 
 
 PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
@@ -9,14 +10,33 @@ PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past 
 #                       two 160,000-line JSON files took minutes, now 0.13 s, with the same two edits found
 
 
+class Slot(NamedTuple):
+    """One changed file: its path in GOOD and in BAD (None where it is absent; two paths for a rename), and whether
+    it changes as a whole (added, deleted or binary) rather than line by line."""
+    old: str
+    new: str
+    whole_file: bool
+
+
+class Edit(NamedTuple):
+    """One change in a slot: `kind` 'lines' replaces GOOD's lines [start, end) with `added` (counting from 0 in
+    GOOD's file); 'move' is a rename; 'whole' the whole file. `at`: where the added lines start in BAD, only to show
+    the answer."""
+    slot: int
+    kind: str
+    start: int
+    end: int
+    added: tuple
+    at: int
+
+
 def plan(good, bad):
-    """Slots (one per changed file: old path, new path, whole-file?) and the edits of each slot.
+    """The Slots (one per changed file) and the Edits of each slot.
 
     Text files get one edit per changed block of lines; added, deleted and binary files get one whole-file edit.
     A deleted and an added text file that are at least 50 % alike are a rename (git's own rule): one 'move' edit
     plus line edits against the old content, so the culprit lines can be found without dragging in the rename and
-    every import that follows it. An edit is (slot, kind, first line, end line, new lines, where the new lines start
-    in BAD): positions count from 0 in GOOD's file, except the last, which is only for showing the answer.
+    every import that follows it.
     """
     def is_text(data):
         return data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
@@ -40,37 +60,36 @@ def plan(good, bad):
         gone = [g for g in gone if g != old]
     slots = []
     for old, new in pairs + [(p, None) for p in gone]:
-        whole = not (is_text(good.get(old)) and is_text(bad.get(new)))  # added, deleted or binary
-        slots.append((old, new, whole))
+        slots.append(Slot(old, new, not (is_text(good.get(old)) and is_text(bad.get(new)))))
 
-    def edits(s, old, new, whole):
-        if whole:
-            return [(s, 'whole', 0, 0, (), 0)]
+    def edits(number, slot):
+        if slot.whole_file:
+            return [Edit(number, 'whole', 0, 0, (), 0)]
         found = []
-        if old != new:
-            found.append((s, 'move', 0, 0, (), 0))
-        before = good[old].splitlines(True)
-        after = bad[new].splitlines(True)
+        if slot.old != slot.new:
+            found.append(Edit(number, 'move', 0, 0, (), 0))
+        before = good[slot.old].splitlines(True)
+        after = bad[slot.new].splitlines(True)
         long = min(len(before), len(after)) > PRECISE_DIFF
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=long).get_opcodes():
             if tag != 'equal':
-                found.append((s, 'lines', i1, i2, tuple(after[j1:j2]), j1))
+                found.append(Edit(number, 'lines', i1, i2, tuple(after[j1:j2]), j1))
         return found
 
-    return slots, [edits(s, *slot) for s, slot in enumerate(slots)]
+    return slots, [edits(number, slot) for number, slot in enumerate(slots)]
 
 
 def refine(edit):
     """Split a block edit into single-line edits, so the answer is 1-minimal line by line (pytest #15412: the 15 lines
     of one new method, out of 186 one-line changes in its commit). Equal-sized blocks pair old and new line by line;
     others delete and insert. Each piece keeps its line's place in BAD, for showing the answer."""
-    s, kind, i1, i2, new, at = edit
+    slot, kind, start, end, added, at = edit
     if kind != 'lines':  # a rename or a whole-file change cannot be split
         return [edit]
-    if len(new) == i2 - i1:  # replaced line by line (a one-line edit comes back as it was)
-        return [(s, kind, i1 + k, i1 + k + 1, (line,), at + k) for k, line in enumerate(new)]
-    gone = [(s, kind, j, j + 1, (), at) for j in range(i1, i2)]
-    return gone + [(s, kind, i2, i2, (line,), at + k) for k, line in enumerate(new)]
+    if len(added) == end - start:  # replaced line by line (a one-line edit comes back as it was)
+        return [Edit(slot, kind, start + k, start + k + 1, (line,), at + k) for k, line in enumerate(added)]
+    gone = [Edit(slot, kind, j, j + 1, (), at) for j in range(start, end)]
+    return gone + [Edit(slot, kind, end, end, (line,), at + k) for k, line in enumerate(added)]
 
 
 def coarse(partition):
@@ -89,13 +108,13 @@ def coarse(partition):
 def materialize(slots, chosen, good, bad):
     """The files of one candidate: every changed slot written as GOOD plus the chosen edits (None = absent)."""
     files = {}
-    for s, (old, new, whole) in enumerate(slots):
+    for number, (old, new, whole_file) in enumerate(slots):
         # this slot's edits in GOOD's line order; lines inserted at one place keep their order in BAD
-        mine = sorted((e for e in chosen if e[0] == s), key=lambda e: (e[2], e[3], e[5]))
+        mine = sorted((edit for edit in chosen if edit.slot == number), key=lambda edit: (edit.start, edit.end, edit.at))
         for path in (old, new):
             if path:
                 files[path] = None  # absent, unless written below
-        if whole:
+        if whole_file:
             if mine and new:  # BAD's version, unless BAD deleted the file
                 files[new] = bad[new]
             elif not mine and old:  # GOOD's version, unless the file is new in BAD
@@ -104,11 +123,11 @@ def materialize(slots, chosen, good, bad):
         lines = good[old].splitlines(True)
         out = []
         pos = 0  # how far into GOOD's lines the candidate has got
-        for _, kind, i1, i2, added, _ in mine:
-            if kind == 'lines':
-                out += lines[pos:i1] + list(added)
-                pos = max(pos, i2)
-        moved = any(e[1] == 'move' for e in mine)
+        for edit in mine:
+            if edit.kind == 'lines':
+                out += lines[pos:edit.start] + list(edit.added)
+                pos = max(pos, edit.end)
+        moved = any(edit.kind == 'move' for edit in mine)
         files[new if moved else old] = b''.join(out + lines[pos:])
     return files
 
@@ -118,18 +137,18 @@ def clashes(good, bad, fold):
     file conf, BAD's conf/main.ini), and, where `fold` says the file system ignores case, two names that differ only
     in case (GOOD's notes.txt, BAD's NOTES.txt). Almost always none."""
     paths = sorted(set(good) | set(bad))
-    named = collections.defaultdict(list)  # a name as the file system reads it -> the paths that have it
+    by_name = collections.defaultdict(list)  # a name as the file system reads it -> the paths that have it
     for path in paths:
-        named[fold(path)].append(path)
+        by_name[fold(path)].append(path)
     folders = set()
-    for name in named:
+    for name in by_name:
         folder = name.rpartition('/')[0]
         while folder and folder not in folders:
             folders.add(folder)
             folder = folder.rpartition('/')[0]
-    pairs = [pair for same in named.values() for pair in itertools.combinations(same, 2)]
-    for name in named.keys() & folders:
-        pairs += [(path, inside) for path in named[name] for inside in paths if fold(inside).startswith(name + '/')]
+    pairs = [pair for alike in by_name.values() for pair in itertools.combinations(alike, 2)]
+    for name in by_name.keys() & folders:
+        pairs += [(path, inside) for path in by_name[name] for inside in paths if fold(inside).startswith(name + '/')]
     return pairs
 
 
@@ -145,8 +164,8 @@ def unbuildable(files, good, pairs):
 def describe(edit, slots, good, before=None):
     """One edit as a person reads a diff: where in BAD, what went, what came. An edit that goes on where `before`
     (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
-    s, kind, i1, i2, new, at = edit
-    old, path, _ = slots[s]
+    slot, kind, start, end, added, at = edit
+    old, path, _ = slots[slot]
     if kind == 'move' or (kind == 'whole' and old and path and old != path):  # a binary file is paired only unchanged
         return f'  {old} -> {path} (renamed)\n'
     if kind == 'whole':
@@ -162,11 +181,11 @@ def describe(edit, slots, good, before=None):
         texts = (line.decode('utf-8', 'replace') for line in lines)
         return ''.join(f'    {sign} {repr(text) if exact else text.rstrip()}\n' for text in texts)
 
-    if before and before[:2] == (s, kind) and before[3] == i1:  # goes on where the edit above ended
+    if before and (before.slot, before.kind) == (slot, kind) and before.end == start:  # goes on from the edit above
         where = ''
     else:
         where = f'  {path}:{at + 1}\n'
-    gone = good[old].splitlines(True)[i1:i2]
+    gone = good[old].splitlines(True)[start:end]
     # only line ends or trailing blanks differ (CRLF for LF, a final newline): quoted, or - and + would read the same
-    exact = [line.rstrip() for line in gone] == [line.rstrip() for line in new]
-    return where + show(gone, '-', exact) + show(new, '+', exact)
+    exact = [line.rstrip() for line in gone] == [line.rstrip() for line in added]
+    return where + show(gone, '-', exact) + show(added, '+', exact)

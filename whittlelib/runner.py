@@ -17,9 +17,9 @@ import time
 import uuid
 
 from .masking import Whole
-from .fingerprint import Outcome, failure, render, render_in_full, told
+from .fingerprint import Outcome, as_printed, failure, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
-from .files import rmtree
+from .workspace import Workspace
 
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
@@ -81,19 +81,11 @@ class Runner:
         self.args = args
         self.timeout = args.timeout
         self.runs = []
-        self.staged = {}  # per work folder, per file written by stage(): (its bytes, its stamp right after writing)
-        self.folders = {}  # per worker thread, its work folder (a new one when a run left the last one unusable)
-        self.modes = {}  # per work folder, the mode of each folder in it as stage() left it
-        self.latest = {}  # per work folder, the latest file time stage() saw there (see stage)
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         self.matcher = args.match and multiprocessing.get_context('spawn').Pool(1, helper_start)  # see matches()
-        self.temp = tempfile.mkdtemp(prefix='whittle-')
-        self.live = bool(sys.stderr) and sys.stderr.isatty()  # a progress line only on a terminal
-        self.status = ''  # what the search is doing, for the progress line
-        self.shown = 0.0  # when the progress line was last drawn
-        self.width = 0  # its length then, so a shorter line can cover it
-        self.lock = threading.Lock()
-        self.told = False  # whether the 'no timeout, still waiting' line was shown
+        self.workspace = Workspace()
+        self.progress = ProgressLine(self.runs)
+        self.waiting_said = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
         self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
@@ -128,7 +120,7 @@ class Runner:
                 self.runs.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
-            self.progress()
+            self.progress.show()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 proc.wait(self.timeout)
             code = proc.poll()  # None: still running when the timeout came
@@ -172,22 +164,22 @@ class Runner:
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
         Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too."""
         if self.args.match:
-            return 'output matches' if self.matches(text) else 'no match'
+            return Outcome('output matches' if self.matches(text) else 'no match')
         if code is None:
-            return 'timeout'
+            return Outcome('timeout')
         if code == 0:
-            return 'pass'
+            return Outcome('pass')
         if self.args.any_failure:
-            return 'failure'
+            return Outcome('failure')
         how = f"{'exit' if code > 0 else 'signal'} {abs(code)}: "  # a negative code: the signal that ended it (POSIX)
         found = failure(text, self.inputs)
         outcome = Outcome(how + render(found))
         kind = 'exit code' if code > 0 else 'signal'
         outcome.basis = {'code': f'{kind} only', 'summary': f'{kind} and summary line only',
-                         'last': f'{kind} and last line only'}.get(found[4])
+                         'last': f'{kind} and last line only'}.get(found.form)
         if self.source is not None:
             full = render_in_full(found, self.source)
-            outcome.full, outcome.told = Whole(how + full, full.echoes), how + told(found)
+            outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(found)
         return outcome
 
     def matches(self, text):
@@ -219,8 +211,8 @@ class Runner:
         futures = [self.pool.submit(fn, item) for item in items]
         try:
             while concurrent.futures.wait(futures, timeout=1).not_done:
-                if self.timeout is None and not self.told and self.oldest_run() > NOTICE:
-                    self.told = True
+                if self.timeout is None and not self.waiting_said and self.oldest_run() > NOTICE:
+                    self.waiting_said = True
                     sys.stderr.write(f'whittle: a run has gone on for {NOTICE} s and there is no --timeout, so '
                                      'whittle waits for it; if the command hangs, stop whittle (Ctrl-C) and give '
                                      '--timeout SECONDS: a run that goes past it then counts as the failure "timeout"\n')
@@ -230,23 +222,6 @@ class Runner:
                 future.cancel()
             raise
         return [future.result() for future in futures]
-
-    def progress(self, status=None):
-        """Keep one line on the terminal up to date, at most once a second, so a long search is visibly alive; a new
-        status draws at once, and '' clears the line. Only on a terminal: a log, a pipe or a test sees nothing."""
-        if not self.live:
-            return
-        with self.lock:
-            if status is not None:
-                self.status = status
-            elif time.monotonic() - self.shown < 1:
-                return
-            self.shown = time.monotonic()
-            line = f'  {self.status}, {len(self.runs):,} runs so far' if self.status else ''
-            if line or self.width:
-                sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))
-                sys.stderr.flush()
-            self.width = len(line)
 
     def fewer_jobs(self, jobs):
         """Run at most `jobs` at a time from here on; True if that is fewer than before. Only before the first run."""
@@ -280,7 +255,36 @@ class Runner:
             self.matcher.terminate()  # and with it a search that would never end
             self.matcher.join()
         self.reap(every=True)
-        rmtree(self.temp)
+        self.workspace.remove()
+
+
+class ProgressLine:
+    """One line on the terminal that says what the search is doing and how many runs it has made, so a long search
+    is visibly alive. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
+
+    def __init__(self, runs):
+        self.runs = runs  # the runner's list of runs: its length is the count shown
+        self.live = bool(sys.stderr) and sys.stderr.isatty()
+        self.status = ''  # what the search is doing
+        self.drawn_at = 0.0  # when the line was last drawn
+        self.width = 0  # its length then, so a shorter line can cover it
+        self.lock = threading.Lock()
+
+    def show(self, status=None):
+        """Draw the line again, at most once a second; a new status draws at once, and '' clears the line."""
+        if not self.live:
+            return
+        with self.lock:
+            if status is not None:
+                self.status = status
+            elif time.monotonic() - self.drawn_at < 1:
+                return
+            self.drawn_at = time.monotonic()
+            line = f'  {self.status}, {len(self.runs):,} runs so far' if self.status else ''
+            if line or self.width:
+                sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))
+                sys.stderr.flush()
+            self.width = len(line)
 
 
 def helper_start():

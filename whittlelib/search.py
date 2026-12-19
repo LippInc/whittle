@@ -105,11 +105,11 @@ def reduce(runner, rounds, kept, fails_on, save):
         nonlocal kept
         kept = pick(set(chosen))
         save(kept)
-        runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+        runner.progress.show(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
 
     try:
         for number, regroup in enumerate(rounds, 1):
-            runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+            runner.progress.show(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better))
@@ -118,7 +118,7 @@ def reduce(runner, rounds, kept, fails_on, save):
         if isinstance(stop, KeyboardInterrupt):
             runner.interrupted = True
         runner.stop_all()
-        runner.progress('')
+        runner.progress.show('')
         print('stopped early: reporting the smallest failing case found so far')
-    runner.progress('')
+    runner.progress.show('')
     return kept

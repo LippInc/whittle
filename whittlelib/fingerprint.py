@@ -6,38 +6,39 @@ import re
 
 from .text import cut
 from .masking import MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
-from .output import COLOUR, NAMED, single_failure
+from .output import COLOUR, NAMED, Failure, single_failure
 from .suites import test_failures
 
 
 class Outcome(str):
-    """How a failing run ended, as the search compares runs (`exit 1: KeyError: 'price' in total`); `full`: its
-    strict fingerprint, a Whole, which the final check compares too (None when there is none to compare); `told`:
-    the error as printed, cut to 300 characters, for a person to read; `basis`: when whittle read no specific error
-    message, what it actually compared (`exit code only`, `exit code and last line only`, etc.), else None."""
+    """How a run ended, as the search compares runs: `pass`, `timeout`, `output matches`, or a failure's signature
+    (`exit 1: KeyError: 'price' in total`). Once shrink or diff has given the runner its input, a failure also has:
+    `full`, its strict fingerprint, a Whole, which the final check compares too (None when there is none to compare);
+    `printed`, the error as printed, cut to 300 characters, for a person to read. `basis`: when whittle read no
+    specific error message, what it compared instead (`exit code only`, `exit code and last line only`, ...)."""
     full = None
-    told = None
+    printed = None
     basis = None
 
 
 def failure(text, inputs=None):
-    """What a run's output says went wrong, as raw lines: (said, causes, frames, tests, form).
+    """What a run's output says went wrong, as raw lines: a Failure (said, causes, frames, tests, form).
 
     When the output comes from a test runner with per-test failure blocks (`unittest`, `pytest`, `node --test`,
     `cargo test`, `jest`, `vitest`, `mocha`, `go test`, `rspec`, JUnit/Maven/Gradle, `dotnet test`, `PHPUnit`),
     `form` is `'tests'` and `said` is a sorted list of `(test_name, sub_failure)` pairs — every failing test and its
     own failure count. Otherwise `single_failure()` reads the exception (with its message, cause and innermost frame;
     frames outside `inputs` keep their line number), else a compiler's first error (coded or plain `error:`), else
-    `error_lines()` (which distinguishes a real error line `'line'` from weak fallbacks `'code'`, `'summary'`, `'last'`).
+    the line that looks most like an error (`'line'`), or a weak fallback (`'code'`, `'summary'`, `'last'`).
     """
     text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
     lines = text.split('\n')
-    runners = test_failures(lines)
-    if runners:
-        items = [(name, single_failure('\n'.join(body), inputs) if any(l.strip() for l in body) else None)
-                 for name, body in runners]
-        items.sort(key=lambda item: (item[0], render(item[1]) if item[1] else ''))
-        return items, [], [], [], 'tests'
+    tests = test_failures(lines)
+    if tests:
+        each_test = [(name, single_failure('\n'.join(body), inputs) if any(line.strip() for line in body) else None)
+                     for name, body in tests]
+        each_test.sort(key=lambda item: (item[0], render(item[1]) if item[1] else ''))
+        return Failure(each_test, [], [], [], 'tests')
     return single_failure(text, inputs)
 
 
@@ -146,12 +147,12 @@ def render_in_full(found, source):
     return Whole(' '.join(parts + ['in ' + f for f in frames] + [f'(from {whole(c)})' for c in causes] + tests), echoes)
 
 
-def told(found):
+def as_printed(found):
     """What failure() found as the program printed it, on one line, cut to 300 characters: for a person comparing two
     errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
     said, causes, frames, tests, form = found
     if form == 'tests':
-        return cut(' | '.join(f'{name}: {told(sub)}' if sub else name for name, sub in said), 300)
+        return cut(' | '.join(f'{name}: {as_printed(sub)}' if sub else name for name, sub in said), 300)
 
     def line(statement):
         return ' '.join(part.strip() for part in statement if part.strip())
@@ -167,8 +168,8 @@ def whole_alike(target, whole):
     key it looks up, always."""
     if whole is None or whole != target:
         return False
-    ours, theirs = getattr(whole, 'echoes', ()), getattr(target, 'echoes', ())
-    return len(ours) == len(theirs) and all(left_of(echo, of) for echo, of in zip(ours, theirs))
+    return len(whole.echoes) == len(target.echoes) and all(
+        left_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
 
 
 def left_of(part, whole):
@@ -194,16 +195,14 @@ def same_in_full(target, outcome):
     """same(), and a strict fingerprint that matches the target's too (whole_alike). Where the target has none (its
     whole error changed from run to run), the very same fingerprint: same()'s wildcard is safe only with the strict
     check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
-    full = getattr(target, 'full', None)
-    if full is None:
+    if target.full is None:
         return outcome == target
-    return same(target, outcome) and whole_alike(full, getattr(outcome, 'full', None))
+    return same(target, outcome) and whole_alike(target.full, outcome.full)
 
 
 def in_full(outcome):
     """An outcome's strict fingerprint and what its <in>s stand for: two runs alike to the letter have the same."""
-    full = getattr(outcome, 'full', None)
-    return full, getattr(full, 'echoes', ())
+    return outcome.full, () if outcome.full is None else outcome.full.echoes
 
 
 def fails_otherwise(target, outcomes):
@@ -216,11 +215,11 @@ def fails_otherwise(target, outcomes):
 
 def differs(target):
     """How an answer that fails as the target by its fingerprint can still differ, for the NOT verified line."""
-    return 'with another whole error' if getattr(target, 'full', None) is not None else 'not exactly'
+    return 'with another whole error' if target.full is not None else 'not exactly'
 
 
 def two_errors(target, outcome):
     """The original's error and an answer's as printed, one under the other, for a person to compare."""
-    def shown(outcome):
-        return getattr(outcome, 'told', None) or cut(getattr(outcome, 'full', None) or outcome, 300)
-    return f'  original: {shown(target)}\n  answer:   {shown(outcome)}'
+    def readable(outcome):
+        return outcome.printed or cut(outcome.full or outcome, 300)
+    return f'  original: {readable(target)}\n  answer:   {readable(outcome)}'

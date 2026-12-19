@@ -4,6 +4,7 @@ looks most like an error. fingerprint.py turns these lines into the fingerprints
 import bisect
 import os
 import re
+from typing import NamedTuple
 
 from .text import indent
 from .masking import mask
@@ -21,11 +22,12 @@ NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: 
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 PY_FRAME_LOC = re.compile(r'File "([^"]+)", line (\d+), in (\S+)')
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-AT_FRAME_LOC = re.compile(
-    r'^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^()\n]+?):(\d+)(?::\d+)?\)'
-    r'|^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^():\n]+)\)'
-    r'|^\s+at ([\w.$<>`+]+)(?:\([^)\n]*\))? in ([^\n]+):line (\d+)'
-    r'|^\s+at ([^\s():\n][^()\n]*?):(\d+)(?::\d+)?\s*$',
+AT_FRAME_LOC = re.compile(  # the same frames with their place, in one of four forms:
+    r'^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?(?P<func>[\w.$<>]+)(?: \[as [^\]]+\])? ?'  # `at f (x.js:3:9)`
+    r'\((?P<file>[^()\n]+?):(?P<line>\d+)(?::\d+)?\)'
+    r'|^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?(?P<placeless>[\w.$<>]+)(?: \[as [^\]]+\])? ?\((?:[^():\n]+)\)'  # `(<anonymous>)`
+    r'|^\s+at (?P<cs_func>[\w.$<>`+]+)(?:\([^)\n]*\))? in (?P<cs_file>[^\n]+):line (?P<cs_line>\d+)'  # C#
+    r'|^\s+at (?P<only_file>[^\s():\n][^()\n]*?):(?P<only_line>\d+)(?::\d+)?\s*$',  # `at x.js:3:9`, no function
     re.M,
 )
 ELIXIR_FRAME = r'(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+\S'
@@ -83,6 +85,20 @@ MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
 
 
+class Failure(NamedTuple):
+    """What a run's output says went wrong, as raw lines. `form` says how it was read: 'exception' (`said`, the
+    statement lines of the error; `causes`, those of the errors it was raised from, outermost first; `frames`, its
+    innermost function and where it was; `tests`, the FAILED/ERROR lines of a test summary), 'diagnostic' (a
+    compiler's first error and its notes), 'tests' (`said` is [(test name, its own Failure or None)]), or for output
+    with neither: 'line' (the line that looks most like an error), 'summary' (only a count or a bare error line),
+    'last' (no line looked like an error: the last one), 'code' (no output at all)."""
+    said: list
+    causes: list
+    frames: list
+    tests: list
+    form: str
+
+
 class InputScope:
     """Which file paths belong to the input being changed during a search (their line numbers move as the input
     shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
@@ -102,13 +118,13 @@ class InputScope:
     def is_input(self, file_path):
         if not file_path:
             return True
-        low = file_path.strip()
-        if not low or low.startswith('<') or low in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
+        path = file_path.strip()
+        if not path or path.startswith('<') or path in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
             return True
-        is_abs = os.path.isabs(low) or bool(re.match(r'^[A-Za-z]:[\\/]|^/', low))
+        is_abs = os.path.isabs(path) or bool(re.match(r'^[A-Za-z]:[\\/]|^/', path))
         if self.relative_is_input and not is_abs:
             return True
-        norm = os.path.normcase(os.path.abspath(low)) if is_abs else None
+        norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
         if norm:
             try:
                 if os.path.commonpath([self.temp, norm]) == self.temp:
@@ -117,7 +133,7 @@ class InputScope:
                 pass
             if norm in self.paths:
                 return True
-        base = os.path.normcase(os.path.basename(low.replace('\\', '/')))
+        base = os.path.normcase(os.path.basename(path.replace('\\', '/')))
         if base in self.names and (not is_abs or (norm and norm in self.paths)):
             return True
         return False
@@ -144,15 +160,15 @@ def is_runtime_frame(func, file_path):
 def at_frames_with_loc(text):
     """Extract JS/Java/C# `at ...` stack frames as [(func, file_path, line), ...] in innermost-first order."""
     out = []
-    for m in AT_FRAME_LOC.finditer(text):
-        if m[1]:
-            out.append((m[1], m[2], m[3]))
-        elif m[4]:
-            out.append((m[4], None, None))
-        elif m[6]:
-            out.append((m[6], m[7], m[8]))
-        elif m[9]:
-            out.append((None, m[9], m[10]))
+    for frame in AT_FRAME_LOC.finditer(text):
+        if frame['func']:
+            out.append((frame['func'], frame['file'], frame['line']))
+        elif frame['placeless']:
+            out.append((frame['placeless'], None, None))
+        elif frame['cs_func']:
+            out.append((frame['cs_func'], frame['cs_file'], frame['cs_line']))
+        elif frame['only_file']:
+            out.append((None, frame['only_file'], frame['only_line']))
     return out
 
 
@@ -168,9 +184,9 @@ def extract_frames(text, inputs=None):
                   or [(fn, fp, ln) for fp, ln, fn in RUBY_FRAME_LOC.findall(text)]
                   or [(None, fp, ln) for fp, ln in GO_FRAME_LOC.findall(text)])
     if not all_frames:
-        pt = PYTEST_LOC.findall(text)
-        if pt:
-            fp, ln, fn = pt[-1]
+        pytest_frames = PYTEST_LOC.findall(text)
+        if pytest_frames:
+            fp, ln, fn = pytest_frames[-1]
             all_frames = [(fn or None, fp, ln)]
     if not all_frames:
         return []
@@ -193,16 +209,16 @@ def extract_frames(text, inputs=None):
 
 def pytest_e_block(lines):
     """Last contiguous block of pytest `E   ...` lines (e.g. `E   assert 6765 == 100`), stripped of the `E` prefix."""
-    blocks, cur = [], []
+    found, current = [], []
     for line in lines:
         if PYTEST_E.match(line):
-            cur.append(line[1:].strip())
-        elif cur:
-            blocks.append([l for l in cur if l])
-            cur = []
-    if cur:
-        blocks.append([l for l in cur if l])
-    return blocks[-1] if blocks else []
+            current.append(line[1:].strip())
+        elif current:
+            found.append([e_line for e_line in current if e_line])
+            current = []
+    if current:
+        found.append([e_line for e_line in current if e_line])
+    return found[-1] if found else []
 
 
 def single_failure(text, inputs=None):
@@ -212,10 +228,10 @@ def single_failure(text, inputs=None):
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
     if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
-        found = list(SAID.finditer(text))
-        first = [m for m in found if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
-        if found:
-            chain = [said_lines(text, lines, first, (first or found)[-1])]
+        messages = list(SAID.finditer(text))
+        first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
+        if messages:
+            chain = [said_lines(text, lines, first, (first or messages)[-1])]
         else:
             e_lines = pytest_e_block(lines)
             exc = EXCEPTION.findall(text)[-1:]
@@ -225,19 +241,19 @@ def single_failure(text, inputs=None):
                 chain = [exc]
     said, causes = chain[0], chain[1:]
     if said or frames or tests:
-        return said, causes, frames, tests, 'exception'
+        return Failure(said, causes, frames, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
         if diag and not SUMMARY.search(line):
             kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
-            return [f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
-    err, kind = error_lines_kind(lines)
-    extra = []
-    if inputs is not None:
-        rp = RUST_PANIC_LOC.findall(text)
-        if rp and not inputs.is_input(rp[-1][0]):
-            extra = [f'{base_of(rp[-1][0])}:{rp[-1][1]}']
-    return err, [], extra, [], kind
+            return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')
+    said, form = error_lines(lines)
+    frames = []
+    if inputs is not None:  # a Rust panic names where it happened: in the program, that place counts
+        panics = RUST_PANIC_LOC.findall(text)
+        if panics and not inputs.is_input(panics[-1][0]):
+            frames = [f'{base_of(panics[-1][0])}:{panics[-1][1]}']
+    return Failure(said, [], frames, [], form)
 
 
 def said_lines(text, lines, first, said):
@@ -396,7 +412,7 @@ def notes(lines):
     return said
 
 
-def error_lines_kind(lines):
+def error_lines(lines):
     """For output with no exception and no compiler diagnostic: (lines, kind) where `kind` is `'line'` for a telling
     error line or localized diagnostic, `'code'` for `(no output)`, `'summary'` for only a count/bare error line, or
     `'last'` when whittle read no error-looking line at all and fell back to the last line."""

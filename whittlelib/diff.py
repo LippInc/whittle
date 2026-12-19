@@ -4,99 +4,45 @@ import os
 
 from .masking import Source
 from .output import InputScope
-from .fingerprint import differs, fails_otherwise, same, same_in_full, two_errors
+from .fingerprint import Outcome, same, same_in_full
 from .runner import decoded
 from .files import ignores_case
-from .workspace import stage
 from .search import reduce, search_cap
 from .rounds import each, nested
-from .checking import hint, search_again, trust
+from .checking import compared_by, hint, search_and_check, trust
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
 
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
+UNBUILDABLE = Outcome('cannot be built: a file and a folder of one name')
 
 
-def shown(value):
-    """An environment value as the answer shows it: (unset), as it is, or quoted when it holds a newline or a tab."""
-    if value is None:
-        return '(unset)'
-    return value if value.isprintable() else repr(value)
+class Changes:
+    """What diff searches through: `edits`, the changes from GOOD to BAD; `rounds`, how they are grouped, coarse to
+    fine; `attempt(chosen)`, a run of GOOD with the chosen edits; `show(edit, before)`, an edit as the answer shows it;
+    `source`, the texts a message may quote from the input; `scope`, which files are the input (InputScope);
+    `in_trees`, whether the command runs inside a copy of each tree."""
+
+    def __init__(self, edits, rounds, attempt, show, source, scope, in_trees):
+        self.edits, self.rounds, self.attempt, self.show = edits, rounds, attempt, show
+        self.source, self.scope, self.in_trees = source, scope, in_trees
 
 
 def diff(args, runner):
     """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways."""
-    single = None
-    if args.env:
-        good = read_env(args.inputs[0])
-        bad = read_env(args.inputs[1])
-        edits = [key for key in sorted(set(good) | set(bad)) if good.get(key) != bad.get(key)]
-        rounds = [each]
-        base = {**os.environ, **good}
-
-        def show(key, before):
-            return f'  {key}: {shown(good.get(key))} -> {shown(bad.get(key))}\n'
-
-        def attempt(keys):  # GOOD's environment with BAD's value of each chosen variable
-            env = dict(base)
-            for key in edits:
-                env[key] = bad.get(key) if key in keys else good.get(key)
-            return runner.run(env={key: value for key, value in env.items() if value is not None})  # None: unset
-
-        source = [value for key in edits for value in (good.get(key), bad.get(key)) if value is not None]
-    else:
-        single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
-        skipped = {'GOOD': [], 'BAD': []}
-        good = load(args.inputs[0], single, skipped['GOOD'])
-        bad = load(args.inputs[1], None, skipped['BAD'])
-        same_kind(*args.inputs[:2])
-        for side, paths in skipped.items():
-            if paths:
-                print(f'{side}: {len(paths):,} not copied, as whittle copies files only (a link to a folder or to nowhere, '
-                      f'a pipe, a device; in a git revision a link or submodule): {", ".join(sorted(paths)[:3])}'
-                      + (', ...' if len(paths) > 3 else ''))
-        most = len(good.keys() | bad.keys())  # the most files one candidate can hold: GOOD's alone undercounted a
-        if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, most))):  # small GOOD against a large BAD
-            print(f'{most:,} files in GOOD and BAD: {args.jobs} run{"s" * (args.jobs > 1)} at a time, as each needs its '
-                  'own copy of the tree')
-        slots, groups = plan(good, bad)
-        by_file = [[line for e in group for line in refine(e)] for group in groups]
-        by_hunk = [refine(e) for group in groups for e in group]
-        edits = [e for part in by_file for e in part]
-        rounds = [coarse(by_file), coarse(by_hunk)]
-        rounds += nested(edits, lambda e: (e[4] or [b''])[0])  # then blocks of the lines put in
-        rounds.append(each)  # then single lines
-
-        def show(edit, before):
-            return describe(edit, slots, good, before)
-
-        clash = clashes(good, bad, str.lower if ignores_case(runner.temp) else (lambda path: path))
-        for side, tree in (('GOOD', good), ('BAD', bad)):
-            both = [(one, other) for one, other in clash if one in tree and other in tree]
-            if both:
-                raise SystemExit(f'whittle: {side} holds {both[0][0]} and {both[0][1]}, which this file system cannot '
-                                 'keep apart (it ignores case in names); run whittle where names keep their case '
-                                 '(Linux, WSL)')
-
-        def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
-            files = materialize(slots, chosen, good, bad)
-            if clash and unbuildable(files, good, clash):
-                return 'cannot be built: a file and a folder of one name', 0.0
-            folder = stage(runner, files, good)
-            return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
-
-        changed = {path for old, new, _ in slots for path in (old, new) if path}
-        source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
+    changes = environment_changes(args, runner) if args.env else file_changes(args, runner)
+    edits, attempt = changes.edits, changes.attempt
 
     def good_failed():
         raise SystemExit(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
                          f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
                          'on something outside GOOD and BAD')
 
-    def search():
+    def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
-        found = reduce(runner, rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]), lambda chosen: None)
+        found = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]),
+                       lambda chosen: None)
         if not found:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()
         if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):
@@ -104,58 +50,133 @@ def diff(args, runner):
                 good_failed()
         return found
 
-    runner.source = Source('\n'.join(source))  # what a message may quote from the input: the changed files, or values
-    if args.env:
-        runner.inputs = InputScope(runner.temp)
-    elif single:
-        runner.inputs = InputScope(runner.temp, paths=args.inputs[:2],
-                                   names=[os.path.basename(args.inputs[0]), single])
-    else:
-        runner.inputs = InputScope(runner.temp, paths=[p for p in args.inputs[:2] if os.path.isdir(p)],
-                                   relative_is_input=True)
+    def check(found, alike):
+        return [outcome for outcome, _ in runner.repeat(attempt, found)], False
+
+    def show(found):
+        return ''.join(changes.show(edit, before) for before, edit in zip([None] + found, found))
+
+    runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
+    runner.inputs = changes.scope
     target = trust(runner, args, 'BAD', attempt, edits)
-    clean = [fp for fp, _ in runner.repeat(attempt, [])]
-    basis = getattr(target, 'basis', None)
-    target_note = f'; compared by {basis}' if basis else ''
-    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}{target_note})')
-    if any(same_in_full(target, fp) for fp in clean):
-        in_trees = not args.env and not single
+    clean = [outcome for outcome, _ in runner.repeat(attempt, [])]
+    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
+          f'{compared_by(target)})')
+    if any(same_in_full(target, outcome) for outcome in clean):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
-                            if in_trees and target != 'timeout' else '') + hint(runner, target))
-    alike = same if getattr(target, 'full', None) is not None else same_in_full  # as in shrink
-    if alike is same and any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
+                            if changes.in_trees and target != 'timeout' else '') + hint(runner, target))
+    strict = target.full is None  # as in shrink
+    if not strict and any(same(target, outcome) for outcome in clean):  # only whole errors tell GOOD's from BAD's
         print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
               'errors')
-        alike = same_in_full
-    while True:
-        found = search()
-        searched = len(runner.runs)  # the runs that found it; the check's runs are the N/N below
-        if runner.interrupted:
-            print(f'{len(found)} of {len(edits)} changes so far ({searched} runs):')
-            print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
-            print(f'not verified: stopped by {runner.why}')
-            return 130
-        ended = [fp for fp, _ in runner.repeat(attempt, found)]
-        if alike is same_in_full or search_again(runner, attempt, edits, target, ended,
-                                                 f'{len(found)} of {len(edits)} changes') is None:
-            break
-        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
-    other = fails_otherwise(target, ended)
-    yes = sum(same_in_full(target, fp) for fp in ended)
-    back = sum(same_in_full(target, fp) for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
-    if yes == args.runs and (back or runner.stopped and len(found) < len(edits)):
-        if any(same_in_full(target, fp) for fp, _ in (runner.repeat(attempt, []) if back else [attempt([])])):
+        strict = True
+    checked = search_and_check(runner, target, strict, search, check, attempt, edits,
+                               lambda found: f'{len(found)} of {len(edits)} changes')
+    found = checked.answer
+    if checked.interrupted:
+        print(f'{len(found)} of {len(edits)} changes so far ({checked.searched} runs):')
+        print(show(found), end='')
+        print(f'not verified: stopped by {runner.why}')
+        return 130
+    rest = [edit for edit in edits if edit not in found]
+    back = sum(same_in_full(target, outcome) for outcome, _ in runner.repeat(attempt, rest))
+    # GOOD once more when BAD - these still failed, or a stopped search did not try them all: it must still pass
+    if checked.verified and (back or (runner.stopped and len(found) < len(edits))):
+        if any(same_in_full(target, outcome) for outcome, _ in (runner.repeat(attempt, []) if back else [attempt([])])):
             good_failed()
-    print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')
-    print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
-    ok = yes == args.runs
-    vtag = f'verified (by {basis})' if basis else 'verified'
-    print(f'{vtag if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
-          f'BAD - these fails that way {back}/{args.runs}'
-          + (('\nso reverting just these ends this failure' if not back else '\nother changes cause it too') if ok else
-             f'\nit fails as the target by its fingerprint, but {differs(target)}:\n{two_errors(target, other)}'
-             if other is not None else
-             '\nthe failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
-             'something outside GOOD and BAD'))
-    return 0 if ok else 1
+    print(f'{len(found)} of {len(edits)} changes cause it ({checked.searched} runs):')
+    print(show(found), end='')
+    print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
+          f'{checked.confirmed}/{args.runs}; BAD - these fails that way {back}/{args.runs}\n{verdict(checked, back)}')
+    return 0 if checked.verified else 1
+
+
+def verdict(checked, back):
+    """What the check of a diff's answer means, under its numbers."""
+    if checked.verified:
+        return 'so reverting just these ends this failure' if not back else 'other changes cause it too'
+    if checked.other is not None:
+        return f'it fails as the target by its fingerprint, but {checked.how_it_differs()}'
+    return ('the failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
+            'something outside GOOD and BAD')
+
+
+def environment_changes(args, runner):
+    """diff --env: the variables that differ, each one edit; a candidate is GOOD's environment with BAD's value of
+    each chosen variable."""
+    good = read_env(args.inputs[0])
+    bad = read_env(args.inputs[1])
+    edits = [key for key in sorted(set(good) | set(bad)) if good.get(key) != bad.get(key)]
+    base = {**os.environ, **good}
+
+    def show(key, before):
+        return f'  {key}: {env_value(good.get(key))} -> {env_value(bad.get(key))}\n'
+
+    def attempt(keys):
+        env = dict(base)
+        for key in edits:
+            env[key] = bad.get(key) if key in keys else good.get(key)
+        return runner.run(env={key: value for key, value in env.items() if value is not None})  # None: unset
+
+    source = [value for key in edits for value in (good.get(key), bad.get(key)) if value is not None]
+    return Changes(edits, [each], attempt, show, source, InputScope(runner.workspace.root), in_trees=False)
+
+
+def env_value(value):
+    """An environment value as the answer shows it: (unset), as it is, or quoted when it holds a newline or a tab."""
+    if value is None:
+        return '(unset)'
+    return value if value.isprintable() else repr(value)
+
+
+def file_changes(args, runner):
+    """diff of two files or two trees (folders, git revisions): the changed lines of each file, and whole files
+    added, deleted or renamed; a candidate is GOOD with the chosen edits, written in a run folder."""
+    single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
+    skipped = {'GOOD': [], 'BAD': []}
+    good = load(args.inputs[0], single, skipped['GOOD'])
+    bad = load(args.inputs[1], None, skipped['BAD'])
+    same_kind(*args.inputs[:2])
+    for side, paths in skipped.items():
+        if paths:
+            print(f'{side}: {len(paths):,} not copied, as whittle copies files only (a link to a folder or to nowhere, '
+                  f'a pipe, a device; in a git revision a link or submodule): {", ".join(sorted(paths)[:3])}'
+                  + (', ...' if len(paths) > 3 else ''))
+    most = len(good.keys() | bad.keys())  # the most files one candidate can hold: GOOD's alone undercounted a
+    if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, most))):  # small GOOD against a large BAD
+        print(f'{most:,} files in GOOD and BAD: {args.jobs} run{"s" * (args.jobs > 1)} at a time, as each needs its '
+              'own copy of the tree')
+    slots, groups = plan(good, bad)
+    by_file = [[line for edit in group for line in refine(edit)] for group in groups]
+    by_hunk = [refine(edit) for group in groups for edit in group]
+    edits = [edit for part in by_file for edit in part]
+    rounds = [coarse(by_file), coarse(by_hunk)]
+    rounds += nested(edits, lambda edit: (edit.added or [b''])[0])  # then blocks of the lines put in
+    rounds.append(each)  # then single lines
+
+    def show(edit, before):
+        return describe(edit, slots, good, before)
+
+    clash = clashes(good, bad, str.lower if ignores_case(runner.workspace.root) else (lambda path: path))
+    for side, tree in (('GOOD', good), ('BAD', bad)):
+        both = [(one, other) for one, other in clash if one in tree and other in tree]
+        if both:
+            raise SystemExit(f'whittle: {side} holds {both[0][0]} and {both[0][1]}, which this file system cannot '
+                             'keep apart (it ignores case in names); run whittle where names keep their case '
+                             '(Linux, WSL)')
+
+    def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
+        files = materialize(slots, chosen, good, bad)
+        if clash and unbuildable(files, good, clash):
+            return UNBUILDABLE, 0.0
+        folder = runner.workspace.stage(files, good)
+        return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
+
+    changed = {path for old, new, _ in slots for path in (old, new) if path}
+    source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
+    if single:
+        scope = InputScope(runner.workspace.root, paths=args.inputs[:2], names=[os.path.basename(args.inputs[0]), single])
+    else:
+        scope = InputScope(runner.workspace.root, paths=[p for p in args.inputs[:2] if os.path.isdir(p)], relative_is_input=True)
+    return Changes(edits, rounds, attempt, show, source, scope, in_trees=not single)

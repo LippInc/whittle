@@ -7,13 +7,12 @@ import sys
 
 from .masking import Source
 from .output import InputScope
-from .fingerprint import differs, fails_otherwise, same, same_in_full, two_errors
+from .fingerprint import same, same_in_full
 from .runner import decoded
 from .files import regular, write_file
-from .workspace import stage
 from .search import reduce
 from .rounds import bracket_rounds, each, nested
-from .checking import hint, search_again, trust
+from .checking import compared_by, hint, search_and_check, trust
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -27,7 +26,6 @@ def shrink(args, runner):
     so `glue` drops such dangling commas from every candidate, unless the original file has some of its own (Python
     tuples, CSV), which are left exactly as written. On the JSON fixture: 24 bytes in 356 runs instead of 38 in 941.
     There is no byte round: on the JSON fixture it removed nothing and cost 13 % of the runs (measured 2026-12-18).
-    The answer goes to FILE.whittled.EXT: FILE.min.EXT is often a real minified file that must not be overwritten.
     """
     path = args.inputs[0]
     if os.path.isdir(path):
@@ -36,11 +34,7 @@ def shrink(args, runner):
     original = pathlib.Path(path).read_bytes()
     name = os.path.basename(path)
     keep_commas = bool(DANGLING.search(original))
-    stem, ext = os.path.splitext(path)
-    out = pathlib.Path(f'{stem}.whittled{ext}')  # crash.json -> crash.whittled.json
-    if out.exists() and not (out.is_file() and os.access(out, os.W_OK)):  # found before the search, not after it: a
-        raise SystemExit(f'whittle: the answer goes to {out}, which is a folder or read-only, or a pipe or a device; '
-                         'move it out of the way')  # a pipe no one reads (mkfifo) hung whittle at its first save
+    saved = AnswerFile(path)
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
@@ -48,149 +42,186 @@ def shrink(args, runner):
         return data if keep_commas else DANGLING.sub(rb'\1', data)
 
     def attempt(data):
-        folder = stage(runner, {name: data})
+        folder = runner.workspace.stage({name: data})
         return runner.run(os.path.join(folder, name))
 
-    def tokens(kept):
-        """Every run of letters, of digits or of spaces, and every other byte, is a unit (so `line_137421_BOOM_xx`
-        can shrink to `BOOM`; as one word it could only go whole). A run of letters or digits longer than 64 is cut into
-        pieces of 64 (a run of blanks is not: on 100 KB of them that made no difference)."""
-        return each(re.findall(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]', glue(kept)))
-
-    def letters(kept):
-        """The last round: a run of more than 16 letters, digits or blanks left (`aaa...BOOM...bbb`, a word the token
-        round could only keep whole; a tab inside 100 KB of spaces) is split into its bytes, so a culprit inside it
-        shrinks to itself. Other tokens stay units. With no such run left the round has nothing to remove and runs
-        nothing."""
-        units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', glue(kept))
-        long = [len(unit) > 16 and (unit.isalnum() or unit.isspace()) for unit in units]
-        if not any(long):
-            return [(units, False)]
-        return [([piece], True) for unit, split in zip(units, long)
-                for piece in ([unit[i:i + 1] for i in range(len(unit))] if split else [unit])]
-
-    def fails(kept):
-        return alike(target, attempt(glue(kept))[0])
-
-    def checkpoint(data):
-        with contextlib.suppress(OSError):  # a locked or unwritable answer file never aborts the search
-            write_file(out, data)
-
-    def save(kept):
-        checkpoint(glue(kept))
-
-    def bare(kept):
-        """After the search: only the tokens whose removal leaves a dangling comma (which the tidy took away, so the
-        removal was tried as `KEEP}`), each to be tried as it is. Other removals were tried already."""
-        return [([unit], bool(DANGLING.search(b''.join(kept[max(0, i - 2):i] + kept[i + 1:i + 3]))))
-                for i, unit in enumerate(kept)]
-
-    def fails_bare(kept):
-        return alike(target, attempt(b''.join(kept))[0])
-
-    def save_bare(kept):
-        checkpoint(b''.join(kept))
-
-    def search():
+    def search(alike):
         """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
+        def fails(kept):
+            return alike(target, attempt(glue(kept))[0])
+
+        def save(kept):
+            saved.checkpoint(glue(kept))
+
         lines = original.splitlines(True)
         kept = reduce(runner, nested(lines) + [each], lines, fails, save)
         if not runner.stopped:
-            b_rounds = bracket_rounds(glue(kept))
-            if b_rounds:
-                kept = reduce(runner, b_rounds, [glue(kept)], fails, save)
+            bracket_groups = bracket_rounds(glue(kept))
+            if bracket_groups:
+                kept = reduce(runner, bracket_groups, [glue(kept)], fails, save)
         if not runner.stopped:
-            kept = reduce(runner, [tokens, letters], kept, fails, save)
+            kept = reduce(runner, [lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))], kept, fails, save)
         data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`, not `KEEP}`
+            def fails_untidied(kept):
+                return alike(target, attempt(b''.join(kept))[0])
+
+            def save_untidied(kept):
+                saved.checkpoint(b''.join(kept))
             units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
-            kept = reduce(runner, [bare], units, fails_bare, save_bare)
+            kept = reduce(runner, [removals_the_tidy_changed], units, fails_untidied, save_untidied)
             if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
-                kept = reduce(runner, [each], kept, fails_bare, save_bare)
+                kept = reduce(runner, [each], kept, fails_untidied, save_untidied)
             data = b''.join(kept)
         return data
 
-    runner.source = Source(decoded(original))
-    runner.inputs = InputScope(runner.temp, paths=[path, out], names=[name, out.name])
-    target = trust(runner, args, path, attempt, original)
-    basis = getattr(target, 'basis', None)
-    target_note = f'; compared by {basis}' if basis else ''
-    print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{target_note})')
-    replaced = ' (replacing the file that was there)' if out.exists() else ''
-    alike = same if getattr(target, 'full', None) is not None else same_in_full  # the search compares signatures
-    save_error, kept_name = None, False
-    while True:  # (exactly when there is no strict fingerprint: --match, a timeout too); the check, strict ones too
-        data = search()
-        searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
-        if runner.interrupted:
-            ended = []
-            try:
-                write_file(out, data)
-            except OSError as error:
-                save_error = error
-            break
-        save_error = None
+    def check(data, alike):
+        """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here). An answer that
+        fails as the target only under the original's name (javac, rustc) is saved under it instead; one that fails
+        by its signature but not on every run of the saved file is run once more as a candidate."""
         try:
-            write_file(out, data)
+            saved.write(data)
         except OSError as error:
-            save_error = error
-            ended = [fp for fp, _ in runner.repeat(attempt, data)]
-            break
-
-        def run_saved(saved_path):
-            """The saved answer under its own name, and inside its own `.whittled` folder once it keeps the original
-            name (a tool may care: javac, rustc), in a run folder like every other run's: never in the user's folder,
-            where what a run makes beside it would stay and reach the next run."""
-            relative = f'{saved_path.parent.name}/{saved_path.name}' if kept_name else saved_path.name
-            folder = stage(runner, {relative: data})
-            return runner.run(os.path.join(folder, *relative.split('/')))
-
-        ended = [fp for fp, _ in runner.repeat(run_saved, out)]
-        if sum(same_in_full(target, fp) for fp in ended) == args.runs:
-            break
+            saved.error = error
+            return [outcome for outcome, _ in runner.repeat(attempt, data)], True
+        ended = saved.run(runner, data)
+        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs:
+            return ended, True
         probe = attempt(data)[0]
-        if not kept_name and same_in_full(target, probe):
-            # Content fails as target under the original name, only the `.whittled.` filename broke the tool (javac, rustc)
-            if not replaced:
-                with contextlib.suppress(OSError):
-                    out.unlink()
-            alt_dir = pathlib.Path(f'{stem}.whittled')
-            if alt_dir.exists() and not alt_dir.is_dir():
-                alt_dir = pathlib.Path(f'{stem}.whittled.d')
-            alt_out = alt_dir / name
-            alt_replaced = ' (replacing the file that was there)' if alt_out.exists() else ''
+        if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
             try:
-                alt_dir.mkdir(parents=True, exist_ok=True)
-                write_file(alt_out, data)
+                saved.move_to_original_name(data)
             except OSError as error:
-                save_error = error
-                break
-            out, replaced, kept_name = alt_out, alt_replaced, True
-            runner.inputs.add_path(alt_out)
-            ended = [fp for fp, _ in runner.repeat(run_saved, out)]
-            break
-        if alike is not same_in_full and same(target, probe) and not all(same(target, fp) for fp in ended):
-            ended = [probe] + [fp for fp, _ in runner.repeat(attempt, data)][:args.runs - 1]
-        if alike is same_in_full or search_again(runner, attempt, original, target, ended, f'{len(data):,} bytes') is None:
-            break
-        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
-    other = fails_otherwise(target, ended) if not runner.interrupted else None
-    confirmed = sum(same_in_full(target, fp) for fp in ended)
-    kept_note = ' (kept original name)' if kept_name else ''
-    where = '; not saved' if save_error else f'; saved to {out}{kept_note}{replaced}'
-    vtag = f'verified (by {basis})' if basis else 'verified'
+                saved.error = error
+                return ended, True
+            runner.inputs.add_path(saved.path)
+            return saved.run(runner, data), True
+        if alike is not same_in_full and same(target, probe) and not all(same(target, outcome) for outcome in ended):
+            ended = [probe] + [outcome for outcome, _ in runner.repeat(attempt, data)][:args.runs - 1]
+        return ended, False
+
+    runner.source = Source(decoded(original))
+    runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
+    target = trust(runner, args, path, attempt, original)
+    print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{compared_by(target)})')
+    saved.look_before_writing()
+    checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
+                               lambda data: f'{len(data):,} bytes')  # strict from the start: --match, a timeout
+    data = checked.answer
+    if checked.interrupted:
+        try:
+            saved.write(data)
+        except OSError as error:
+            saved.error = error
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{searched} runs{where}\n'
-          + (f'not verified: stopped by {runner.why}' if runner.interrupted else
-             f'{vtag}: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
-             f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
-             f'{differs(target)}:\n{two_errors(target, other)}' if other is not None else
-             f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
-             '(`whittle check` shows how often) or depends on something outside the input'))
-    if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
+          f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
+    if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
-    if len(data) <= 400 or save_error:  # never lose the answer when saving failed
+    if len(data) <= 400 or saved.error:  # never lose the answer when saving failed
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
-    if save_error:
-        print(f'whittle: could not write {out}: {save_error.strerror or save_error}', file=sys.stderr)
-    return 130 if runner.interrupted else 0 if confirmed == args.runs and not save_error else 1
+    if saved.error:
+        print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
+    return 130 if checked.interrupted else 0 if checked.verified and not saved.error else 1
+
+
+def verdict(checked, runner):
+    """The line that says whether the answer is verified, and if not, why not."""
+    runs = runner.args.runs
+    if checked.interrupted:
+        return f'not verified: stopped by {runner.why}'
+    if checked.verified:
+        return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
+    if checked.other is not None:
+        return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
+                f'{checked.how_it_differs()}')
+    return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} runs, so the failure is flaky '
+            '(`whittle check` shows how often) or depends on something outside the input')
+
+
+def tokens(data):
+    """A round in which every run of letters, of digits or of spaces, and every other byte, is a unit (so
+    `line_137421_BOOM_xx` can shrink to `BOOM`; as one word it could only go whole). A run of letters or digits longer
+    than 64 is cut into pieces of 64 (a run of blanks is not: on 100 KB of them that made no difference)."""
+    return each(re.findall(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]', data))
+
+
+def letters(data):
+    """The last round: a run of more than 16 letters, digits or blanks left (`aaa...BOOM...bbb`, a word the token
+    round could only keep whole; a tab inside 100 KB of spaces) is split into its bytes, so a culprit inside it
+    shrinks to itself. Other tokens stay units. With no such run left the round has nothing to remove and runs
+    nothing."""
+    units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
+    long = [len(unit) > 16 and (unit.isalnum() or unit.isspace()) for unit in units]
+    if not any(long):
+        return [(units, False)]
+    return [([piece], True) for unit, split in zip(units, long)
+            for piece in ([unit[i:i + 1] for i in range(len(unit))] if split else [unit])]
+
+
+def removals_the_tidy_changed(kept):
+    """After the search: only the tokens whose removal leaves a dangling comma (which the tidy took away, so the
+    removal was tried as `KEEP}`), each to be tried as it is. Other removals were tried already."""
+    return [([unit], bool(DANGLING.search(b''.join(kept[max(0, i - 2):i] + kept[i + 1:i + 3]))))
+            for i, unit in enumerate(kept)]
+
+
+class AnswerFile:
+    """Where shrink saves its answer: FILE.whittled.EXT (FILE.min.EXT is often a real minified file that must not be
+    overwritten), or STEM.whittled/FILE when only the original's name lets the tool take it (javac, rustc). Either
+    is checked in a run folder like every other run's, never in the user's folder, where what a run makes beside it
+    would stay and reach the next run."""
+
+    def __init__(self, path):
+        self.stem, ext = os.path.splitext(path)
+        self.name = os.path.basename(path)
+        self.path = pathlib.Path(f'{self.stem}.whittled{ext}')  # crash.json -> crash.whittled.json
+        self.replaced = ''  # said when a file was there before
+        self.kept_name = False  # saved under the original's name, in its own folder
+        self.error = None  # why the answer could not be saved, if it could not
+        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
+            raise SystemExit(f'whittle: the answer goes to {self.path}, which is a folder or read-only, or a pipe or a '
+                             'device; move it out of the way')  # not after it: a pipe no one reads (mkfifo) hung
+            #                                                     whittle at its first save
+
+    def look_before_writing(self):
+        """Note whether a file is there already, to say that the answer replaces it."""
+        self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''
+
+    def write(self, data):
+        write_file(self.path, data)
+
+    def checkpoint(self, data):
+        """Save a smaller failing case found during the search."""
+        with contextlib.suppress(OSError):  # a locked or unwritable answer file never aborts the search
+            write_file(self.path, data)
+
+    def run(self, runner, data):
+        """The saved answer's outcomes in --runs runs, under its own name (and in its own folder once it keeps the
+        original's name), staged like every other candidate."""
+        relative = f'{self.path.parent.name}/{self.path.name}' if self.kept_name else self.path.name
+
+        def run_saved(_):
+            folder = runner.workspace.stage({relative: data})
+            return runner.run(os.path.join(folder, *relative.split('/')))
+        return [outcome for outcome, _ in runner.repeat(run_saved, self.path)]
+
+    def move_to_original_name(self, data):
+        """Save the answer as STEM.whittled/FILE instead (STEM.whittled.d/FILE when a file has that folder's name),
+        and remove FILE.whittled.EXT unless a file was there before whittle."""
+        if not self.replaced:
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+        folder = pathlib.Path(f'{self.stem}.whittled')
+        if folder.exists() and not folder.is_dir():
+            folder = pathlib.Path(f'{self.stem}.whittled.d')
+        path = folder / self.name
+        replaced = ' (replacing the file that was there)' if path.exists() else ''
+        folder.mkdir(parents=True, exist_ok=True)
+        write_file(path, data)
+        self.path, self.replaced, self.kept_name = path, replaced, True
+
+    def where(self):
+        """Where the answer went, for the report."""
+        if self.error:
+            return '; not saved'
+        return f"; saved to {self.path}{' (kept original name)' if self.kept_name else ''}{self.replaced}"

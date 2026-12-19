@@ -59,11 +59,12 @@ PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past 
 #                       two 160,000-line JSON files took minutes, now 0.13 s, with the same two edits found
 READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files on Windows took 167 s one by one and
 #               68 s this way, as antivirus scans every file on its first read
+CLOSER = re.compile(rb'[)\]}][)\]},;]*')  # a line of closers alone (`}`, `},`, `});`): it ends a block
 DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
 VOLATILE = [  # what mask() blanks out, in this order
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
-    (r'\B(\'[^\'\n]*\'|"[^"\n]*")\B', '<str>'),
+    (r'\B(\'(?![A-Za-z_]+\')[^\'\n]*\'|"(?![A-Za-z_]+")[^"\n]*")\B', '<str>'),  # a quoted plain word stays
     (r'(?:[A-Za-z]:)?[\\/][^\s:"\'<>|]+', '<path>'),
     (r'\d+', 'N'),
 ]
@@ -75,7 +76,9 @@ class Stop(Exception):
 
 def mask(text):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
-    included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value."""
+    included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
+    A quoted plain word stays (letters and _ only: a key, a name, a type): `KeyError: 'price'` and `KeyError:
+    'name'` are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`."""
     for pattern, placeholder in VOLATILE:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     return text
@@ -92,13 +95,18 @@ def signature(text):
     their last error-looking line instead, masked, so a path or a number in it cannot split one failure in two.
     """
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
-    kind = [f'{name}: {mask(said)[:120]}' for name, said in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:]
+    kind = [f'{name}: {cut(mask(said), 120)}' for name, said in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:]
     parts = kind + ['in ' + f for f in frames] + sorted(set(FAILED_TEST.findall(text)))
     if parts:
         return ' '.join(parts)
     lines = [line.strip() for line in mask(text).splitlines() if line.strip()] or ['(no output)']
     last_error = next((line for line in reversed(lines) if ERRORISH.search(line)), lines[-1])
-    return last_error[:200]
+    return cut(last_error, 200)
+
+
+def cut(text, size):
+    """`text` up to `size` characters; a cut one ends in ... so it does not read as the whole message."""
+    return text if len(text) <= size else text[:size] + '...'
 
 
 def kill_tree(proc):
@@ -147,6 +155,7 @@ class Runner:
             start = time.monotonic()
             proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
                                     stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
+            proc.started = start  # for the notice in map()
             self.runs.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
@@ -182,10 +191,9 @@ class Runner:
         check without --timeout), a run still going after NOTICE seconds gets one line saying so, so a command that
         hangs is never a silent wait."""
         futures = [self.pool.submit(fn, item) for item in items]
-        start = time.monotonic()
         try:
             while concurrent.futures.wait(futures, timeout=1).not_done:
-                if self.timeout is None and not self.told and time.monotonic() - start > NOTICE:
+                if self.timeout is None and not self.told and self.oldest_run() > NOTICE:
                     self.told = True
                     sys.stderr.write(f'whittle: a run has gone on for {NOTICE} s and there is no --timeout, so '
                                      'whittle waits for it; if the command hangs, stop whittle (Ctrl-C) and give '
@@ -222,6 +230,11 @@ class Runner:
         self.pool = concurrent.futures.ThreadPoolExecutor(jobs)
         self.args.jobs = jobs
         return True
+
+    def oldest_run(self):
+        """How many seconds the longest-running run still going has run (0 when none is): many short runs one
+        after another add up to no hang."""
+        return max((time.monotonic() - proc.started for proc in self.runs if proc.poll() is None), default=0)
 
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
@@ -441,7 +454,10 @@ def blocks(units, level, line=lambda unit: unit):
 
     Grammar-free hierarchical delta debugging: a block is a line, every deeper-indented line after it, and a closing
     line at its own indent that starts with ) ] or } (JSON, C and JS close that way; Python and YAML do not; so
-    `} else {` keeps an if and its else together). Removing a block removes its whole subtree, so a 300-line
+    `} else {` keeps an if and its else together). A closing line of closers alone (`}`, `},`) ends the block, so in
+    a JSON array whose items are not indented the last item does not take the array's `]`. A `{` alone on the next
+    line belongs to the block too (C in the Allman or GNU style), unless the line before it ends open or complete
+    (`[`, `(`, `,`, `;`). Removing a block removes its whole subtree, so a 300-line
     function or JSON object goes in one step and the input stays well-formed far more often than when lines are cut
     at random. Works on any indented text, no parser needed.
     Single lines are left to the line pass. Diffs use it too, so an added `if` and its body can go in one step
@@ -453,9 +469,14 @@ def blocks(units, level, line=lambda unit: unit):
     while i < len(lines):
         j = i + 1
         if indent(lines[i]) == level and lines[i].lstrip()[:1] not in b')]}':
+            if (j < len(lines) and indent(lines[j]) == level and lines[j].lstrip()[:1] == b'{'
+                    and lines[i].rstrip()[-1:] not in b'[{(,;'):
+                j += 1  # a brace alone on the next line opens this line's body
             while j < len(lines) and (indent(lines[j]) is None or indent(lines[j]) > level
                                       or indent(lines[j]) == level and lines[j].lstrip()[:1] in b')]}'):
                 j += 1
+                if indent(lines[j - 1]) == level and CLOSER.fullmatch(lines[j - 1].strip()):
+                    break  # its own closing line ends it; `} else {` goes on
         groups.append((units[i:j], j - i > 1))
         i = j
     return groups

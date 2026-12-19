@@ -91,6 +91,21 @@ class CliTest(unittest.TestCase):
 
 
 class ShrinkTest(CliTest):
+    def test_a_different_key_is_a_different_failure(self):
+        # Row 23 has no "price"; the script reads "name" first. While every quoted value was masked, KeyError: 'name'
+        # read as the same failure, and the shrink drifted to {"rows":[{}]}: another bug (found 2026-12-19).
+        rows = [{'name': f'item {i}', 'price': i + 0.5} for i in range(40)]
+        del rows[23]['price']
+        path = self.write('rows.json', json.dumps({'rows': rows}, indent=2))
+        script = self.write('total.py', 'import json, sys\n\ndef total(rows):\n    s = 0\n    for row in rows:\n'
+                            '        label = row["name"]\n        s += row["price"]\n    return s\n\n'
+                            'print(total(json.load(open(sys.argv[1]))["rows"]))\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'price' in total", out)
+        answer = json.loads(read(os.path.join(self.dir, 'rows.whittled.json')))
+        self.assertEqual([sorted(row) for row in answer['rows']], [['name']])  # one row: a name, no price
+
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
         minified = self.write('prices.min.json', 'a real minified file, which whittle must never overwrite')
@@ -265,6 +280,17 @@ class DiffTest(CliTest):
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('+ mode=fast', out)
 
+    def test_a_run_that_makes_a_file_read_only_does_not_stop_the_search(self):
+        # the next candidate writes another app.conf; Windows will not delete a read-only file as it is
+        run = ('import os, stat\nconf = open("app.conf").read()\nos.chmod("app.conf", stat.S_IREAD)\n'
+               'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
+        for side, conf in (('good', 'mode=slow\nlevel=1\n'), ('bad', 'mode=fast\nlevel=2\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/app.conf', conf)
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
         self.write('good/pkg/util.py', util)
@@ -388,7 +414,7 @@ class CheckTest(CliTest):
         counter = os.path.join(self.dir, 'count')
         code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1, out)
-        lines = ['2x  exit 1: KeyError: <str> in <module>', '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
+        lines = ["2x  exit 1: KeyError: 'session' in <module>", '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
         self.assertEqual([out.find(line) for line in lines], sorted(out.find(line) for line in lines), out)  # ties: by name
         self.assertNotIn(-1, [out.find(line) for line in lines], out)
 
@@ -548,6 +574,17 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1)
         self.assertIn('ends in more than one way', out)
+        self.assertCleanExit(out)
+
+    def test_a_letters_only_name_that_changes_looks_flaky(self):
+        # a quoted plain word stays in the fingerprint (it names a key), so a random letters-only name splits a failure
+        script = self.write('rand.py', 'import random, string\n'
+                                       'raise KeyError("".join(random.choice(string.ascii_letters) for _ in range(12)))\n')
+        code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, script)
+        self.assertEqual(code, 1, out)
+        self.assertIn('ends in more than one way', out)
+        code, out = whittle('shrink', self.write('y.txt', 'abc'), '--match', 'KeyError', '--', PY, script)
+        self.assertEqual(code, 0, out)
         self.assertCleanExit(out)
 
     def test_good_equal_to_bad(self):

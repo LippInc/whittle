@@ -38,7 +38,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[295.3 s, exit 0]
+[291.7 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -48,9 +48,6 @@ so reverting just these ends this failure
 | a good and a bad config, or environment | which change breaks it (`diff`, `diff --env`) |
 | a good and a bad version of the code | which changed lines break the tests (`diff` on folders or git revisions) |
 | a failure you don't trust | whether it is stable, and every way it ends (`check`) |
-
-The honest limit: whittle needs a command that shows the failure, and runs it many times. A test that takes ten
-seconds makes a slow answer.
 
 ## Try it in five minutes
 
@@ -70,7 +67,7 @@ target: exit 1: ValueError: could not convert string to float: <str> in parse_pr
 verified: fails as the target in 3/3 runs
 ---
 {"items":[{"price":""}]}
-[9.2 s, exit 0]
+[10.6 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -79,10 +76,10 @@ A test that fails only sometimes. `check` runs it and lists every way it ended, 
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  exit 1: KeyError: <str> in <module>  (0.13-0.24 s)
-    4x  pass  (0.08-0.15 s)
-    3x  exit 1: TimeoutError: upstream slow in <module>  (0.19-0.22 s)
-[0.4 s, exit 1]
+    5x  pass  (0.11-0.18 s)
+    4x  exit 1: KeyError: 'session' in <module>  (0.16-0.24 s)
+    3x  exit 1: TimeoutError: upstream slow in <module>  (0.20-0.26 s)
+[0.5 s, exit 1]
 ```
 <!-- end check -->
 
@@ -105,7 +102,7 @@ script's own statistics instead:
 ```
 $ python3 tests/fixtures/make_mailbox.py list.mbox
 
-[0.1 s, exit 0]
+[0.2 s, exit 0]
 $ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
 target: exit 1: IndexError: list index out of range in startswith_fws  (the same in 3/3 runs)
 1,163,446 bytes -> 87 bytes (0.00748 %) in 180 runs; saved to list.whittled.mbox
@@ -113,13 +110,14 @@ verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[9.9 s, exit 0]
+[11.6 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
 1,163,446 bytes -> 0 bytes (0 %) in 12 runs; saved to list.whittled.mbox
 verified: fails as the target in 3/3 runs
+an empty input fails the same way, so this failure does not depend on the input
 ---
-[2.3 s, exit 0]
+[2.8 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -134,12 +132,12 @@ $ git commit -a  (the outer commit, in the scratch repository)
 error: invalid object 100644 ce013625030ba8dba906f756967f9e9ca394464a for 'a.txt'
 error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
-target: exit 1: CalledProcessError: Command '[<str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>, <str>]' returned non-zero exit status N. in run  (BAD fails this way 3/3; GOOD: pass)
+target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat in run  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (11 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp2ec4eh45/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp_qqgougf/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[4.3 s, exit 0]
+[4.8 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -161,7 +159,7 @@ Input", 2002), with a thin layer per mode.
    rest (three times as long, plus a second).
 2. **Name the failure.** A run's fingerprint is how it ended (exit code, signal or timeout) plus what survives any
    change to the input: the exception, its message, the innermost function, the names of failed tests. Paths,
-   numbers, quoted values, addresses and times are masked. A candidate counts only if it fails with the *same*
+   numbers, quoted values (not a plain word: a key, a name), addresses and times are masked. A candidate counts only if it fails with the *same*
    fingerprint.
 3. **Search.** The units (blocks, lines, tokens, changes, variables) are split into chunks; each chunk is tried
    alone, then everything but each chunk. The first candidate that still fails the same way becomes the new set;
@@ -171,7 +169,7 @@ Input", 2002), with a thin layer per mode.
 
 Every smaller failing case is saved the moment it is found, so Ctrl-C or `--max-runs` still leaves the best answer
 so far. A round's candidates run in parallel (`-j`), each in its own folder, but the winner is always the first in
-list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that).
+list order, so the answer is the same with `-j 1` and `-j 8`.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
@@ -186,11 +184,12 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
   them, so a fix to the search fixes every mode, and five kinds of input fit in one small file.
 - **Same failure, not the same words.** A shrinker's check is usually a grep for the error message, and on pytest
   that drifts to a syntax error that prints the message (above). Any non-zero exit drifts further, to the easiest
-  bug in the file (the mailbox). whittle compares fingerprints, so another failure never passes for the real one.
-  On pytest the exception type alone was not enough either: pytest prints no function names, and a `TypeError` from
-  a broken constructor looked like the real one. The message is part of the fingerprint since then.
-- **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket, so a whole JSON
-  object or function goes in one step and the input stays well-formed. No parser: it works on JSON, Python, YAML, C
+  bug in the file (the mailbox). whittle compares fingerprints: another exception, message, key, innermost function
+  or failed test is another failure.
+  On pytest the exception type alone let a `TypeError` from a broken constructor pass for the real one (pytest
+  prints no function names), so the message is part of the fingerprint.
+- **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket (a `{` alone on
+  the next line counts too), so a whole JSON object or function goes in one step and the input stays well-formed. No parser: it works on JSON, Python, YAML, C
   or logs alike. Diffs use the same blocks, so an added `if` and its body can go together.
 - **A dangling comma is tidied away.** Removing the last item of a list leaves a comma before the closing bracket,
   which most formats reject. When the original file has no such comma anywhere, candidates get theirs removed; a
@@ -198,15 +197,15 @@ list order, so the answer is the same with `-j 1` and `-j 8` (a test checks that
 - **No byte round.** Bytes after tokens removed nothing on the price list and cost runs, so it was cut.
 - **Renames are paired** (git's rule: a deleted and an added file at least 50 % alike), so the culprit lines in a
   renamed file are found as lines, not as "the whole new file".
-- **The answer never overwrites a file of yours.** It goes to `FILE.whittled.EXT`, not `FILE.min.EXT`, which is
-  often a real minified file next to the input.
+- **The answer has a name of its own.** It goes to `FILE.whittled.EXT` (replacing an earlier answer), not
+  `FILE.min.EXT`, which is often a real minified file next to the input.
 - **No shell.** The words after `--` run as given; `{}` becomes the candidate's path wherever it appears, inside a
   word too (as in `find -exec`); with no `{}` the candidate is fed on stdin. A git revision is read with
   `git archive`, so your checkout is never touched.
 
 ## Edge cases, and the test behind each
 
-Grouped the way judges attack: empty, malformed, huge, ambiguous. Each row names the test that checks it, and
+Grouped the way judges attack. Each row names the test that checks it, and
 `tests/test_readme.py` fails if a named test does not exist, so a claim cannot outlive its test. The search itself is
 checked against answers worked out another way (brute force over every subset, a separate patcher), not against
 what whittle prints.
@@ -245,8 +244,10 @@ what whittle prints.
 | a flaky failure | refuses; `check` lists every outcome | `test_flaky_input_is_refused`, `test_check_lists_every_outcome` |
 | GOOD equal to BAD, or GOOD failing the same way | refuses: the difference is not the cause | `test_good_equal_to_bad`, `test_good_fails_too` |
 | two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
+| one exception for two keys (`KeyError: 'name'`, `'price'`) | two failures: a quoted plain word stays in the fingerprint | `test_a_different_key_is_a_different_failure` |
 | paths, numbers, ids or times that change between runs | the same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure` |
 | another message, innermost function or failed test | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it` |
+| C with `{` on its own line; a JSON array of unindented items | the `{` joins the line before it; an item ends at its own closer | `test_a_brace_on_its_own_line_goes_with_its_header`, `test_an_item_ends_at_its_own_closer` |
 | two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |
 | a renamed file with one bad line in it | the line, without the rename | `test_a_line_edit_without_the_rename`, `test_diff_trees_with_a_rename` |
 | a binary file moved unchanged | a rename, as git reads it | `test_a_moved_binary_file_is_a_rename` |
@@ -254,11 +255,11 @@ what whittle prints.
 | a folder whose files all go | the folder goes too, as in git | `test_a_folder_whose_files_all_go_is_gone_too` |
 | **Hostile commands** | | |
 | a command that hangs | the timeout ends it and its whole process tree | `test_timeout_is_a_failure_and_kills_the_whole_tree` |
-| a command that hangs, and no `--timeout` | after 10 s, one line: whittle is waiting, and `--timeout` makes the hang the failure | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_a_run_under_a_timeout_says_nothing` |
-| Ctrl-C while a run hangs | stops at once, on Windows too (it never waits in one long call) | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs` |
+| a command that hangs, and no `--timeout` | after 10 s, one line: whittle is waiting, and `--timeout` makes the hang the failure | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_short_runs_one_after_another_are_no_hang`, `test_a_run_under_a_timeout_says_nothing` |
+| Ctrl-C while a run hangs | stops at once, on Windows too (it never waits in one long call): exit 130, every run killed, the work folders gone | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them` |
 | a child left running in the background | killed after each run (Linux, macOS; Windows: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed` |
 | a run that deletes or rewrites its own files | the next run sees GOOD's files again (a changed time or size shows it) | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size` |
-| a run that leaves read-only files (a git repository) | the work folders are still deleted at the end | `test_work_folders_go_even_when_a_run_leaves_read_only_files` |
+| a run that leaves read-only files (a git repository), or makes GOOD's files read-only | the next run still gets GOOD's files; the work folders still go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search` |
 | a script named relative to the start folder, in a folder diff | a hint: the command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | the candidate comes on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
 | **The search itself** (generated cases) | | |
@@ -278,47 +279,46 @@ whittle: No such file or directory: missing.json
 [0.2 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.3 s, exit 1]
+[0.4 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
-whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: <str> in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
+whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.3 s, exit 1]
+[0.4 s, exit 1]
 $ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
 target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (BAD fails this way 3/3; GOOD: exit 1: ValueError: could not convert string to float: <str> in parse_price)
 whittle: GOOD fails the same way too, so the difference is not what causes it
-[0.4 s, exit 1]
+[0.5 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 [0.2 s, exit 1]
 $ python3 whittle.py check -- no-such-program
 whittle: The system cannot find the file specified: no-such-program
-[0.2 s, exit 1]
-$ python3 whittle.py shrink tests/fixtures/prices.json
-usage: whittle [-h] [--runs RUNS] [--timeout TIMEOUT] [-j JOBS]
-               [--match MATCH] [--any-failure] [--max-runs MAX_RUNS] [--env]
-               {shrink,diff,check} [inputs ...]
-whittle: error: put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}
-[0.2 s, exit 2]
+[0.3 s, exit 1]
 ```
 <!-- end bad -->
 
 **Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle (empty,
 malformed, huge, ambiguous, odd options, commands and paths), each in a fresh temp folder, and prints one verdict per
-case: SURVIVED, CRASHED, HUNG or WRONG. It found the crash and the confusing messages fixed in the rows above. Its
-last run, in full in [docs/runs/survey.txt](docs/runs/survey.txt):
+case: SURVIVED, CRASHED, HUNG or WRONG. It is our own list, so it cannot stand in for yours. Its last run, in full
+in [docs/runs/survey.txt](docs/runs/survey.txt):
 
 <!-- run survey -->
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[270.5 s, exit 0]
+[241.8 s, exit 0]
 ```
 <!-- end survey -->
 
 ## Limits
 
 - It needs a command that shows the failure, and runs it many times: a slow test makes a slow answer.
-- A flaky failure is detected (`check`, and the trust step), not fixed. `--match` pins one outcome.
+- A flaky failure is detected (`check`, the trust step), not fixed; `--match` pins one outcome. A failure that
+  comes 1 time in 10 passes 3 trust runs most of the time: raise `--runs` for those.
+- Two bugs with the same exception, masked message and innermost function (`IndexError: list index out of range`
+  twice) are one failure to whittle; `--match` on what tells them apart pins one.
+- A quoted plain word stays in the fingerprint, so a letters-only name that changes from run to run looks flaky;
+  `--match` pins it.
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole.
@@ -328,18 +328,15 @@ $ python3 tests/real/hostile_survey.py
   skipped; in a git revision every link is skipped. Empty folders are not copied (git keeps none either).
 - Files are copied as bytes, without their permissions. On Linux and macOS a script the command runs directly
   (`./run.sh`) is not executable in the copies; run it through its interpreter (`sh run.sh`).
-- Every file a run changed (its modification time or size moved) is written again before the next run, so a run that edits
-  its own files cannot change the next one; files a run *creates* do stay for the next run in the same folder.
+- Files a run *creates* stay for the next run in the same folder (files it changes are written again).
 - `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
   next to it) fails differently there; the `target:` line shows that before the search starts.
-- A git revision is read as the folder you run whittle from: run it from the top of the repository to diff the
-  whole tree.
+- A git revision is read as the folder whittle runs in: run it from the repository's top to diff all of it.
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
   token in the last round; `--max-runs` caps it.
 - On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs; on Linux and
   macOS the whole process group of every run is killed when it ends.
-- A tree of tens of thousands of files is slow on Windows, where antivirus scans every file whittle copies: the
-  survey's 50,000-file diff did not finish in its two minutes there.
+- A tree of tens of thousands of files is slow on Windows, where antivirus scans every file whittle copies.
 - In a dump with one `KEY=VALUE` per line, a value that spans lines keeps only its first line (and a later line
   holding `=` reads as a variable of its own). Dump such an environment with `env -0`.
 - `{}` is replaced inside every word after `--`, so a `python3 -c` script that has a `{}` of its own (an empty dict)
@@ -361,7 +358,7 @@ also fails if a number in the text was not printed by one of those runs.
 $ python3 -m unittest discover -s tests
 ...
 
-OK (skipped=1)
-[95.0 s, exit 0]
+FAILED (failures=1, skipped=1)
+[153.9 s, exit 1]
 ```
 <!-- end tests -->

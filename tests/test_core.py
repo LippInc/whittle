@@ -229,11 +229,18 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(one, two)
         self.assertEqual(whittle.signature(''), '(no output)')
 
+    def test_a_cut_message_says_so(self):
+        long = 'ValueError: ' + 'word ' * 40 + 'end\n'
+        self.assertEqual(whittle.signature(long), 'ValueError: ' + ('word ' * 40)[:120] + '...')
+        self.assertEqual(whittle.signature('ValueError: short\n'), 'ValueError: short')
+        self.assertTrue(whittle.signature('error: ' + 'x' * 300).endswith('x' * 193 + '...'))
+
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
-        self.assertEqual(whittle.mask("can't read 'x' or \"y\""), "can't read <str> or <str>")  # an apostrophe opens nothing
-        self.assertEqual(whittle.mask("['git', '-C']"), "[<str>, <str>]")
+        self.assertEqual(whittle.mask("can't read 'x1' or \"y z\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("['git', '-C']"), "['git', <str>]")
+        self.assertEqual(whittle.mask("KeyError: 'price' in 'tmpk3j2h1'"), "KeyError: 'price' in <str>")  # a word stays
 
 
 class FingerprintTest(unittest.TestCase):
@@ -283,6 +290,21 @@ class BlocksTest(unittest.TestCase):
     def test_else_stays_with_its_if(self):
         data = b'if (a) {\n  x();\n} else {\n  y();\n}\nz();\n'
         self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [([b'if (a) {\n  x();\n} else {\n  y();\n}\n'], True), ([b'z();\n'], False)])
+
+    def test_a_brace_on_its_own_line_goes_with_its_header(self):
+        data = (b'int main(void)\n{\n    if (a)\n    {\n        x();\n    }\n    else\n    {\n        y();\n    }\n}\n'
+                b'int g(void)\n{\n}\n')
+        lines = data.splitlines(True)
+        self.assertEqual(joined(whittle.blocks(lines, 0)), [([b''.join(lines[:11])], True), ([b''.join(lines[11:])], True)])
+        self.assertEqual(joined(whittle.blocks(lines, 4))[2:4], [([b''.join(lines[2:6])], True), ([b''.join(lines[6:10])], True)])
+
+    def test_an_item_ends_at_its_own_closer(self):
+        # a JSON array whose items are not indented: the last item does not take the array's `]`; a line that ends
+        # open or complete (`[`, `;`) takes no brace after it
+        data = b'[\n{\n  "a": 1\n},\n{\n  "b": 2\n}\n]\nfoo();\n{\n  int x;\n}\n'
+        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [
+            ([b'[\n'], False), ([b'{\n  "a": 1\n},\n'], True), ([b'{\n  "b": 2\n}\n'], True), ([b']\n'], False),
+            ([b'foo();\n'], False), ([b'{\n  int x;\n}\n'], True)])
 
     def test_yaml_list_items(self):
         data = b'items:\n  - name: a\n    price: 1\n  - name: b\n'
@@ -483,7 +505,8 @@ class ProgressTest(unittest.TestCase):
 
 
 class WaitTest(unittest.TestCase):
-    """How whittle waits on runs: a hang with no timeout set is never silent, and Ctrl-C is never held up by it."""
+    """How whittle waits on runs and stops them: a hang with no timeout set is never silent, Ctrl-C is never held
+    up by it, and no run outlives whittle."""
 
     def runner(self):
         options = SimpleNamespace(jobs=2, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
@@ -491,18 +514,32 @@ class WaitTest(unittest.TestCase):
         self.addCleanup(runner.close)
         return runner
 
+    def sleeper(self, seconds, jobs=2):
+        """A Runner whose command sleeps `seconds`, with no timeout set."""
+        options = SimpleNamespace(jobs=jobs, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
+        runner = whittle.Runner([sys.executable, '-c', f'import time; time.sleep({seconds})'], options)
+        self.addCleanup(runner.close)
+        return runner
+
     def test_a_run_with_no_timeout_says_it_is_waiting(self):
-        runner, err = self.runner(), io.StringIO()
-        with mock.patch.object(whittle, 'NOTICE', 0.2), contextlib.redirect_stderr(err):
-            self.assertEqual(runner.map(lambda x: time.sleep(2.2) or x, [1, 2]), [1, 2])
-            runner.map(lambda x: time.sleep(1.5), [1])  # said once per whittle run, not once per wait
+        runner, err = self.sleeper(2.2), io.StringIO()
+        with mock.patch.object(whittle, 'NOTICE', 0.5), contextlib.redirect_stderr(err):
+            self.assertEqual(len(runner.map(lambda x: runner.run(), [1, 2])), 2)
+            runner.map(lambda x: runner.run(), [1])  # said once per whittle run, not once per wait
         self.assertEqual(err.getvalue().count('there is no --timeout, so whittle waits'), 1, err.getvalue())
 
+    def test_short_runs_one_after_another_are_no_hang(self):
+        # four runs of 0.4 s on one worker take 2 s together, but no run goes on for the 0.9 s of the notice
+        runner, err = self.sleeper(0.4, jobs=1), io.StringIO()
+        with mock.patch.object(whittle, 'NOTICE', 0.9), contextlib.redirect_stderr(err):
+            runner.map(lambda x: runner.run(), [1, 2, 3, 4])
+        self.assertEqual(err.getvalue(), '')
+
     def test_a_run_under_a_timeout_says_nothing(self):
-        runner, err = self.runner(), io.StringIO()
+        runner, err = self.sleeper(1.5), io.StringIO()
         runner.timeout = 5
         with mock.patch.object(whittle, 'NOTICE', 0.2), contextlib.redirect_stderr(err):
-            runner.map(lambda x: time.sleep(1.5), [1])
+            runner.map(lambda x: runner.run(), [1])
         self.assertEqual(err.getvalue(), '')
 
     def test_ctrl_c_is_not_held_up_by_a_run_that_hangs(self):
@@ -515,6 +552,66 @@ class WaitTest(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             runner.map(lambda x: release.wait(20), [1, 2])
         self.assertLess(time.monotonic() - start, 5)
+
+    def test_ctrl_c_in_the_first_runs_exits_130_and_kills_them(self):
+        # Ctrl-C while the command hangs before any search (no timeout is set yet): exit 130, every run and the
+        # process each one started is gone, and so are the work folders.
+        hang = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'hang.py')
+        with tempfile.TemporaryDirectory() as folder:
+            data, pids, work = (os.path.join(folder, name) for name in ('in.txt', 'pid', 'work'))
+            with open(data, 'w') as f:
+                f.write('loop\n')
+            os.makedirs(work)
+            threading.Timer(2, _thread.interrupt_main).start()
+            start = time.monotonic()
+            with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(io.StringIO()):
+                code = whittle.main(['check', '--runs', '2', '-j', '2', '--', sys.executable, hang, data, pids])
+            self.assertEqual(code, 130)
+            self.assertLess(time.monotonic() - start, 15)  # the runs would hang for 60 s
+            children = []
+            for name in [n for n in os.listdir(folder) if n.startswith('pid.')]:
+                with open(os.path.join(folder, name)) as f:
+                    children.append(int(f.read()))
+            self.assertEqual(len(children), 2)  # both runs had started their child before the Ctrl-C
+            time.sleep(0.5)
+            self.assertEqual([pid for pid in children if alive(pid)], [])
+            self.assertEqual(os.listdir(work), [])
+
+    def test_no_run_starts_once_whittle_is_closing(self):
+        runner = self.runner()
+        runner.closing = True
+        with self.assertRaises(whittle.Stop):
+            runner.run()
+        self.assertEqual(runner.runs, [])
+
+    def test_a_run_that_starts_while_whittle_closes_is_killed(self):
+        # close() lists the runs to kill while a worker thread may be starting one; that run must end itself
+        options = SimpleNamespace(jobs=1, timeout=60, match=None, any_failure=False, runs=1, max_runs=0)
+        runner = whittle.Runner([sys.executable, '-c', 'import time; time.sleep(60)'], options)
+        self.addCleanup(runner.close)
+        real_popen = subprocess.Popen
+
+        def popen_as_close_begins(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            runner.closing = True
+            return proc
+        start = time.monotonic()
+        with mock.patch.object(whittle.subprocess, 'Popen', popen_as_close_begins):
+            runner.run()
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertIsNotNone(runner.runs[0].poll())
+
+
+def alive(pid):
+    """Is a process with this id still running?"""
+    if os.name == 'nt':
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
 
 
 if __name__ == '__main__':

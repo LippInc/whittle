@@ -107,4 +107,4 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[295.3 s, exit 0]
+[291.7 s, exit 0]

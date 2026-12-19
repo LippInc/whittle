@@ -1,7 +1,18 @@
 $ python3 -m unittest discover -s tests
-......................................s....................................................
+................................................s...........................................................F..
+======================================================================
+FAIL: test_paths_numbers_addresses_and_ids_do_not_split_a_failure (test_properties.SignatureProperties.test_paths_numbers_addresses_and_ids_do_not_split_a_failure)
 ----------------------------------------------------------------------
-Ran 91 tests in 94.051s
+Traceback (most recent call last):
+  File "~\Dev\Fable-2\code-olympics-winter-2026\whittle\tests\test_properties.py", line 213, in test_paths_numbers_addresses_and_ids_do_not_split_a_failure
+    self.assertEqual({whittle.signature(output()) for _ in range(5)}, {first}, f'seed {seed}')
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Items in the first set but not the second:
+"KeyError: cannot read 'x' at <hex> (id <uuid>, after N ms) in load_row"
+'KeyError: cannot read <str> at <hex> (id <uuid>, after N ms) in load_row' : seed 0
 
-OK (skipped=1)
-[95.0 s, exit 0]
+----------------------------------------------------------------------
+Ran 111 tests in 153.501s
+
+FAILED (failures=1, skipped=1)
+[153.9 s, exit 1]

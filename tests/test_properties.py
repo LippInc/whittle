@@ -206,7 +206,9 @@ class SignatureProperties(unittest.TestCase):
                 path = rng.choice(('/tmp/whittle-' + str(rng.randint(0, 99999)), 'C:\\Users\\x\\AppData\\Local\\Temp\\w'
                                    + str(rng.randint(0, 999)), '/home/u/' + rng.choice(('a', 'bb', 'proj'))))
                 return template.format(path=path, n1=rng.randint(1, 999), n2=rng.randint(1, 999), func=func, exc=exc,
-                                       quoted=repr(rng.choice(('x', 'price', '12,5'))), hex=hex(rng.getrandbits(48)),
+                                       # a quoted plain word ('price') names a key: another failure, so not drawn here
+                                       quoted=repr(rng.choice(('12,5', 'tmp' + str(rng.randint(0, 999)), 'a b', ''))),
+                                       hex=hex(rng.getrandbits(48)),
                                        uuid='%08x-%04x-%04x-%04x-%012x' % tuple(rng.getrandbits(b) for b in (32, 16, 16, 16, 48)),
                                        n3=rng.randint(0, 10 ** 6))
             first = whittle.signature(output())

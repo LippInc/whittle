@@ -3,24 +3,18 @@ whittle: No such file or directory: missing.json
 [0.2 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.3 s, exit 1]
+[0.4 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
-whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: <str> in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
+whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.3 s, exit 1]
+[0.4 s, exit 1]
 $ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
 target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (BAD fails this way 3/3; GOOD: exit 1: ValueError: could not convert string to float: <str> in parse_price)
 whittle: GOOD fails the same way too, so the difference is not what causes it
-[0.4 s, exit 1]
+[0.5 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 [0.2 s, exit 1]
 $ python3 whittle.py check -- no-such-program
 whittle: The system cannot find the file specified: no-such-program
-[0.2 s, exit 1]
-$ python3 whittle.py shrink tests/fixtures/prices.json
-usage: whittle [-h] [--runs RUNS] [--timeout TIMEOUT] [-j JOBS]
-               [--match MATCH] [--any-failure] [--max-runs MAX_RUNS] [--env]
-               {shrink,diff,check} [inputs ...]
-whittle: error: put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}
-[0.2 s, exit 2]
+[0.3 s, exit 1]

@@ -9,7 +9,7 @@ from .masking import Source
 from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import Original, Siblings, Watch, names_work_folder, shown
+from .places import Original, Siblings, Watch, names_work_folder, same_length, shown
 from .runner import decoded
 from .rounds import bracket_rounds, each, nested
 from .search import has_room, reduce
@@ -122,12 +122,14 @@ def shrink(args, runner):
         if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
             if not has_room(runner, args.runs):
                 return ended, True
-            # a test runner: a module name with no dot, beside the original (and its conftest.py)
-            if beside and not saved.alias and saved.move_to_sibling_name(data):
-                ended = saved.run(runner, here, data)
-                if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
-                        or not has_room(runner, args.runs):
-                    return ended, True
+            # a test runner: a module name with no dot, beside the original (and its conftest.py);
+            # then one as long as the original's (a runner cuts long report lines to fit)
+            for as_long in (False, True):
+                if beside and saved.move_to_sibling_name(data, as_long):
+                    ended = saved.run(runner, here, data)
+                    if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
+                            or not has_room(runner, args.runs):
+                        return ended, True
             if not saved.move_to_original_name(data):
                 return ended, True
             runner.inputs.add_path(saved.path)
@@ -340,7 +342,7 @@ class AnswerFile:
             return ran
         return [outcome for outcome, _ in runner.repeat(once, self.path)]
 
-    def move_to_sibling_name(self, data):
+    def move_to_sibling_name(self, data, as_long=False):
         """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`
         for `x_test.py`), when candidates ran beside the original under such names: a test runner
         imports `test_x.whittled.py` as a package `test_x`, and in a folder of its own the answer
@@ -349,14 +351,15 @@ class AnswerFile:
         stem, ext = os.path.splitext(self.name)
         new = f'{stem[:-5]}_whittled_test' if stem.endswith('_test') and stem != '_test' \
             else f'{stem}_whittled'
-        path = pathlib.Path(os.path.dirname(self.stem) or '.', new + ext)
-        if path.exists():
+        new = same_length(stem, 'wd') if as_long else new
+        path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
+        if not new or path.exists():
             return False
         try:
             write_file(path, data)
         except OSError:
             return False
-        if not self.replaced:
+        if not self.replaced or self.alias:
             with contextlib.suppress(OSError):
                 self.path.unlink()
         self.path, self.replaced, self.alias = path, '', (new, stem)

@@ -117,9 +117,22 @@ class Session:
             os.remove(self.path)
 
 
+def same_length(stem, tag):
+    """`stem` with the last letters before a `_test`, `.test` or `.spec` ending made `tag`, a
+    `test_` start kept: as long as `stem` (`test_invoice`, 'w1': `test_invoiw1`); None if too
+    short."""
+    head = 'test_' if stem.startswith('test_') else ''
+    tail = next((end for end in ('_test', '.test', '.spec', '_spec', 'Test')
+                 if stem.endswith(end) and len(stem) > len(head) + len(end)), '')
+    core = stem[len(head):len(stem) - len(tail)]
+    if len(core) <= len(tag):
+        return None
+    return head + core[:len(core) - len(tag)] + tag + tail
+
+
 class Siblings:
     """Candidates written beside the original under names of their own, one per worker thread
-    (STEM_whittle1.EXT; a `_test` ending the stem stays last: test runners collect by it), so they
+    (see name(): `test_invoiw1.py` for `test_invoice.py`), so they
     run side by side with the original's neighbours, the folders above it and the start folder. In
     each run's output the name reads as the original's (Runner.run's alias). Each is listed in a
     session file before it is made, so the next start removes what a killed whittle left; all go at
@@ -137,9 +150,17 @@ class Siblings:
         return os.path.normcase(path) in mine
 
     def name(self, n):
-        if self.stem.endswith('_test') and self.stem != '_test':
-            return f'{self.stem[:-5]}_whittle{n}_test'
-        return f'{self.stem}_whittle{n}'
+        """Worker n's stem: as long as the original's (a test runner cuts its report lines to the
+        terminal's width, so a longer name cut a message elsewhere), its last letters before a
+        `_test`, `.test` or `.spec` ending made `w{n}`; a `test_` start stays. A stem too short for
+        that gets `_whittle{n}` (before a `_test` ending)."""
+        stem = self.stem
+        same = same_length(stem, f'w{n}')
+        if same:
+            return same
+        if stem.endswith('_test') and stem != '_test':
+            return f'{stem[:-5]}_whittle{n}_test'
+        return f'{stem}_whittle{n}'
 
     def mine(self):
         """This thread's sibling: (its path, its stem), made the first time."""

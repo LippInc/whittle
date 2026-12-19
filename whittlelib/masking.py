@@ -81,6 +81,10 @@ MISSING_KEY_AFTER = re.compile(
     re.I,
 )
 VOLATILE_MARK = re.compile(r'<(?:uuid|hex|tmp)>')
+SET_ITEM = r'\'(?:\\.|[^\'\\\n])*\'|"(?:\\.|[^"\\\n])*"|-?\d+(?:\.\d+)?'
+# a set as Python prints it, in an order that changes with each process's string hashes: two or more quoted strings
+# or numbers in braces, no `key: value` (a dict prints in insertion order, the program's)
+PRINTED_SET = re.compile(rf'\{{\s*(?:{SET_ITEM})(?:\s*,\s*(?:{SET_ITEM}))+\s*\}}')
 
 
 SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
@@ -171,7 +175,9 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
     any other quoted text stays, of any length. A word copied from the input reads <in> too, and so does a run of
     such words: a message that repeats a long input unquoted differed in full between the original and every answer,
     and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone
-    did not tell the input's two keys apart."""
+    did not tell the input's two keys apart. A printed set's items are read in one order (sorted): the original's
+    runs can agree on one order and an answer's print another."""
+    text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     kept, tag, slot = [], '<\x00>', '<\x01>'  # where kept text goes back, and where a copy of the input was

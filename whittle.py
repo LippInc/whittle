@@ -58,9 +58,22 @@ NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: 
                    r'|^\*\*\s+\((?:[\w.]+\.)*([A-Z]\w*)\)(?=\s|$)')  # `pkg.Name [CODE]: ` or Elixir `** (Name)`
 #   a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
+PY_FRAME_LOC = re.compile(r'File "([^"]+)", line (\d+), in (\S+)')
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
+AT_FRAME_LOC = re.compile(
+    r'^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^()\n]+?):(\d+)(?::\d+)?\)'
+    r'|^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^():\n]+)\)'
+    r'|^\s+at ([\w.$<>`+]+)(?:\([^)\n]*\))? in ([^\n]+):line (\d+)'
+    r'|^\s+at ([^\s():\n][^()\n]*?):(\d+)(?::\d+)?\s*$',
+    re.M,
+)
 ELIXIR_FRAME = r'(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+\S'
 EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A-Z][\w.]*/\d+)', re.M)
+EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
+RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
+GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
+RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at ([^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
+PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
 FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
 #   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
 #   `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
@@ -70,16 +83,25 @@ CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's a
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
-FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
+FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S+)', re.M)  # pytest and unittest summaries (not `FAILED (failures=...)`)
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
-SUMMARY = re.compile(r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)|(?:errors|failures)\s*=\s*\d', re.I)  # a
-#   count of errors (`1 error generated.`, `Found 2 errors`), not a place (a linter's `21:1  error  eval ...`)
+SUMMARY = re.compile(
+    r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)'
+    r'|(?:errors|failures|failed)\s*[=:]\s*\d'
+    r'|^\s*error:\s+test failed\b'
+    r'|^\s*(?:build|tests?|check|run|command|suite)\s+failed\b(?:\s+in\b|\s+with\b|\s*$)',
+    re.I,
+)  # a count of errors (`1 error generated.`, `Found 2 errors`) or runner summary (`error: test failed`), not a place (`21:1  error  eval ...`)
 DIAGNOSTIC = re.compile(
-    r'^(?:(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):'
+    r'^(?:(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error(?:\[[\w-]+\])?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(error(?:\s+[\w-]+)?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+((?:fatal )?error(?:\s+[\w-]+)?)'
+    r'|((?:fatal )?error(?:\[[\w-]+\])?)):'
     r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`), rustc (`error[E0308]: msg`), ESLint (`  2:1  error  msg`).
-#    Plain `error:` is not. The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+)  # gcc, clang, mypy, javac (`file:line[:col]: [fatal ]error: msg`), tsc (`file:line:col - error TS...: msg`, `file(l,c): error TS...: msg`),
+#    csc/MSBuild (`file(l,c): error CS...: msg`), rustc/cargo (`error[E0308]: msg`, plain `error: msg`), ESLint (`  2:1  error  msg`).
+#    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
@@ -123,11 +145,31 @@ ESCAPE = (
     r'|(?:x[0-9a-fA-F]|u[0-9a-fA-F]{1,3}|U[0-9a-fA-F]{1,7}|[A-Za-z]|[^\w\s\\/])(?![\\/\w]|[.-]\w)'
     r'|\\(?![/\w]|[.-]\w))'
 )
+PATH_CHAR = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|])'
+PATH_SEG = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|/])'
 PATH = re.compile(
-    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|/|\\(?!{ESCAPE}))[^\s:"\'<>|]+'
-    rf'|(?<![\w./-])[\w.-]+/(?:[^\s:"\'<>|/]+/[^\s:"\'<>|]*|[^\s:"\'<>|/]+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
+    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|/|\\(?!{ESCAPE})){PATH_CHAR}+'
+    rf'|(?<![\w./-])[\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
 )  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*)
 NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep digits inside escapes (\x81, \u00e9, \777, \033)
+MISSING_KEY_ERROR = re.compile(r'(?:^|\.)(?:KeyError|KeyNotFoundException|MissingKeyError|NoOptionError|NoSectionError)$')
+MISSING_KEY_BEFORE = re.compile(
+    r'(?:'
+    r'(?:key|property|attribute|option|section)\s+not\s+found\s*:\s*'
+    r'|The given key\s+'
+    r'|\(\s*(?:reading|setting|evaluating)\s+'
+    r'|(?:read|set|destructure)\s+property\s+'
+    r'|has no (?:attribute|property|key)\s+'
+    r'|Undefined (?:array )?(?:key|index|property)\s*:?\s*'
+    r'|(?:No option|No section:?)\s+'
+    r'|(?:missing|unknown)\s+(?:key|property|attribute|option)\s*:?\s*'
+    r'|JSONObject\['
+    r'|(?P<key>(?<!\w)key\s+)'
+    r')$',
+    re.I,
+)
+MISSING_KEY_AFTER = re.compile(r'^(?:\s*(?:was not present|not found|is missing|does not exist)|\]\s*not found)', re.I)
+VOLATILE_MARK = re.compile(r'<(?:uuid|hex|tmp)>')
 
 
 class Stop(Exception):
@@ -137,9 +179,51 @@ class Stop(Exception):
 class Outcome(str):
     """How a failing run ended, as the search compares runs (`exit 1: KeyError: 'price' in total`); `full`: its
     strict fingerprint, a Whole, which the final check compares too (None when there is none to compare); `told`:
-    the error as printed, cut to 300 characters, for a person to read."""
+    the error as printed, cut to 300 characters, for a person to read; `basis`: when whittle read no specific error
+    message, what it actually compared (`exit code only`, `exit code and last line only`, etc.), else None."""
     full = None
     told = None
+    basis = None
+
+
+class InputScope:
+    """Which file paths belong to the input being changed during a search (their line numbers move as the input
+    shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
+    their line numbers."""
+
+    def __init__(self, temp, paths=(), names=(), relative_is_input=False):
+        self.temp = os.path.normcase(os.path.abspath(temp))
+        self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+        self.names = {os.path.normcase(n) for n in names if n}
+        self.relative_is_input = relative_is_input
+
+    def add_path(self, path):
+        if path:
+            self.paths.add(os.path.normcase(os.path.abspath(path)))
+            self.names.add(os.path.normcase(os.path.basename(path)))
+
+    def is_input(self, file_path):
+        if not file_path:
+            return True
+        low = file_path.strip()
+        if not low or low.startswith('<') or low in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
+            return True
+        is_abs = os.path.isabs(low) or bool(re.match(r'^[A-Za-z]:[\\/]|^/', low))
+        if self.relative_is_input and not is_abs:
+            return True
+        norm = os.path.normcase(os.path.abspath(low)) if is_abs else None
+        if norm:
+            try:
+                if os.path.commonpath([self.temp, norm]) == self.temp:
+                    return True
+            except ValueError:
+                pass
+            if norm in self.paths:
+                return True
+        base = os.path.normcase(os.path.basename(low.replace('\\', '/')))
+        if base in self.names and (not is_abs or (norm and norm in self.paths)):
+            return True
+        return False
 
 
 class Whole(str):
@@ -185,7 +269,33 @@ class Source:
 SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
 
 
-def mask(text, source=None, size=None):
+def is_missing_key(text, start, end, inner, key_error):
+    """Is the quoted span `text[start:end]` a missing key or property name, which stays intact at any length in both
+    the signature and the strict fingerprint (never masked to `<str>` or `<in>`)?"""
+    if '\n' in inner or VOLATILE_MARK.search(inner):
+        return False
+    before = text[:start]
+    m = MISSING_KEY_BEFORE.search(before)
+    if m:
+        if m.group('key') and not MISSING_KEY_AFTER.match(text[end:]):
+            return False
+        return True
+    if key_error and not text[end:].strip():
+        prefix = before.strip()
+        if not prefix or MISSING_KEY_ERROR.search(prefix.rstrip(':').strip()):
+            return not any(c.isspace() for c in inner) or (not re.search(r'[()\[\]{}]', inner) and len(inner.split()) <= 5)
+    return False
+
+
+def has_missing_key(text, key_error=False):
+    """Does `text` hold a quoted missing key (so summary() should not truncate it at 120 characters)?"""
+    for m in QUOTED.finditer(text):
+        if is_missing_key(text, m.start(), m.end(), m.group(0)[1:-1], key_error):
+            return True
+    return False
+
+
+def mask(text, source=None, size=None, key_error=False):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
     A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
@@ -193,9 +303,11 @@ def mask(text, source=None, size=None):
     are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _
     alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside
     quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own
-    temp names (tmp + 8 random characters) are masked as <tmp> first. A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`,
-    `\\N{...}`) not followed by another path component stays intact (`\\z` and `\\q` both read `<path>` before).
-    A status (`exit status 99`) keeps its number: a crash and a usage error differ only there.
+    temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key or property name stays at any
+    length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''` or a prefix is another
+    failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by another path component
+    stays intact (`\\z` and `\\q` both read `<path>` before). A status (`exit status 99`) keeps its number: a crash
+    and a usage error differ only there.
 
     With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to
     `size` characters: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
@@ -216,6 +328,9 @@ def mask(text, source=None, size=None):
         word = match.group(0)
         if not match['status']:
             inner = word[1:-1]
+            if is_missing_key(text, match.start(), match.end(), inner, key_error):
+                kept.append(word)
+                return tag
             if source is not None:
                 plain = unescaped(inner)
                 if not copied(plain, source, budget):
@@ -308,36 +423,554 @@ def left_of(part, whole):
     return all(char in rest for char in part)
 
 
-def failure(text):
+RUNTIME_PATH = re.compile(
+    r'(?:^node:|^internal/|[/\\](?:node_modules|site-packages|dist-packages|lib[/\\]python[\d.]*|lib[/\\]ruby|gems)[/\\]|[/\\]Lib[/\\]|<frozen )',
+    re.I,
+)
+RUNTIME_FUNC = re.compile(r'^(?:java\.|javax\.|sun\.|jdk\.|System\.|Microsoft\.)')
+
+
+def base_of(file_path):
+    """Display filename for a stack frame location (basename only, so directory changes never split a failure)."""
+    return os.path.basename(file_path.strip().replace('\\', '/')) or file_path.strip()
+
+
+def is_runtime_frame(func, file_path):
+    """Is this frame inside a language standard library / runtime / third-party package, so its caller in user code
+    should also be recorded?"""
+    return bool((file_path and RUNTIME_PATH.search(file_path)) or (func and RUNTIME_FUNC.match(func)))
+
+
+def at_frames_with_loc(text):
+    """Extract JS/Java/C# `at ...` stack frames as [(func, file_path, line), ...] in innermost-first order."""
+    out = []
+    for m in AT_FRAME_LOC.finditer(text):
+        if m[1]:
+            out.append((m[1], m[2], m[3]))
+        elif m[4]:
+            out.append((m[4], None, None))
+        elif m[6]:
+            out.append((m[6], m[7], m[8]))
+        elif m[9]:
+            out.append((None, m[9], m[10]))
+    return out
+
+
+def extract_frames(text, inputs=None):
+    """Innermost stack frame (function name, and when `inputs` is given, `file:line` for frames outside the input).
+    When the innermost frame has no file (`JSON.parse (<anonymous>)`) or is inside stdlib/packages (`json/decoder.py`),
+    also record the innermost user-program frame's `file:line` so two calls from different lines stay distinct."""
+    if inputs is None:
+        return PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1] or EX_FRAME.findall(text)[:1]
+    py = [(fn, fp, ln) for fp, ln, fn in reversed(PY_FRAME_LOC.findall(text))]
+    all_frames = (py or at_frames_with_loc(text)
+                  or [(fn, fp, ln) for fp, ln, fn in EX_FRAME_LOC.findall(text)]
+                  or [(fn, fp, ln) for fp, ln, fn in RUBY_FRAME_LOC.findall(text)]
+                  or [(None, fp, ln) for fp, ln in GO_FRAME_LOC.findall(text)])
+    if not all_frames:
+        pt = PYTEST_LOC.findall(text)
+        if pt:
+            fp, ln, fn = pt[-1]
+            all_frames = [(fn or None, fp, ln)]
+    if not all_frames:
+        return []
+    first_func, first_file, first_line = all_frames[0]
+    locs = []
+    if first_file and first_line and not inputs.is_input(first_file):
+        locs.append(f'{base_of(first_file)}:{first_line}')
+    if not first_file or is_runtime_frame(first_func, first_file):
+        for fn, fp, ln in all_frames[1:]:
+            if fp and ln and not is_runtime_frame(fn, fp):
+                if not inputs.is_input(fp):
+                    loc = f'{base_of(fp)}:{ln}'
+                    if loc not in locs:
+                        locs.append(loc)
+                break
+    if first_func:
+        return [f'{first_func} ({", ".join(locs)})' if locs else first_func]
+    return [locs[0]] if locs else []
+
+
+TEST_DURATION = re.compile(r'\s*(?:\(\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\)|\[<?\s*\d+(?:\.\d+)?\s*(?:ms|s)\])\s*$')
+
+
+def clean_test_name(name):
+    """Strip run-to-run timing noise `(0.6405ms)`, `[12 ms]` from a test runner's test title."""
+    return TEST_DURATION.sub('', name).strip()
+
+
+def unittest_failures(lines):
+    """Python unittest `FAIL:` / `ERROR:` sections (each headed by `===` and `---`)."""
+    out, i, n = [], 0, len(lines)
+    head_re = re.compile(r'^(?:FAIL|ERROR):\s+(\S+)(?:\s+\([^)]+\))?(.*)$')
+    while i < n:
+        m = head_re.match(lines[i])
+        if m and i + 1 < n:
+            j = i + 1
+            while j < n and not re.match(r'^-{10,}\s*$', lines[j]) and j - i <= 4:
+                j += 1
+            if j < n and re.match(r'^-{10,}\s*$', lines[j]):
+                sub = m[2].strip()
+                name = f'{m[1]} {sub}' if sub else m[1]
+                k = j + 1
+                while k < n and not re.match(r'^(?:={10,}|-{10,})\s*$', lines[k]):
+                    k += 1
+                out.append((name, lines[j + 1:k]))
+                i = k
+                continue
+        i += 1
+    return out
+
+
+def cargo_test_failures(lines):
+    """Rust `cargo test`: `---- name stdout ----` sections plus any `test name ... FAILED` without one."""
+    hdr = re.compile(r'^---- (.+?) (?:stdout|stderr) ----\s*$')
+    out, seen, i, n = [], set(), 0, len(lines)
+    while i < n:
+        m = hdr.match(lines[i])
+        if m:
+            name = m[1].strip()
+            k = i + 1
+            while k < n and not hdr.match(lines[k]) and not re.match(r'^(?:failures:\s*$|test result:)', lines[k]):
+                k += 1
+            body = [l for l in lines[i + 1:k] if not l.startswith('note: run with `RUST_BACKTRACE=')]
+            out.append((name, body))
+            seen.add(name)
+            i = k
+            continue
+        i += 1
+    if out or any(re.match(r'^running \d+ tests?\s*$', l) for l in lines):
+        for l in lines:
+            m = re.match(r'^test (\S+) \.\.\. FAILED\s*$', l)
+            if m and m[1] not in seen:
+                seen.add(m[1])
+                out.append((m[1], []))
+    return out
+
+
+def node_test_failures(lines):
+    """Node `node --test` (`✖ failing tests:` spec reporter and TAP `not ok N - name` reporter)."""
+    fail_sec = next((i for i, l in enumerate(lines) if re.match(r'^\s*[\u2716\u00d7]\s*failing tests:\s*$', l)), None)
+    if fail_sec is not None:
+        out, i, n = [], fail_sec + 1, len(lines)
+        item_re = re.compile(r'^(\s*)[\u2716\u00d7]\s+(.+?)\s*$')
+        while i < n:
+            m = item_re.match(lines[i])
+            if m:
+                lvl = len(m[1])
+                name = clean_test_name(m[2])
+                k = i + 1
+                while k < n:
+                    if re.match(r'^\s*test at \S+:\d+:\d+\s*$', lines[k]):
+                        break
+                    nm = re.match(r'^(\s*)[\u2716\u00d7\u25b6\u2139\u2714]\s', lines[k])
+                    if nm and len(nm[1]) <= lvl:
+                        break
+                    k += 1
+                out.append((name, lines[i + 1:k]))
+                i = k
+                continue
+            i += 1
+        if out:
+            return out
+    if any(re.match(r'^(?:TAP version \d|1\.\.\d+\s*$)', l) for l in lines):
+        out, i, n = [], 0, len(lines)
+        while i < n:
+            m = re.match(r'^\s*not ok \d+\s*(?:-\s*)?(.*?)\s*$', lines[i])
+            if m:
+                name = re.sub(r'\s*#.*$', '', m[1]).strip() or f'test {len(out) + 1}'
+                k = i + 1
+                body = []
+                if k < n and re.match(r'^\s+---\s*$', lines[k]):
+                    k += 1
+                    while k < n and not re.match(r'^\s+\.\.\.\s*$', lines[k]):
+                        if not re.match(r'^\s*(?:duration_ms|time)\s*:', lines[k]):
+                            body.append(lines[k])
+                        k += 1
+                    if k < n:
+                        k += 1
+                out.append((name, body))
+                i = k
+                continue
+            i += 1
+        if out:
+            return out
+    return []
+
+
+def pytest_failures(lines):
+    """pytest `=== FAILURES ===` / `=== ERRORS ===` `___ name ___` sections, or 2+ summary `FAILED`/`ERROR` lines."""
+    has_banner = any(re.match(r'^={3,}\s*(?:FAILURES|ERRORS)\s*={3,}\s*$', l) for l in lines)
+    sec_re = re.compile(r'^_{3,}\s+(.+?)\s+_{3,}\s*$')
+    sum_re = re.compile(r'^(?:FAILED|ERROR)\s+(?!\()(\S+?)(?:\s+-\s+(.*))?\s*$')
+    summaries = []
+    for l in lines:
+        m = sum_re.match(l)
+        if m and not SUMMARY.search(l):
+            summaries.append((m[1], (m[2] or '').strip()))
+    sections, i, n = [], 0, len(lines)
+    while i < n:
+        m = sec_re.match(lines[i])
+        if m:
+            k = i + 1
+            while k < n and not sec_re.match(lines[k]) and not re.match(r'^(?:={3,}|!{3,})', lines[k]):
+                k += 1
+            body = lines[i + 1:k]
+            if any(l.strip() for l in body):
+                sections.append((m[1].strip(), body))
+            i = k
+            continue
+        i += 1
+    if sections and (has_banner or len(sections) >= 2):
+        # Match short section headings (`test_fib[fib-20]`, `TestA.test_x`) to full nodeids from summary lines
+        used, out = set(), []
+        for heading, body in sections:
+            full_name = heading
+            norm_h = heading.replace('.', '::')
+            for idx, (nodeid, _) in enumerate(summaries):
+                if idx not in used and (nodeid == heading or nodeid.endswith('::' + heading) or nodeid.endswith('::' + norm_h)):
+                    full_name = nodeid
+                    used.add(idx)
+                    break
+            out.append((full_name, body))
+        for idx, (nodeid, reason) in enumerate(summaries):
+            if idx not in used:
+                out.append((nodeid, [reason] if reason else []))
+        return out
+    if len({nodeid for nodeid, _ in summaries}) >= 2:
+        by_id = {}
+        for nodeid, reason in summaries:
+            if nodeid not in by_id or reason and not by_id[nodeid]:
+                by_id[nodeid] = reason
+        return [(nodeid, [reason] if reason else []) for nodeid, reason in by_id.items()]
+    return []
+
+
+def jest_vitest_failures(lines):
+    """Jest (`  ● suite › test`) and Vitest (` FAIL  file > suite > test`) failure blocks."""
+    has_jest = any(re.match(r'^\s*(?:Test Suites:|FAIL\s+\S|expect\()', l) for l in lines)
+    if has_jest:
+        bul = re.compile(r'^\s*\u25cf\s+(.+?)\s*$')
+        out, i, n = [], 0, len(lines)
+        while i < n:
+            m = bul.match(lines[i])
+            if m:
+                name = clean_test_name(m[1])
+                k = i + 1
+                while k < n and not bul.match(lines[k]) and not re.match(
+                        r'^\s*(?:Test Suites:|(?:PASS|FAIL)\s+\S|Ran all test suites)', lines[k]):
+                    k += 1
+                out.append((name, lines[i + 1:k]))
+                i = k
+                continue
+            i += 1
+        if out:
+            return out
+    if any(re.match(r'^\s*(?:Test Files\s+|⎯{3,})', l) for l in lines):
+        vt = re.compile(r'^\s*FAIL\s+(\S.*? > .+?)\s*$')
+        out, i, n = [], 0, len(lines)
+        while i < n:
+            m = vt.match(lines[i])
+            if m:
+                name = clean_test_name(m[1])
+                k = i + 1
+                while k < n and not vt.match(lines[k]) and not re.match(r'^\s*(?:⎯{3,}|Test Files\s+)', lines[k]):
+                    k += 1
+                out.append((name, lines[i + 1:k]))
+                i = k
+                continue
+            i += 1
+        if out:
+            return out
+    return []
+
+
+def mocha_failures(lines):
+    """Mocha: `N failing` followed by numbered `  1) Suite\n       test:` blocks."""
+    start = next((i for i, l in enumerate(lines) if re.match(r'^\s*\d+ failing\s*$', l)), None)
+    if start is None:
+        return []
+    num_re = re.compile(r'^(\s+)\d+\)\s+(.+?)\s*$')
+    out, i, n = [], start + 1, len(lines)
+    while i < n:
+        m = num_re.match(lines[i])
+        if m:
+            title = [m[2]]
+            j = i + 1
+            while j < n and not title[-1].endswith(':') and lines[j].strip() and not num_re.match(lines[j]) and j - i <= 3:
+                title.append(lines[j].strip())
+                j += 1
+            name = clean_test_name(' '.join(title).rstrip(':'))
+            k = j
+            while k < n and not num_re.match(lines[k]):
+                k += 1
+            out.append((name, lines[j:k]))
+            i = k
+            continue
+        i += 1
+    return out
+
+
+def go_test_failures(lines):
+    """Go `go test`: `--- FAIL: TestName (0.00s)` blocks; empty parent tests above failing subtests are skipped."""
+    hdr = re.compile(r'^(\s*)--- FAIL:\s+(\S+)\s*\([\d.]+s\)\s*$')
+    stop = re.compile(r'^(?:\s*--- (?:FAIL|PASS|SKIP):|\s*=== (?:RUN|PAUSE|CONT)\b|FAIL(?:\s|$)|PASS\s*$|ok\s)')
+    raw, i, n = [], 0, len(lines)
+    while i < n:
+        m = hdr.match(lines[i])
+        if m:
+            k = i + 1
+            while k < n and not stop.match(lines[k]):
+                k += 1
+            raw.append((len(m[1]), m[2], lines[i + 1:k]))
+            i = k
+            continue
+        i += 1
+    if not raw:
+        return []
+    out = []
+    for idx, (lvl, name, body) in enumerate(raw):
+        has_child = idx + 1 < len(raw) and raw[idx + 1][0] > lvl and raw[idx + 1][1].startswith(name + '/')
+        if has_child and not any(l.strip() for l in body):
+            continue
+        out.append((name, body))
+    return out
+
+
+def rspec_failures(lines):
+    """Ruby RSpec: `Failures:` followed by numbered `  1) Example` blocks."""
+    start = next((i for i, l in enumerate(lines) if l.strip() == 'Failures:'), None)
+    if start is None or not any(re.match(r'^\s*(?:Failure/Error:|Finished in )', l) for l in lines[start + 1:]):
+        return []
+    num_re = re.compile(r'^\s+\d+\)\s+(.+?)\s*$')
+    out, i, n = [], start + 1, len(lines)
+    while i < n:
+        if re.match(r'^(?:Finished in |Pending:|Failed examples:)', lines[i]):
+            break
+        m = num_re.match(lines[i])
+        if m:
+            k = i + 1
+            while k < n and not num_re.match(lines[k]) and not re.match(r'^(?:Finished in |Pending:|Failed examples:)', lines[k]):
+                k += 1
+            body = [l for l in lines[i + 1:k] if l.strip() and not re.match(r'^\s*#\s+\S+:\d+', l)]
+            out.append((m[1], [' '.join(l.strip() for l in body)] if body else []))
+            i = k
+            continue
+        i += 1
+    return out
+
+
+def dotnet_test_failures(lines):
+    """C# / .NET `dotnet test`: `  Failed TestName [12 ms]` + `Error Message:` / `Stack Trace:`."""
+    hdr = re.compile(r'^\s*Failed\s+(\S.*?)(?:\s+\[[^\]]+\])?\s*$')
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        m = hdr.match(lines[i])
+        if m and any(re.match(r'^\s*(?:Error Message|Stack Trace):\s*$', lines[j]) for j in range(i + 1, min(n, i + 4))):
+            name = clean_test_name(m[1])
+            k = i + 1
+            while k < n and not hdr.match(lines[k]) and not re.match(r'^\s*(?:Passed\s+\S|Failed!\s+-|Total tests:)', lines[k]):
+                k += 1
+            body = []
+            for l in lines[i + 1:k]:
+                if re.match(r'^\s*(?:Error Message|Stack Trace):\s*$', l):
+                    continue
+                body.append(re.sub(r'([A-Za-z0-9_$.`]+)\s+:\s+', r'\1: ', l, count=1))
+            out.append((name, body))
+            i = k
+            continue
+        i += 1
+    return out
+
+
+def junit_maven_gradle_failures(lines):
+    """JUnit Console, Maven Surefire, and Gradle test failure summaries."""
+    # Gradle: `Class > method() FAILED` + indented exception/message
+    gr = re.compile(r'^(\S.*? > \S.*?)\s+FAILED\s*$')
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        m = gr.match(lines[i])
+        if m:
+            k = i + 1
+            while k < n and (lines[k][:1].isspace() or not lines[k].strip()):
+                if not lines[k].strip() and (k + 1 >= n or not lines[k + 1][:1].isspace()):
+                    break
+                k += 1
+            body = []
+            for l in lines[i + 1:k]:
+                gm = re.match(r'^\s*((?:[\w.$]+\.)*[A-Z]\w*)\s+at\s+([^:\s]+):(\d+)\s*$', l)
+                if gm:
+                    body.append(f'{gm[1]}: ')
+                    body.append(f'\tat {gm[1]}({gm[2]}:{gm[3]})')
+                elif l.strip():
+                    if body and body[-1].startswith('\tat ') and len(body) >= 2 and body[-2].endswith(': '):
+                        body[-2] += l.strip()
+                    else:
+                        body.append(l)
+            out.append((m[1].strip(), body))
+            i = k
+            continue
+        i += 1
+    if out:
+        return out
+    # Maven Surefire `[ERROR] Failures:` / `[ERROR] Errors:` or `Failed tests:` / `Tests in error:`
+    mv_out, i = [], 0
+    while i < n:
+        if re.match(r'^\[ERROR\]\s+(?:Failures|Errors):\s*$', lines[i]):
+            k = i + 1
+            while k < n and lines[k].startswith('[ERROR]   ') and not re.match(r'^\[ERROR\]\s+Tests run:', lines[k]):
+                rest = lines[k][len('[ERROR]'):].strip()
+                mm = re.match(r'^(\S+?)(?::\d+)?\s+(.*)$', rest)
+                if mm:
+                    mv_out.append((mm[1], [mm[2]]))
+                k += 1
+            i = k
+            continue
+        fm = re.match(r'^(?:Failed tests|Tests in error):\s*(.*)$', lines[i])
+        if fm:
+            first = fm[1].strip()
+            k = i + 1
+            items = ([first] if first else [])
+            while k < n and lines[k].strip() and not re.match(r'^(?:Tests run:|Tests in error:|Failed tests:)', lines[k]):
+                items.append(lines[k].strip())
+                k += 1
+            for it in items:
+                mm = re.match(r'^(\S+\([^)]+\)):\s*(.*)$', it)
+                if mm:
+                    mv_out.append((mm[1], [mm[2]]))
+            i = k
+            continue
+        i += 1
+    if mv_out:
+        return mv_out
+    # JUnit Console Launcher `Failures (N):` + `JUnit ...:Class:method()`
+    if any(re.match(r'^Failures \(\d+\):\s*$', l) for l in lines):
+        jc = re.compile(r'^\s+JUnit [^:]+:(.+?)\s*$')
+        ju_out, i = [], 0
+        while i < n:
+            m = jc.match(lines[i])
+            if m:
+                k = i + 1
+                while k < n and not jc.match(lines[k]) and not re.match(r'^Test run finished', lines[k]):
+                    k += 1
+                body = [re.sub(r'^\s*=>\s*', '', l) for l in lines[i + 1:k] if '=>' in l or FRAME_LINE.match(l)]
+                ju_out.append((m[1], body or lines[i + 1:k]))
+                i = k
+                continue
+            i += 1
+        if ju_out:
+            return ju_out
+    return []
+
+
+def phpunit_failures(lines):
+    """PHPUnit: `There was/were N failure(s)/error(s):` followed by `1) Class::method` blocks."""
+    out, i, n = [], 0, len(lines)
+    sec = re.compile(r'^There (?:was|were) \d+ (?:failure|error)s?:\s*$')
+    num = re.compile(r'^\d+\)\s+(\S.*?)\s*$')
+    in_sec = False
+    while i < n:
+        if sec.match(lines[i]):
+            in_sec = True
+            i += 1
+            continue
+        if in_sec and re.match(r'^(?:FAILURES|ERRORS)!$|^--$', lines[i]):
+            in_sec = False
+            i += 1
+            continue
+        if in_sec:
+            m = num.match(lines[i])
+            if m:
+                k = i + 1
+                while k < n and not num.match(lines[k]) and not sec.match(lines[k]) and not re.match(r'^(?:FAILURES|ERRORS)!$|^--$', lines[k]):
+                    k += 1
+                msg = [l.strip() for l in lines[i + 1:k] if l.strip() and not re.match(r'^(?:[A-Za-z]:[\\/]|/)[^\s:]+:\d+\s*$', l)]
+                out.append((m[1], [' '.join(msg)] if msg else lines[i + 1:k]))
+                i = k
+                continue
+        i += 1
+    return out
+
+
+def test_failures(lines):
+    """Extract per-test failure blocks [(test_name, body_lines), ...] for known test runners, else []."""
+    for extractor in (unittest_failures, cargo_test_failures, node_test_failures, pytest_failures,
+                      jest_vitest_failures, mocha_failures, go_test_failures, rspec_failures,
+                      dotnet_test_failures, junit_maven_gradle_failures, phpunit_failures):
+        found = extractor(lines)
+        if found:
+            return found
+    return []
+
+
+def pytest_e_block(lines):
+    """Last contiguous block of pytest `E   ...` lines (e.g. `E   assert 6765 == 100`), stripped of the `E` prefix."""
+    blocks, cur = [], []
+    for line in lines:
+        if PYTEST_E.match(line):
+            cur.append(line[1:].strip())
+        elif cur:
+            blocks.append([l for l in cur if l])
+            cur = []
+    if cur:
+        blocks.append([l for l in cur if l])
+    return blocks[-1] if blocks else []
+
+
+def failure(text, inputs=None):
     """What a run's output says went wrong, as raw lines: (said, causes, frames, tests, form).
 
-    `said` states the failure (an exception with every line of its message); `causes` are the statements of the
-    exceptions it was raised from, nearest first; `frames` its innermost function; `tests` the failed tests. An
-    exception is found by where tracebacks print it, not by its name: Python prints it under its frames, JavaScript,
-    Java, C# and Ruby above theirs, so `NegativeBalance`, `Error` and `AssertionError [ERR_ASSERTION]` are all seen,
-    with their messages. Without a traceback, the last `Name: message` with a usual name (`ValueError: x`; on pytest's
-    `E` lines any name; within a line only if no line starts so: PHP's `Uncaught X: ...`) or the name alone counts.
-    With no exception, `form` says which other kind it is: 'diagnostic' (a compiler's first error, with what it
-    prints under it) or 'line' (see error_lines). Colour codes go first, and Windows line ends (which hid Python's
-    chain line, so a cause was lost) become plain ones.
+    When the output comes from a test runner with per-test failure blocks (`unittest`, `pytest`, `node --test`,
+    `cargo test`, `jest`, `vitest`, `mocha`, `go test`, `rspec`, JUnit/Maven/Gradle, `dotnet test`, `PHPUnit`),
+    `form` is `'tests'` and `said` is a sorted list of `(test_name, sub_failure)` pairs — every failing test and its
+    own failure count. Otherwise `single_failure()` reads the exception (with its message, cause and innermost frame;
+    frames outside `inputs` keep their line number), else a compiler's first error (coded or plain `error:`), else
+    `error_lines()` (which distinguishes a real error line `'line'` from weak fallbacks `'code'`, `'summary'`, `'last'`).
     """
     text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
     lines = text.split('\n')
-    frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1] or EX_FRAME.findall(text)[:1]
+    runners = test_failures(lines)
+    if runners:
+        items = [(name, single_failure('\n'.join(body), inputs) if any(l.strip() for l in body) else None)
+                 for name, body in runners]
+        items.sort(key=lambda item: (item[0], render(item[1]) if item[1] else ''))
+        return items, [], [], [], 'tests'
+    return single_failure(text, inputs)
+
+
+def single_failure(text, inputs=None):
+    """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    lines = text.split('\n')
+    frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
-    if not chain:  # no traceback: the last `Name: message`, else the last name alone
+    if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
         found = list(SAID.finditer(text))
         first = [m for m in found if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
-        chain = [said_lines(text, lines, first, (first or found)[-1]) if found else EXCEPTION.findall(text)[-1:]]  # line, cut to the terminal
+        if found:
+            chain = [said_lines(text, lines, first, (first or found)[-1])]
+        else:
+            e_lines = pytest_e_block(lines)
+            exc = EXCEPTION.findall(text)[-1:]
+            if e_lines:
+                chain = [[f'{exc[0]}: {e_lines[0]}'] + e_lines[1:]] if exc else [e_lines]
+            else:
+                chain = [exc]
     said, causes = chain[0], chain[1:]
     if said or frames or tests:
         return said, causes, frames, tests, 'exception'
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        if diag:
-            return [f'{diag[1] or diag[2] or diag[3]}: {diag[4]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
-    return error_lines(lines), [], [], [], 'line'
+        if diag and not SUMMARY.search(line):
+            kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
+            return [f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
+    err, kind = error_lines_kind(lines)
+    extra = []
+    if inputs is not None:
+        rp = RUST_PANIC_LOC.findall(text)
+        if rp and not inputs.is_input(rp[-1][0]):
+            extra = [f'{base_of(rp[-1][0])}:{rp[-1][1]}']
+    return err, [], extra, [], kind
 
 
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
@@ -510,26 +1143,29 @@ def notes(lines):
 
 
 def error_lines(lines):
-    """For output with no exception and no compiler diagnostic: the last error-looking line that says more than that,
-    not a count of errors (a linter's `✖ 1 problem (1 error, 0 warnings)` read the same for every problem) nor the
-    word alone (ASan's `==1234==ABORTING` under its report), with the lines that go on with its message: more deeply
-    indented ones, or the rest of its paragraph when it ends in a colon (Rust's `thread 'main' panicked at
-    src/main.rs:2:5:` and its message under it). With no error-looking line, the first `file:line: kind: message`
-    (a compiler in another language: `repro.c:3:5: Fehler: ...`), else the last line."""
+    """Lines selected by error_lines_kind(), without the kind tag."""
+    return error_lines_kind(lines)[0]
+
+
+def error_lines_kind(lines):
+    """For output with no exception and no compiler diagnostic: (lines, kind) where `kind` is `'line'` for a telling
+    error line or localized diagnostic, `'code'` for `(no output)`, `'summary'` for only a count/bare error line, or
+    `'last'` when whittle read no error-looking line at all and fell back to the last line."""
     lines = [line.rstrip() for line in lines]
     written = [i for i, line in enumerate(lines) if line.strip()]
     if not written:
-        return ['(no output)']
+        return ['(no output)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(masked[i])]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (telling or erring or located or written)[-1]
+    kind = 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')
     while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
         end += 1
-    return lines[at:end]
+    return lines[at:end], kind
 
 
 def bare(line):
@@ -552,13 +1188,17 @@ def diagnostic(said):
 
 
 def summary(statement):
-    """One statement as the signature shows it: the name, and the message masked and cut to 120 characters."""
+    """One statement as the signature shows it: the name, and the message masked and cut to 120 characters (missing
+    keys keep their full key up to 2,000 characters)."""
     name, message = named(statement)
-    message = cut(mask(message), 120)
+    is_key = bool(name and MISSING_KEY_ERROR.search(name))
+    masked = mask(message, key_error=is_key)
+    limit = 2000 if is_key or (len(masked) > 120 and has_missing_key(message, is_key)) else 120
+    message = cut(masked, limit)
     return f'{name}: {message}' if name and message else name or message
 
 
-def signature(text):
+def signature(text, inputs=None):
     """Name a failure by what survives any change to the input: the exception and its message (masked), the
     innermost function, the failed tests.
 
@@ -567,35 +1207,37 @@ def signature(text):
     function is printed (pytest's tracebacks): there "TypeError" alone let a diff drift from the real check to
     `__init__() takes 1 positional argument` (measured on pytest #15412). Every line of a message counts (a
     validator's `failed:` with the reason on the next line drifted to another reason). With no exception, a
-    compiler-style diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`) takes its first
-    match without the location, since compilers print the real error first and a summary (`1 error generated.`)
-    last, plus the notes under it. Other programs get their last error-looking line that is not a count instead,
-    masked, so a path or a number in it cannot split one failure in two. An exception raised from another one
-    names that first one too (`RuntimeError: wrapper` from a ValueError and from a KeyError are two bugs).
+    compiler-style diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`, or plain `error:`)
+    takes its first match without the location, since compilers print the real error first and a summary
+    (`1 error generated.`) last, plus the notes under it. Other programs get their last error-looking line that is not
+    a count instead, masked, so a path or a number in it cannot split one failure in two. An exception raised from
+    another one names that first one too (`RuntimeError: wrapper` from a ValueError and from a KeyError are two bugs).
     """
-    return render(failure(text))
+    return render(failure(text, inputs))
 
 
 def render(found):
     """signature() from what failure() found."""
     said, causes, frames, tests, form = found
+    if form == 'tests':
+        return cut(' | '.join(f'{name}: {render(sub)}' if sub else name for name, sub in said), 600)
     if form == 'diagnostic':
         kind, message = diagnostic(said)
         return cut(f'{kind}: {mask(message)}', 200)
-    if form == 'line':
-        return cut(mask(' '.join(line.strip() for line in said)), 200)
+    if form in ('line', 'code', 'summary', 'last'):
+        tail = (' at ' + frames[0]) if frames else ''
+        return cut(mask(' '.join(line.strip() for line in said)), 200) + tail
     parts = [summary(said)] if said else []
     return ' '.join(parts + ['in ' + f for f in frames] + [f'(from {summary(c)})' for c in causes[-1:]] + tests)
 
 
-def strict(text, source):
+def strict(text, source, inputs=None):
     """The fingerprint of the final check, which must match too before an answer is called verified: what signature()
     names, in full. Every line of each message, every exception of a chain, no cut at 120 characters, and quoted
     text of any length kept unless it was copied from the input (`source`): only paths, ids, numbers (but statuses),
-    and that copied text are masked, each message cut at 2,000 characters. It caught what the signature let
-    through: an answer of 0 bytes that failed on another 46-character key (`KeyError: <str>` both). A Whole: what each
-    <in> stands for goes with it. `source`: the input's text, or a Source made of it."""
-    return render_in_full(failure(text), source if isinstance(source, Source) else prepared(source))
+    and that copied text are masked, each message cut at 2,000 characters. Missing keys stay verbatim (never `<in>`).
+    A Whole: what each <in> stands for goes with it. `source`: the input's text, or a Source made of it."""
+    return render_in_full(failure(text, inputs), source if isinstance(source, Source) else prepared(source))
 
 
 @functools.lru_cache(maxsize=4)
@@ -610,14 +1252,28 @@ def render_in_full(found, source):
     echoes = []
 
     def whole(statement):
-        text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000)
+        name, _ = named(statement) if statement else (None, '')
+        is_key = bool(name and MISSING_KEY_ERROR.search(name))
+        text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000, key_error=is_key)
         echoes.extend(text.echoes)
         return text
+    if form == 'tests':
+        parts = []
+        for name, sub in said:
+            if sub:
+                full = render_in_full(sub, source)
+                echoes.extend(full.echoes)
+                parts.append(f'{name}: {full}')
+            else:
+                parts.append(name)
+        return Whole(' | '.join(parts), echoes)
     if form == 'diagnostic':
         kind, message = diagnostic(said)
         return Whole(f'{kind}: {whole([message])}', echoes)
-    if form == 'line':
-        return whole(said)
+    if form in ('line', 'code', 'summary', 'last'):
+        tail = (' at ' + frames[0]) if frames else ''
+        w = whole(said)
+        return Whole(w + tail, w.echoes) if tail else w
     parts = [whole(said)] if said else []
     return Whole(' '.join(parts + ['in ' + f for f in frames] + [f'(from {whole(c)})' for c in causes] + tests), echoes)
 
@@ -625,7 +1281,9 @@ def render_in_full(found, source):
 def told(found):
     """What failure() found as the program printed it, on one line, cut to 300 characters: for a person comparing two
     errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
-    said, causes, frames, tests, _ = found
+    said, causes, frames, tests, form = found
+    if form == 'tests':
+        return cut(' | '.join(f'{name}: {told(sub)}' if sub else name for name, sub in said), 300)
 
     def line(statement):
         return ' '.join(part.strip() for part in statement if part.strip())
@@ -767,6 +1425,7 @@ class Runner:
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
         self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
         self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
+        self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
@@ -803,8 +1462,11 @@ class Runner:
         if self.args.any_failure:
             return 'failure'
         how = f"{'exit' if code > 0 else 'signal'} {abs(code)}: "  # a negative code: the signal that ended it (POSIX)
-        found = failure(text)
+        found = failure(text, self.inputs)
         outcome = Outcome(how + render(found))
+        kind = 'exit code' if code > 0 else 'signal'
+        outcome.basis = {'code': f'{kind} only', 'summary': f'{kind} and summary line only',
+                         'last': f'{kind} and last line only'}.get(found[4])
         if self.source is not None:
             full = render_in_full(found, self.source)
             outcome.full, outcome.told = Whole(how + full, full.echoes), how + told(found)
@@ -1388,32 +2050,77 @@ def shrink(args, runner):
         return data
 
     runner.source = Source(decoded(original))
+    runner.inputs = InputScope(runner.temp, paths=[path, out], names=[name, out.name])
     target = trust(runner, args, path, attempt, original)
-    print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
+    basis = getattr(target, 'basis', None)
+    target_note = f'; compared by {basis}' if basis else ''
+    print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{target_note})')
     replaced = ' (replacing the file that was there)' if out.exists() else ''
     alike = same if getattr(target, 'full', None) is not None else same_in_full  # the search compares signatures
+    save_error, kept_name = None, False
     while True:  # (exactly when there is no strict fingerprint: --match, a timeout too); the check, strict ones too
         data = search()
         searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
         if runner.interrupted:
             ended = []
+            try:
+                write_file(out, data)
+            except OSError as error:
+                save_error = error
             break
-        ended = [fp for fp, _ in runner.repeat(attempt, data)]
+        save_error = None
+        try:
+            write_file(out, data)
+        except OSError as error:
+            save_error = error
+            ended = [fp for fp, _ in runner.repeat(attempt, data)]
+            break
+
+        def run_saved(saved_path):
+            res = runner.run(os.path.abspath(saved_path))
+            with contextlib.suppress(OSError):
+                if saved_path.read_bytes() != data:
+                    write_file(saved_path, data)
+            return res
+
+        ended = [fp for fp, _ in runner.repeat(run_saved, out)]
+        if sum(same_in_full(target, fp) for fp in ended) == args.runs:
+            break
+        probe = attempt(data)[0]
+        if not kept_name and same_in_full(target, probe):
+            # Content fails as target under the original name, only the `.whittled.` filename broke the tool (javac, rustc)
+            if not replaced:
+                with contextlib.suppress(OSError):
+                    out.unlink()
+            alt_dir = pathlib.Path(f'{stem}.whittled')
+            if alt_dir.exists() and not alt_dir.is_dir():
+                alt_dir = pathlib.Path(f'{stem}.whittled.d')
+            alt_out = alt_dir / name
+            alt_replaced = ' (replacing the file that was there)' if alt_out.exists() else ''
+            try:
+                alt_dir.mkdir(parents=True, exist_ok=True)
+                write_file(alt_out, data)
+            except OSError as error:
+                save_error = error
+                break
+            out, replaced, kept_name = alt_out, alt_replaced, True
+            runner.inputs.add_path(alt_out)
+            ended = [fp for fp, _ in runner.repeat(run_saved, out)]
+            break
+        if alike is not same_in_full and same(target, probe) and not all(same(target, fp) for fp in ended):
+            ended = [probe] + [fp for fp, _ in runner.repeat(attempt, data)][:args.runs - 1]
         if alike is same_in_full or search_again(runner, attempt, original, target, ended, f'{len(data):,} bytes') is None:
             break
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
     other = fails_otherwise(target, ended) if not runner.interrupted else None
-    save_error = None
-    try:
-        write_file(out, data)
-    except OSError as error:
-        save_error = error
     confirmed = sum(same_in_full(target, fp) for fp in ended)
-    where = '; not saved' if save_error else f'; saved to {out}{replaced}'
+    kept_note = ' (kept original name)' if kept_name else ''
+    where = '; not saved' if save_error else f'; saved to {out}{kept_note}{replaced}'
+    vtag = f'verified (by {basis})' if basis else 'verified'
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{searched} runs{where}\n'
           + ('not verified: stopped by Ctrl-C' if runner.interrupted else
-             f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
+             f'{vtag}: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
              f'{differs(target)}:\n{two_errors(target, other)}' if other is not None else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
@@ -1856,9 +2563,19 @@ def diff(args, runner):
         return found
 
     runner.source = Source('\n'.join(source))  # what a message may quote from the input: the changed files, or values
+    if args.env:
+        runner.inputs = InputScope(runner.temp)
+    elif single:
+        runner.inputs = InputScope(runner.temp, paths=args.inputs[:2],
+                                   names=[os.path.basename(args.inputs[0]), single])
+    else:
+        runner.inputs = InputScope(runner.temp, paths=[p for p in args.inputs[:2] if os.path.isdir(p)],
+                                   relative_is_input=True)
     target = trust(runner, args, 'BAD', attempt, edits)
     clean = [fp for fp, _ in runner.repeat(attempt, [])]
-    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))})')
+    basis = getattr(target, 'basis', None)
+    target_note = f'; compared by {basis}' if basis else ''
+    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}{target_note})')
     if any(same_in_full(target, fp) for fp in clean):
         in_trees = not args.env and not single
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
@@ -1891,7 +2608,8 @@ def diff(args, runner):
     print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')
     print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     ok = yes == args.runs
-    print(f'{"verified" if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
+    vtag = f'verified (by {basis})' if basis else 'verified'
+    print(f'{vtag if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
           f'BAD - these fails that way {back}/{args.runs}'
           + (('\nso reverting just these ends this failure' if not back else '\nother changes cause it too') if ok else
              f'\nit fails as the target by its fingerprint, but {differs(target)}:\n{two_errors(target, other)}'
@@ -1904,6 +2622,7 @@ def diff(args, runner):
 def check(args, runner):
     """Run the command --runs times and show every distinct way it ended: how often, and how long the runs took.
     Exits 1 when there is more than one, so a flaky test fails the check."""
+    runner.inputs = InputScope(runner.temp)
     results = runner.repeat(lambda _: runner.run(), None)
     counts = collections.Counter(fp for fp, _ in results)
     for fp in sorted(counts, key=lambda f: (-counts[f], f)):  # the most common first, ties by name

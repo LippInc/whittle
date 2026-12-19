@@ -250,6 +250,9 @@ class SignatureTest(unittest.TestCase):
         one = whittle.signature('starting\nerror: cannot open /tmp/abc/1.cfg (code 13)\nbye\n')
         two = whittle.signature('starting\nerror: cannot open /tmp/xyz/2.cfg (code 13)\nbye\n')
         self.assertEqual(one, two)
+        f1 = whittle.signature('starting\nfatal failure opening /tmp/abc/1.cfg (code 13)\nbye\n')
+        f2 = whittle.signature('starting\nfatal failure opening /tmp/xyz/2.cfg (code 13)\nbye\n')
+        self.assertEqual(f1, f2)
         self.assertEqual(whittle.signature(''), '(no output)')
 
     def test_a_cut_message_says_so(self):
@@ -764,12 +767,12 @@ class StrictTest(unittest.TestCase):
         return found
 
     def test_strict_keeps_what_the_signature_cuts(self):
-        # keys of 46 characters read `KeyError: <str>` both; a 0-byte answer failed on the other key, "verified"
+        # non-key quoted values of 46 characters read `<str>` both; a 0-byte answer failed on the other, "verified"
         source = 'n1=1\nalpha_' + 'k' * 40 + '=1\n'
-        beta, alpha = "KeyError: 'beta_{}'\n".format('k' * 40), "KeyError: 'alpha_{}'\n".format('k' * 40)
+        beta, alpha = "ValueError: bad entry 'beta_{}'\n".format('k' * 40), "ValueError: bad entry 'alpha_{}'\n".format('k' * 40)
         self.assertEqual(whittle.signature(beta), whittle.signature(alpha))
-        self.assertEqual(whittle.strict(beta, source), "KeyError: 'beta_{}'".format('k' * 40))
-        self.assertEqual(whittle.strict(alpha, source), 'KeyError: <in>')  # copied from the input
+        self.assertEqual(whittle.strict(beta, source), "ValueError: bad entry 'beta_{}'".format('k' * 40))
+        self.assertEqual(whittle.strict(alpha, source), 'ValueError: bad entry <in>')  # copied from the input
         long = 'ValueError: ' + 'word ' * 30
         self.assertEqual(whittle.signature(long + 'one\n'), whittle.signature(long + 'two\n'))  # past 120 characters
         self.assertNotEqual(whittle.strict(long + 'one\n', ''), whittle.strict(long + 'two\n', ''))
@@ -805,25 +808,25 @@ class StrictTest(unittest.TestCase):
 
     def test_the_check_searches_again_only_when_each_run_differs_in_full_alone(self):
         source = 'alpha_' + 'k' * 40 + '=1'
-        target = self.outcome("KeyError: 'beta_{}'\n".format('k' * 40), source)
-        drifted = self.outcome("KeyError: 'alpha_{}'\n".format('k' * 40), source)
+        target = self.outcome("ValueError: bad entry 'beta_{}'\n".format('k' * 40), source)
+        drifted = self.outcome("ValueError: bad entry 'alpha_{}'\n".format('k' * 40), source)
         self.assertIs(whittle.fails_otherwise(target, [target, drifted, target]), drifted)
         self.assertIsNone(whittle.fails_otherwise(target, [target, target]))  # verified
         self.assertIsNone(whittle.fails_otherwise(target, [drifted, 'pass']))  # flaky: no second search
         self.assertTrue(whittle.same_in_full(target, target))
         self.assertFalse(whittle.same_in_full(target, drifted))
-        self.assertIn('original: exit 1: KeyError', whittle.two_errors(target, drifted))
+        self.assertIn('original: exit 1: ValueError', whittle.two_errors(target, drifted))
 
 
     def test_a_copy_of_the_input_must_be_what_is_left_of_the_targets(self):
-        # both keys in the input (case 8 with the other key named once; any diff of code names them): both read <in>,
-        # and an answer failing on the other key was verified, in shrink and in diff
+        # both values in the input (case 8 with the other named once; any diff of code names them): both read <in>,
+        # and an answer failing on the other was verified, in shrink and in diff
         key = 'k' * 40
         source = f'n1=1\nalpha_{key}=1\nsee=beta_{key}\n'
-        target = self.outcome(f"KeyError: 'beta_{key}'\n", source)
-        self.assertEqual(target.full, 'exit 1: KeyError: <in>')
-        self.assertFalse(whittle.same_in_full(target, self.outcome(f"KeyError: 'alpha_{key}'\n", source)))
-        self.assertTrue(whittle.same_in_full(target, self.outcome(f"KeyError: 'beta_{key}'\n", source)))
+        target = self.outcome(f"ValueError: bad entry 'beta_{key}'\n", source)
+        self.assertEqual(target.full, 'exit 1: ValueError: bad entry <in>')
+        self.assertFalse(whittle.same_in_full(target, self.outcome(f"ValueError: bad entry 'alpha_{key}'\n", source)))
+        self.assertTrue(whittle.same_in_full(target, self.outcome(f"ValueError: bad entry 'beta_{key}'\n", source)))
         echo = 'a' * 50 + 'BAD' + 'b' * 50  # an echo that shrank with the input still matches, quoted or not
         quoted = self.outcome(f"ValueError: invalid payload '{echo}'\n", echo)
         self.assertTrue(whittle.same_in_full(quoted, self.outcome("ValueError: invalid payload 'aBADb'\n", echo)))
@@ -855,6 +858,337 @@ class StrictTest(unittest.TestCase):
         finally:
             tracemalloc.stop()
         self.assertLess(held, 2_000_000)
+
+
+class Round4FormatsTest(unittest.TestCase):
+    """Round 4: test runners, uncoded compiler errors, long missing keys, non-input stack line numbers, honesty net."""
+
+    def test_test_runners_name_every_failing_test_and_its_failure(self):
+        # 1. node --test (t13): failing test names, assertions, and noise-free durations
+        nt_orig = (
+            '✔ case 0 (1.5778ms)\n✖ case 4 (0.6405ms)\n✖ case 13 (0.1668ms)\n'
+            'ℹ tests 30\nℹ fail 2\nℹ duration_ms 92.0557\n\n'
+            '✖ failing tests:\n\n'
+            'test at sum.test.js:11:3\n✖ case 4 (0.6405ms)\n'
+            '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  111 !== 12\n  \n'
+            '      at TestContext.<anonymous> (C:\\proj\\sum.test.js:12:12)\n'
+            '      at Test.run (node:internal/test_runner/test:1118:25) {\n    code: \'ERR_ASSERTION\'\n  }\n\n'
+            'test at sum.test.js:11:3\n✖ case 13 (0.1668ms)\n'
+            '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  \'abc\' !== 104\n  \n'
+            '      at TestContext.<anonymous> (C:\\proj\\sum.test.js:12:12)\n'
+            '      at Test.run (node:internal/test_runner/test:1118:25) {\n    code: \'ERR_ASSERTION\'\n  }\n'
+        )
+        nt_same = nt_orig.replace('0.6405ms', '4.12ms').replace('0.1668ms', '2.50ms').replace('92.0557', '14.3')
+        nt_other = (
+            '✖ case 0 (1.1846ms)\nℹ tests 1\nℹ fail 1\nℹ duration_ms 75.3792\n\n'
+            '✖ failing tests:\n\n'
+            'test at sum.test.js:11:3\n✖ case 0 (1.1846ms)\n'
+            '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  0 !== undefined\n  \n'
+            '      at TestContext.<anonymous> (C:\\proj\\sum.test.js:12:12)\n'
+        )
+        self.assertEqual(whittle.signature(nt_orig), whittle.signature(nt_same))
+        self.assertNotEqual(whittle.signature(nt_orig), whittle.signature(nt_other))
+        self.assertIn('case 4', whittle.signature(nt_orig))
+        self.assertIn('case 13', whittle.signature(nt_orig))
+        # node --test TAP reporter
+        tap_a = ('TAP version 13\nok 1 - case 0\nnot ok 2 - case 4\n  ---\n  duration_ms: 0.6405\n'
+                 '  error: |-\n    111 !== 12\n  code: \'ERR_ASSERTION\'\n  ...\n1..2\n')
+        tap_b = tap_a.replace('0.6405', '9.1234')
+        tap_c = tap_a.replace('case 4', 'case 0').replace('111 !== 12', '0 !== undefined')
+        self.assertEqual(whittle.signature(tap_a), whittle.signature(tap_b))
+        self.assertNotEqual(whittle.signature(tap_a), whittle.signature(tap_c))
+
+        # 2. unittest with several failing tests (t09): changing test_row_13 ValueError -> KeyError is another failure
+        ut_base = (
+            '======================================================================\n'
+            'ERROR: test_row_13 (test_rows.TotalTests.test_row_13)\n'
+            '----------------------------------------------------------------------\n'
+            'Traceback (most recent call last):\n  File "test_rows.py", line 9, in total\n    int(x)\n'
+            "{err13}\n\n"
+            '======================================================================\n'
+            'FAIL: {name4} (test_rows.TotalTests.{name4})\n'
+            '----------------------------------------------------------------------\n'
+            'Traceback (most recent call last):\n  File "test_rows.py", line 18, in test\n    self.assertEqual(a, b)\n'
+            'AssertionError: 122 != 12\n\n'
+            '----------------------------------------------------------------------\n'
+            'Ran {count} tests in {dur}s\n\nFAILED (failures=1, errors=1)\n'
+        )
+        ut_orig = ut_base.format(err13="ValueError: invalid literal for int() with base 10: 'abc'", name4='test_row_4', count=40, dur='0.002')
+        ut_noise = ut_base.format(err13="ValueError: invalid literal for int() with base 10: 'abc'", name4='test_row_4', count=14, dur='0.015')
+        ut_key = ut_base.format(err13="KeyError: 'items'", name4='test_row_4', count=14, dur='0.001')
+        ut_other = ut_base.format(err13="ValueError: invalid literal for int() with base 10: 'abc'", name4='test_row_5', count=40, dur='0.002')
+        self.assertEqual(whittle.signature(ut_orig), whittle.signature(ut_noise))
+        self.assertNotIn('(failures=', whittle.signature(ut_orig))
+        self.assertNotEqual(whittle.signature(ut_orig), whittle.signature(ut_key))
+        self.assertNotEqual(whittle.signature(ut_orig), whittle.signature(ut_other))
+
+        # 3. cargo test (t19): real panic, thread id & duration noise ignored, summary line ignored, order-independent
+        cargo = (
+            '    Finished `test` profile [unoptimized + debuginfo] target(s) in {t1}s\n'
+            '     Running unittests src\\lib.rs (target\\debug\\deps\\sums-2c09c104d3e0bcf1.exe)\n\n'
+            'running 1 test\ntest tests::all_cases ... FAILED\n\nfailures:\n\n'
+            '---- tests::all_cases stdout ----\n\n'
+            "thread 'tests::all_cases' ({tid}) panicked at src\\lib.rs:{line}:\n{msg}\n"
+            'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\n'
+            'failures:\n    tests::all_cases\n\n'
+            'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in {t2}s\n\n'
+            'error: test failed, to rerun pass `--lib`\n'
+        )
+        c_orig = cargo.format(t1='0.04', tid='80640', line='18:13', msg='assertion `left == right` failed: case 20\n  left: 137\n right: 100', t2='0.00')
+        c_noise = cargo.format(t1='0.19', tid='96016', line='18:13', msg='assertion `left == right` failed: case 0\n  left: 137\n right: 100', t2='0.05')
+        c_unwrap = cargo.format(t1='0.03', tid='208004', line='17:44', msg='called `Option::unwrap()` on a `None` value', t2='0.00')
+        self.assertEqual(whittle.signature(c_orig), whittle.signature(c_noise))
+        self.assertNotEqual(whittle.signature(c_orig), whittle.signature(c_unwrap))
+        self.assertNotIn('to rerun pass', whittle.signature(c_orig))
+        c_two_ab = ('---- tests::a stdout ----\nthread \'tests::a\' (11) panicked at src/lib.rs:5:1:\nerr a\n\n'
+                    '---- tests::b stdout ----\nthread \'tests::b\' (12) panicked at src/lib.rs:9:1:\nerr b\n\n'
+                    'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
+        c_two_ba = ('---- tests::b stdout ----\nthread \'tests::b\' (99) panicked at src/lib.rs:9:1:\nerr b\n\n'
+                    '---- tests::a stdout ----\nthread \'tests::a\' (88) panicked at src/lib.rs:5:1:\nerr a\n\n'
+                    'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
+        self.assertEqual(whittle.signature(c_two_ab), whittle.signature(c_two_ba))
+        self.assertNotEqual(whittle.signature(c_two_ab), whittle.signature(c_two_ab.replace('err a', 'err c')))
+
+        # 4. pytest with multiple failing tests and plain E assert lines
+        pt_a = ('================================== FAILURES ===================================\n'
+                '__________________________________ test_one ___________________________________\n\n'
+                '    def test_one():\n>       assert fib(20) == 100\nE       assert 6765 == 100\n\n'
+                'test_fib.py:10: AssertionError\n'
+                '__________________________________ test_two ___________________________________\n\n'
+                '    def test_two():\n>       parse()\nE       ValueError: bad token\n\n'
+                'test_fib.py:20: ValueError\n'
+                '=========================== short test summary info ===========================\n'
+                'FAILED test_fib.py::test_one - assert 6765 == 100\n'
+                'FAILED test_fib.py::test_two - ValueError: bad token\n2 failed in 0.14s\n')
+        self.assertEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('0.14s', '1.92s')))
+        self.assertNotEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('ValueError: bad token', "KeyError: 'x'")))
+        self.assertNotEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('assert 6765 == 100', 'assert len(rows) > 0')))
+
+        # 5. Jest and Vitest
+        jest_a = (' FAIL  src/calc.test.js\n  ● Calc › adds\n\n    expect(received).toBe(expected)\n\n'
+                  '    Expected: 4\n    Received: 5\n\n      at Object.toBe (src/calc.test.js:13:23)\n\n'
+                  '  ● Calc › divides\n\n    RangeError: division by zero\n\n'
+                  '      at divide (src/calc.js:8:11)\n\nTest Suites: 1 failed, 1 total\nTime:        0.842 s\n')
+        self.assertEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('0.842 s', '3.110 s')))
+        self.assertNotEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('RangeError: division by zero', 'TypeError: bad')))
+        self.assertNotEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('Calc › adds', 'Calc › subs')))
+        vitest_a = (' FAIL  tests/calc.test.ts > Calc > adds\nAssertionError: expected 5 to be 4\n'
+                    ' ❯ tests/calc.test.ts:13:23\n⎯⎯⎯⎯⎯⎯⎯⎯\n FAIL  tests/calc.test.ts > Calc > divides\n'
+                    'RangeError: zero\n ❯ src/calc.ts:8:11\n⎯⎯⎯⎯⎯⎯⎯⎯\nTest Files  1 failed (1)\n')
+        self.assertNotEqual(whittle.signature(vitest_a), whittle.signature(vitest_a.replace('RangeError: zero', 'TypeError: nil')))
+
+        # 6. Mocha
+        mocha_a = ('  1 passing (12ms)\n  2 failing\n\n  1) Calc\n       adds:\n\n'
+                   '      AssertionError: expected 5 to equal 3\n      at Context.<anonymous> (test/calc.spec.js:14:14)\n\n'
+                   '  2) Calc\n       divides:\n     TypeError: bad divisor\n'
+                   '      at divide (src/calc.js:5:12)\n')
+        self.assertEqual(whittle.signature(mocha_a), whittle.signature(mocha_a.replace('12ms', '99ms')))
+        self.assertNotEqual(whittle.signature(mocha_a), whittle.signature(mocha_a.replace('TypeError: bad divisor', 'RangeError: zero')))
+
+        # 7. go test (with nested subtest and durations)
+        go_a = ('--- FAIL: TestSum (0.00s)\n    sum_test.go:18: got 111, want 12\n'
+                '--- FAIL: TestParse (0.01s)\n    --- FAIL: TestParse/case_13 (0.00s)\n'
+                '        parse_test.go:42: unexpected token \'abc\'\n'
+                'FAIL\nFAIL\texample.com/sums\t0.214s\n')
+        self.assertEqual(whittle.signature(go_a), whittle.signature(go_a.replace('0.00s', '0.07s').replace('0.214s', '1.999s')))
+        self.assertNotEqual(whittle.signature(go_a), whittle.signature(go_a.replace("unexpected token 'abc'", 'missing key')))
+        self.assertNotEqual(whittle.signature(go_a), whittle.signature(go_a.replace('TestParse/case_13', 'TestParse/case_0')))
+
+        # 8. RSpec
+        rspec_a = ('Failures:\n\n  1) Calc#sum rejects negative\n     Failure/Error: expect(sum([-1])).to eq(0)\n\n'
+                   '       expected: 0\n            got: -1\n     # ./spec/calc_spec.rb:12:in `block\'\n\n'
+                   '  2) Calc#lookup finds key\n     Failure/Error: fetch(key)\n\n'
+                   '     KeyError:\n       key not found: "alpha.key"\n     # ./spec/calc_spec.rb:19:in `fetch\'\n\n'
+                   'Finished in 0.01234 seconds\n2 examples, 2 failures\n')
+        self.assertEqual(whittle.signature(rspec_a), whittle.signature(rspec_a.replace('0.01234', '0.98765')))
+        self.assertNotEqual(whittle.signature(rspec_a), whittle.signature(rspec_a.replace('"alpha.key"', '"beta.key"')))
+
+        # 9. JUnit / Maven / Gradle
+        maven_a = ('[ERROR] Failures:\n[ERROR]   OrderTest.testDiscount:42 expected: <12> but was: <111>\n'
+                   '[ERROR] Errors:\n[ERROR]   OrderTest.testParse:55 » NumberFormat For input string: "abc"\n'
+                   '[INFO]\n[ERROR] Tests run: 10, Failures: 1, Errors: 1\n')
+        self.assertNotEqual(whittle.signature(maven_a), whittle.signature(maven_a.replace('NumberFormat', 'NullPointer')))
+        gradle_a = ('OrderTest > testDiscount() FAILED\n    org.opentest4j.AssertionFailedError at OrderTest.java:42\n'
+                    '        expected: <12> but was: <111>\n\n'
+                    'OrderTest > testParse() FAILED\n    java.lang.NumberFormatException at OrderTest.java:55\n'
+                    '        For input string: "abc"\n\n10 tests completed, 2 failed\nBUILD FAILED in 2s\n')
+        self.assertEqual(whittle.signature(gradle_a), whittle.signature(gradle_a.replace('in 2s', 'in 9s')))
+        self.assertNotEqual(whittle.signature(gradle_a), whittle.signature(gradle_a.replace('For input string: "abc"', 'empty string')))
+        junit_a = ('Failures (2):\n  JUnit Jupiter:OrderTest:testDiscount()\n'
+                   '    => org.opentest4j.AssertionFailedError: expected: <12> but was: <111>\n'
+                   '  JUnit Jupiter:OrderTest:testParse()\n'
+                   '    => java.lang.NumberFormatException: For input string: "abc"\n')
+        self.assertNotEqual(whittle.signature(junit_a), whittle.signature(junit_a.replace('NumberFormatException', 'NullPointerException')))
+
+        # 10. dotnet test
+        dotnet_a = ('  Failed OrderTests.TestDiscount [12 ms]\n  Error Message:\n'
+                    '   Assert.Equal() Failure: Values differ\nExpected: 12\nActual:   111\n'
+                    '  Stack Trace:\n     at OrderTests.TestDiscount() in C:\\p\\OrderTests.cs:line 42\n\n'
+                    '  Failed OrderTests.TestLookup [3 ms]\n  Error Message:\n'
+                    "   System.Collections.Generic.KeyNotFoundException : The given key 'a.b.c' was not present.\n"
+                    '  Stack Trace:\n     at OrderTests.TestLookup() in C:\\p\\OrderTests.cs:line 55\n\n'
+                    'Failed!  - Failed:     2, Passed:     8, Duration: 45 ms\n')
+        self.assertEqual(whittle.signature(dotnet_a), whittle.signature(dotnet_a.replace('[12 ms]', '[99 ms]').replace('45 ms', '200 ms')))
+        self.assertNotEqual(whittle.signature(dotnet_a), whittle.signature(dotnet_a.replace("'a.b.c'", "'x.y.z'")))
+
+        # 11. PHPUnit
+        php_a = ('There were 2 failures:\n\n1) OrderTest::testDiscount\n'
+                 'Failed asserting that 111 matches expected 12.\n\n/app/tests/OrderTest.php:42\n\n'
+                 '2) OrderTest::testLookup\nFailed asserting that false is true.\n\n/app/tests/OrderTest.php:55\n\n'
+                 'FAILURES!\nTests: 10, Assertions: 12, Failures: 2.\n')
+        self.assertNotEqual(whittle.signature(php_a), whittle.signature(php_a.replace('false is true', 'null is not null')))
+        self.assertNotEqual(whittle.signature(php_a), whittle.signature(php_a.replace('testLookup', 'testOther')))
+        # A bare unittest summary line `FAILED (failures=1)` must never be parsed as a test name
+        self.assertNotIn('(failures=', whittle.signature(
+            'Traceback (most recent call last):\n  File "t.py", line 1, in f\nValueError: bad\nFAILED (failures=1)\n'))
+
+    def test_compiler_first_error_counts_without_a_code(self):
+        # cargo build / rustc: an uncoded syntax `error:` before `error[E0425]:` must win (t20)
+        orig = ('error[E0425]: cannot find value `customer_shipping_address_line_one` in this scope\n'
+                '  --> src\\lib.rs:93:16\n   |\n93 |     let line = customer_shipping_address_line_one;\n'
+                '   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope\n\n'
+                'error: could not compile `orders` (lib) due to 4 previous errors\n')
+        syntax_first = ('error: expected one of `:`, `@`, or `|`, found `)`\n --> src\\lib.rs:1:11\n  |\n'
+                        '1 | fn one(str) -> String {\n  |           ^ expected one of `:`, `@`, or `|`\n\n'
+                        'error[E0425]: cannot find value `customer_shipping_address_line_one` in this scope\n'
+                        ' --> src\\lib.rs:2:16\n  |\n2 |     let line = customer_shipping_address_line_one;\n'
+                        '  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope\n\n'
+                        'error: could not compile `orders` (lib) due to 2 previous errors\n')
+        self.assertNotEqual(whittle.signature(orig), whittle.signature(syntax_first))
+        self.assertTrue(whittle.signature(syntax_first).startswith('error: expected one of'))
+        # rustc crate name error (uncoded, no -->) beats the aborting summary
+        crate_err = "error: invalid character '.' in crate name: `orders.whittled`\n\nerror: aborting due to 1 previous error\n"
+        self.assertIn('invalid character', whittle.signature(crate_err))
+        # summary-only error: could not compile ... due to 2 previous errors is never a diagnostic
+        self.assertTrue(whittle.signature(orig).startswith('error[E0425]:'))
+        self.assertEqual(whittle.failure('error: could not compile `orders` (lib) due to 2 previous errors\n')[4], 'summary')
+        # tsc and csc / MSBuild formats
+        self.assertEqual(whittle.signature("src/app.ts(12,5): error TS2322: Type 'string' is not assignable\n"
+                                           "src/app.ts(20,1): error TS2304: Cannot find name 'x'\n"),
+                         "error TS2322: Type 'string' is not assignable")
+        self.assertEqual(whittle.signature("src/app.ts:12:5 - error TS2322: Type 'string' is not assignable\n"),
+                         "error TS2322: Type 'string' is not assignable")
+        self.assertEqual(whittle.signature("Program.cs(12,5): error CS0103: The name 'x' does not exist\n"),
+                         "error CS0103: The name 'x' does not exist")
+
+    def test_missing_keys_keep_their_full_key_in_every_language(self):
+        k1 = 'settings.notifications.email.digest.frequency.daily'  # 51 chars
+        k2 = 'settings.notifications.email.digest.frequency.weekly'
+        long_a = 'a.' * 65 + 'tail_one'  # 138 chars (> 120!)
+        long_b = 'a.' * 65 + 'tail_two'
+        src = f'{{"keys": ["{k1}", "{k2}", "{long_a}", "{long_b}", ""]}}'
+        cases = [
+            # Python KeyError (51 chars, empty key, 138 chars)
+            (f"Traceback (most recent call last):\n  File \"app.py\", line 8, in <module>\nKeyError: '{k1}'\n",
+             f"Traceback (most recent call last):\n  File \"app.py\", line 8, in <module>\nKeyError: ''\n"),
+            (f"KeyError: '{k1}'\n", f"KeyError: '{k2}'\n"),
+            (f"KeyError: '{long_a}'\n", f"KeyError: '{long_b}'\n"),
+            # Ruby Hash#fetch KeyError
+            (f'app.rb:5:in \'fetch\': key not found: "{k1}" (KeyError)\n\tfrom app.rb:9:in \'<main>\'\n',
+             f'app.rb:5:in \'fetch\': key not found: "{k2}" (KeyError)\n\tfrom app.rb:9:in \'<main>\'\n'),
+            # C# KeyNotFoundException
+            (f"Unhandled exception. System.Collections.Generic.KeyNotFoundException: The given key '{k1}' was not present in the dictionary.\n   at P.Main()\n",
+             f"Unhandled exception. System.Collections.Generic.KeyNotFoundException: The given key '{k2}' was not present in the dictionary.\n   at P.Main()\n"),
+            # Java JSONObject / NoSuchElementException / KeyNotFoundException
+            (f'Exception in thread "main" org.json.JSONException: JSONObject["{k1}"] not found.\n\tat App.main(App.java:9)\n',
+             f'Exception in thread "main" org.json.JSONException: JSONObject["{k2}"] not found.\n\tat App.main(App.java:9)\n'),
+            (f"Exception in thread \"main\" java.util.NoSuchElementException: Key '{k1}' is missing in the map.\n\tat App.main(App.java:9)\n",
+             f"Exception in thread \"main\" java.util.NoSuchElementException: Key '{k2}' is missing in the map.\n\tat App.main(App.java:9)\n"),
+            # JS TypeError property names (reading / setting / read property / destructure)
+            (f"TypeError: Cannot read properties of undefined (reading '{k1}')\n    at main (app.js:7:5)\n",
+             f"TypeError: Cannot read properties of undefined (reading '{k2}')\n    at main (app.js:7:5)\n"),
+            (f"TypeError: Cannot destructure property '{k1}' of 'cfg' as it is undefined.\n    at main (app.js:7:5)\n",
+             f"TypeError: Cannot destructure property '{k2}' of 'cfg' as it is undefined.\n    at main (app.js:7:5)\n"),
+            # Python AttributeError, PHP Undefined array key, Elixir KeyError
+            (f"AttributeError: 'Config' object has no attribute '{k1}'\n",
+             f"AttributeError: 'Config' object has no attribute '{k2}'\n"),
+            (f'PHP Warning: Undefined array key "{k1}" in /app/x.php on line 5\n',
+             f'PHP Warning: Undefined array key "{k2}" in /app/x.php on line 5\n'),
+            (f'** (KeyError) key "{k1}" not found in: %{{}}\n    app.exs:5: App.run/1\n',
+             f'** (KeyError) key "{k2}" not found in: %{{}}\n    app.exs:5: App.run/1\n'),
+        ]
+        for one, other in cases:
+            self.assertNotEqual(whittle.signature(one), whittle.signature(other), one)
+            self.assertNotEqual(whittle.strict(one, src), whittle.strict(other, src), one)
+            # Crucially, a missing key must NOT be turned into <in> so shrinking the key in the input never matches!
+            self.assertFalse(whittle.whole_alike(whittle.strict(one, src), whittle.strict(other, src)), one)
+
+    def test_program_frame_keeps_its_line_number_while_input_frame_is_masked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scope_data = whittle.InputScope(tmp, paths=[os.path.join(tmp, 'feed.json')], names=['feed.json'])
+            # Node JSON.parse (<anonymous>) called from read_feed.js line 6 vs line 3 (t12)
+            node_t = ('SyntaxError: Unexpected token \']\', "[1,2,]" is not valid JSON\n'
+                      '    at JSON.parse (<anonymous>)\n'
+                      '    at Object.<anonymous> (C:\\progs\\node12\\read_feed.js:{line}:24)\n'
+                      '    at Module._compile (node:internal/modules/cjs/loader:1812:14)\n')
+            self.assertNotEqual(whittle.signature(node_t.format(line=6), scope_data),
+                                whittle.signature(node_t.format(line=3), scope_data))
+            # Python json.loads called from read_feed.py line 6 vs line 3 (stdlib innermost, user caller!)
+            py_t = ('Traceback (most recent call last):\n'
+                    '  File "C:\\progs\\read_feed.py", line {line}, in <module>\n    json.loads(x)\n'
+                    '  File "C:\\Python312\\Lib\\json\\decoder.py", line 355, in raw_decode\n    raise JSONDecodeError\n'
+                    'json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)\n')
+            self.assertNotEqual(whittle.signature(py_t.format(line=6), scope_data),
+                                whittle.signature(py_t.format(line=3), scope_data))
+            # Direct program frame in Python / Java / C# / Ruby / Elixir / Rust
+            direct_py = 'Traceback (most recent call last):\n  File "C:\\progs\\app.py", line {line}, in run\nValueError: bad\n'
+            self.assertNotEqual(whittle.signature(direct_py.format(line=10), scope_data),
+                                whittle.signature(direct_py.format(line=25), scope_data))
+            java_t = ('Exception in thread "main" java.lang.NumberFormatException: bad\n'
+                      '\tat java.base/java.lang.Integer.parseInt(Integer.java:668)\n'
+                      '\tat ReadFeed.main(ReadFeed.java:{line})\n')
+            self.assertNotEqual(whittle.signature(java_t.format(line=24), scope_data),
+                                whittle.signature(java_t.format(line=10), scope_data))
+            # Frame in the INPUT itself (when shrinking a program) MUST stay masked!
+            staged_py = os.path.join(tmp, '123', 'bad.py')
+            scope_prog = whittle.InputScope(tmp, paths=['C:\\user\\bad.py', 'C:\\user\\bad.whittled.py'],
+                                            names=['bad.py', 'bad.whittled.py'])
+            in_py = f'Traceback (most recent call last):\n  File "{staged_py}", line {{line}}, in run\nValueError: bad\n'
+            self.assertEqual(whittle.signature(in_py.format(line=10), scope_prog),
+                             whittle.signature(in_py.format(line=25), scope_prog))
+            # Java bare filename matching the shrunk input Orders.java stays masked too
+            scope_java = whittle.InputScope(tmp, paths=['C:\\user\\Orders.java'], names=['Orders.java'])
+            in_java = 'Exception in thread "main" java.lang.RuntimeException: bad\n\tat Orders.main(Orders.java:{line})\n'
+            self.assertEqual(whittle.signature(in_java.format(line=10), scope_java),
+                             whittle.signature(in_java.format(line=25), scope_java))
+            # Tree diff (relative_is_input=True): relative paths in the tree under diff stay masked
+            scope_tree = whittle.InputScope(tmp, relative_is_input=True)
+            rel_py = 'Traceback (most recent call last):\n  File "pkg/app.py", line {line}, in run\nValueError: bad\n'
+            self.assertEqual(whittle.signature(rel_py.format(line=10), scope_tree),
+                             whittle.signature(rel_py.format(line=25), scope_tree))
+
+    def test_honesty_net_tags_weak_evidence(self):
+        args = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False)
+        runner = whittle.Runner([sys.executable], args)
+        try:
+            self.assertEqual(runner.fingerprint(1, '').basis, 'exit code only')
+            self.assertEqual(runner.fingerprint(-11, '').basis, 'signal only')
+            self.assertEqual(runner.fingerprint(1, 'starting\nstep 2\ndone\n').basis, 'exit code and last line only')
+            self.assertEqual(runner.fingerprint(1, 'FAILED\n').basis, 'exit code and summary line only')
+            self.assertEqual(runner.fingerprint(1, '3 tests failed\n').basis, 'exit code and summary line only')
+            self.assertEqual(runner.fingerprint(1, 'BUILD FAILED in 2s\n').basis, 'exit code and summary line only')
+            self.assertEqual(runner.fingerprint(101, "error: test failed, to rerun pass `--lib`\n").basis,
+                             'exit code and summary line only')
+            # Strong evidence has basis=None
+            self.assertIsNone(runner.fingerprint(1, 'ValueError: bad\n').basis)
+            self.assertIsNone(runner.fingerprint(1, 'a.c:1:1: error: undeclared\n').basis)
+            self.assertIsNone(runner.fingerprint(1, 'Fatal: disk full\n').basis)
+            self.assertIsNone(runner.fingerprint(1, 'curl: (22) The requested URL returned error: 404\n').basis)
+            self.assertIsNone(runner.fingerprint(1, 'FAILED t.py::a - AssertionError\nFAILED t.py::b - KeyError\n').basis)
+        finally:
+            runner.close()
+
+    def test_paths_holding_volatile_ids_collapse_to_one_path(self):
+        # Paths inside UUID / temp / hex folders must collapse to one <path> (in both signature and strict), matching staged temp paths
+        src = whittle.Source('[server]\nx=1\n')
+        self.assertEqual(
+            whittle.mask(r"While reading from 'C:\Users\u\ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6\app.whittled.ini' [line 10]", src, 200),
+            "While reading from '<path>' [line N]",
+        )
+        self.assertEqual(whittle.mask("in '/tmp/tmp12345678/pipeline.yaml', line 1", src, 200), "in '<path>', line N")
+        self.assertEqual(whittle.mask("in /app/0xdeadbeef/file.py"), "in <path>")
+        # A standalone volatile token after a path must remain separate
+        self.assertEqual(whittle.mask("in /app/file.py ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6"), "in <path> <uuid>")
 
 
 class FingerprintTest(unittest.TestCase):

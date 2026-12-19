@@ -22,6 +22,9 @@ ENDS = re.compile(r'^[\s}\])]+|[\s,;{\[(]+$')  # what closes or opens around a l
 #   an item that is not the last, its ` {` before an error's properties): an object's layout, not what it says
 BARE = re.compile(r'[\W_]*\d[\W\d_]*')  # a number in punctuation, no word: a prefix alone (`==58==`)
 MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')  # a line of ^ and ~ that marks the text of the line above it
+# a test runner's assertion (bun, jest): its numbers stay in the whole error (`Received: 1900`, where
+# `Received: 10000` was verified for tester B t06)
+ASSERTED = re.compile(r'\s*(?:Expected|Received|Actual)(?: value)?:\s')
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')  # a word's plural -s: `1 error` and `3 errors` are one line
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow|segmentation'
                          r'|undefined|not in scope|denied|no such', re.I)  # a line that may begin an error
@@ -283,7 +286,9 @@ def render_in_full(parsed, source):
     def masked_in_full(statement):
         name, _ = named(statement) if statement else (None, '')
         is_key = bool(name and MISSING_KEY_ERROR.search(name))
-        text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000, key_error=is_key)
+        asserted = any(ASSERTED.match(line) for line in statement)  # what an assertion got is the failure
+        text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000,
+                    key_error=is_key, numbers=asserted)
         echoes.extend(text.echoes)
         return text
     if form == 'tests':

@@ -1321,6 +1321,16 @@ class Round4FormatsTest(unittest.TestCase):
             jump = '==7== Conditional jump or move depends on uninitialised value(s)\n==7==    at 0x1: check_flag (prog.c:35)\n'
             self.assertIn('Conditional jump', signature(jump, scope))
 
+    def test_what_an_assertion_received_is_part_of_the_whole_error(self):
+        # round 5, class 8 (tester B t06, bun): `Received: 1900` (the bug in calculateVatCents) and `Received: 10000`
+        # (a literal left in the test) read alike, and the answer dropped the function
+        bun = ('error: expect(received).toBe(expected)\n\nExpected: 0\nReceived: {}\n\n'
+               '      at <anonymous> (C:\\x\\billing.test.js:59:50)\n')
+        source = 'expect(calculateVatCents("DE", 10000, true)).toBe(0)'
+        self.assertEqual(signature(bun.format(1900)), signature(bun.format(10000)))  # the search's fingerprint
+        self.assertFalse(whole_alike(strict(bun.format(1900), source), strict(bun.format(10000), source)))
+        self.assertTrue(whole_alike(strict(bun.format(1900), source), strict(bun.format(1900), source)))
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

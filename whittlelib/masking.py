@@ -129,7 +129,7 @@ def has_missing_key(text, key_error=False):
     return False
 
 
-def mask(text, source=None, size=None, key_error=False):
+def mask(text, source=None, size=None, key_error=False, numbers=False):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
     A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
@@ -183,7 +183,7 @@ def mask(text, source=None, size=None, key_error=False):
     text = PATH.sub('<path>', text)
     if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
         text, echoes = copies(text, slot, iter(quoted), source, budget)
-    text = NUMBER.sub(lambda m: m[1] or 'N', text)
+    text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)  # `numbers`: kept as they are
     if kept:
         it = iter(kept)
         text = re.sub(tag, lambda _: next(it), text)

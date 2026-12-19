@@ -11,7 +11,7 @@ from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .runner import decoded
 from .rounds import bracket_rounds, each, nested
-from .search import reduce
+from .search import has_room, reduce
 from .checking import compared_by, hint, search_and_check, trust
 
 
@@ -78,16 +78,17 @@ def shrink(args, runner):
         if not saved.save(data):
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
         ended = saved.run(runner, data)
-        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs:
-            return ended, True
+        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs or not has_room(runner, 1):
+            return ended, True  # each run past the check's own must fit under --max-runs too
         probe = attempt(data).outcome
         if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
-            if not saved.move_to_original_name(data):
+            if not has_room(runner, args.runs) or not saved.move_to_original_name(data):
                 return ended, True
             runner.inputs.add_path(saved.path)
             return saved.run(runner, data), True
-        if not strict and same(target, probe) and not all(same(target, outcome) for outcome in ended):
-            ended = [probe] + [outcome for outcome, _ in runner.repeat(attempt, data)][:args.runs - 1]
+        if not strict and same(target, probe) and not all(same(target, outcome) for outcome in ended) \
+                and has_room(runner, args.runs - 1):
+            ended = [probe] + [outcome for outcome, _ in runner.map(lambda _: attempt(data), range(args.runs - 1))]
         return ended, False
 
     runner.source = Source(decoded(original))

@@ -109,9 +109,10 @@ class Runner:
         """Run the command once: a Ran."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
-        env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})  # a stale .pyc must never hide
+        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays empty
+        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
-                open(arg if feed else os.devnull, 'rb') as stdin:                    # a candidate's edit
+                open(arg if feed else os.devnull, 'rb') as stdin:
             if self.closing:
                 raise Stop
             start = time.monotonic()

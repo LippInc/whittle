@@ -20,6 +20,11 @@ def search_cap(runner):
     return args.max_runs - CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0)
 
 
+def has_room(runner, runs):
+    """May `runs` more runs start under --max-runs?"""
+    return not runner.args.max_runs or len(runner.runs) + runs <= runner.args.max_runs
+
+
 def ddmin(units, fails, runner, on_better):
     """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
 

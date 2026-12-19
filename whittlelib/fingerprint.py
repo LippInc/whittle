@@ -217,7 +217,8 @@ def summary(statement):
     name, message = named(statement)
     is_key = bool(name and MISSING_KEY_ERROR.search(name))
     masked = mask(message, key_error=is_key)
-    limit = 2000 if is_key or (len(masked) > 120 and has_missing_key(message, is_key)) else 120
+    limit = 2000 if is_key or (len(masked) > 120 and has_missing_key(masked, is_key)) else 120  # masked: a
+    #   quoted uuid or temp name is no key
     message = cut(masked, limit)
     return f'{name}: {message}' if name and message else name or message
 

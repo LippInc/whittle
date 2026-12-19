@@ -1228,6 +1228,17 @@ class Round4FormatsTest(unittest.TestCase):
             in_std = settle.replace('C:\\prog\\t04\\app.rs:30:41', '/rustc/4a4e/library\\core\\src\\option.rs:2015:5')
             self.assertIn('app.rs:30', signature(in_std, scope))  # in Rust's library: the program's own frame
 
+    def test_a_compiler_error_with_its_message_under_its_header_is_the_first(self):
+        # round 5, class 5 (tester A t09, ghc): `x.hs:18:27: error:` with the message under it was passed over for
+        # the second error, whose message is on its header line
+        ghc = ('input.hs:18:27: error:\n    Variable not in scope: nam :: [Char]\n    Suggested fix: Perhaps use '
+               '\u2018name\u2019 (line 18)\n   |\n18 | greet name = "Hello, " ++ nam\n   |                           ^^^\n\n'
+               'input.hs:28:9: error: Data constructor not in scope: Circle :: t0 -> Maybe Int\n   |\n'
+               '28 | shape = Circle 5\n   |         ^^^^^^\n')
+        self.assertEqual(signature(ghc), 'error: Variable not in scope: nam :: [Char] Suggested fix: Perhaps use '
+                                         '\u2018name\u2019 (line N)')
+        self.assertNotEqual(signature(ghc), signature(ghc.split('\n\n', 1)[1]))
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'

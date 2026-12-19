@@ -69,6 +69,8 @@ DIAGNOSTIC = re.compile(
 )  # gcc, clang, mypy, javac (`file:line[:col]: [fatal ]error: msg`), tsc (`file:line:col - error TS...: msg`, `file(l,c): error TS...: msg`),
 #    csc/MSBuild (`file(l,c): error CS...: msg`), rustc/cargo (`error[E0308]: msg`, plain `error: msg`), ESLint (`  2:1  error  msg`).
 #    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error):\s*$')  # ghc's
+#   `x.hs:18:27: error:` with its message on the indented lines under it
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
@@ -262,6 +264,9 @@ def single_failure(text, inputs=None):
         if diag and not SUMMARY.search(line):
             kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
             return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')
+        header = HEADER.match(line)
+        if header and notes(lines[i + 1:]):  # the first error, though its message is under it
+            return Failure([f'{header[1]}: ' + ' '.join(notes(lines[i + 1:]))], [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
 

@@ -1228,6 +1228,27 @@ class Round4FormatsTest(unittest.TestCase):
             in_std = settle.replace('C:\\prog\\t04\\app.rs:30:41', '/rustc/4a4e/library\\core\\src\\option.rs:2015:5')
             self.assertIn('app.rs:30', signature(in_std, scope))  # in Rust's library: the program's own frame
 
+    def test_every_inner_error_of_an_aggregate_counts(self):
+        # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
+        group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'
+                 '  | ExceptionGroup: batch failed ({} sub-exceptions)\n  +-+---------------- 1 ----------------\n'
+                 '    | Traceback (most recent call last):\n    |   File "x.py", line 9, in work\n'
+                 '    | ValueError: bad amount -5\n    +---------------- 2 ----------------\n'
+                 '    | ExceptionGroup: inner (1 sub-exception)\n    +-+---------------- 1 ----------------\n'
+                 '      | KeyError: \'currency\'\n      +------------------------------------\n{}')
+        three = group.format(3, "    +---------------- 3 ----------------\n    | ValueError: bad amount -7\n")
+        self.assertIn("KeyError: 'currency'", signature(three))
+        self.assertEqual(signature(three), signature(group.format(2, '')))  # a member twice is one member
+        self.assertNotEqual(signature(three), signature(three.replace("KeyError: 'currency'", 'TypeError: x')))
+        self.assertNotEqual(strict(three, ''), strict(three.replace("      | KeyError: 'currency'\n", ''), ''))
+        node = ('[AggregateError: All promises were rejected] {{\n  [errors]: [\n{}  ]\n}}\n')
+        error = '    {}\n        at probe (C:\\x\\app.js:8:11)\n        at async Promise.any (index 0),\n'
+        each = [error.format(name) for name in ('Error: mirror disabled', 'TypeError: Invalid URL', 'Error: mirror disabled')]
+        self.assertEqual(signature(node.format(''.join(each))), signature(node.format(''.join(each[:2]))))
+        self.assertNotEqual(signature(node.format(''.join(each))), signature(node.format(each[0] + each[2])))
+        self.assertIn('AggregateError: All promises were rejected Error: mirror disabled TypeError: Invalid URL',
+                      signature(node.format(''.join(each))))
+
     def test_honesty_net_tags_weak_evidence(self):
         args = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False)
         runner = Runner([sys.executable], args)

@@ -84,6 +84,10 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
+GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')  # Python's ExceptionGroup
+GROUP_MEMBER = re.compile(r'\s*\| (?! )(?!Traceback \()\S')  # `| ValueError: x`, not `|   File ...` under it
+AGGREGATE_ERRORS = re.compile(r'\s*\[errors\]: \[\s*$')  # Node's AggregateError lists its errors under this
+AGGREGATE_HEAD = re.compile(r'^\[|\]?\s*\{\s*$')  # `[AggregateError: All promises were rejected] {` around it
 
 
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
@@ -249,7 +253,7 @@ def single_failure(text, inputs=None):
                 chain = [[f'{exc[0]}: {e_lines[0]}'] + e_lines[1:]] if exc else [e_lines]
             else:
                 chain = [exc]
-    said, causes = chain[0], chain[1:]
+    said, causes = (aggregate(lines) or chain[0]), chain[1:]
     place = panic_place(text, trace, inputs) if panic and inputs is not None else []  # where a Rust panic happened
     if said or frames or tests:
         return Failure(said, causes, frames or place, tests, 'exception')
@@ -272,6 +276,34 @@ def panic_place(text, trace, inputs):
         places = [(path, line) for func, path, line in RUST_FRAME.findall(trace)
                   if not RUST_RUNTIME.search(func) and not RUST_RUNTIME.search(path)][:1]
     return [f'{base_of(path)}:{line}' for path, line in places if not inputs.is_input(path)]
+
+
+def aggregate(lines):
+    """An error made of others, as one statement: its own line, then the first line of each inner error, each
+    once, in order of their masked text, so an answer that loses one or gains one fails another way (keeping 1 of 3
+    was "verified"): Python's ExceptionGroup (`+-+---- 1 ----`, nested groups too) and Node's AggregateError
+    (`[errors]: [`). None when there is none."""
+    inner = []
+    for i, line in enumerate(lines):
+        if GROUP.match(line):  # each `| Name: message` at the margin of its block; frames are indented under it
+            inner = [line.split('|', 1)[1].strip() for line in lines[i + 1:] if GROUP_MEMBER.match(line)]
+            inner = [line for line in inner if not CHAINED.match(line)]
+            break
+        if AGGREGATE_ERRORS.match(line):
+            depth = indent(line) + 2
+            for below in lines[i + 1:]:
+                if below.strip() and indent(below) < depth:
+                    break
+                if indent(below) == depth and names_error(below.strip()):
+                    inner.append(below.strip())
+            inner.insert(0, AGGREGATE_HEAD.sub('', lines[i - 1].strip()) if i else 'AggregateError')
+            break
+    if len(inner) < 2:
+        return None
+    each = {}
+    for line in inner[1:]:
+        each.setdefault(mask(line), line)
+    return inner[:1] + [each[key] for key in sorted(each)]
 
 
 def said_lines(text, lines, first, said):

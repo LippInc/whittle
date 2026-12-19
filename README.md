@@ -152,9 +152,9 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
    The slowest run sets the timeout for later runs (three times as long, plus a second).
 2. **Name the failure.** A fingerprint is how the run ended (exit code, signal or timeout) plus what survives input
    changes: exception, message, innermost function, failed tests (or first compiler diagnostic). Paths, numbers,
-   quoted values (not keys or short names), addresses and times are masked. Candidates must match the *same* fingerprint.
+   quoted values (not keys or short names), addresses and times are masked.
 3. **Search.** Units (blocks, lines, tokens, changes, variables) split into chunks; each chunk and its complement are
-   tried. Any failing candidate becomes the new set; otherwise chunks halve down to single units (1-minimal).
+   tried. A candidate with the *same* fingerprint becomes the new set; otherwise chunks halve down to single units (1-minimal).
 4. **Check both ways.** For a diff, GOOD plus the answer must fail as the target and BAD minus it must not. If BAD
    minus it still fails, whittle says other changes cause it too; if the answer does not fail again, it says NOT verified.
 

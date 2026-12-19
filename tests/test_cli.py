@@ -546,6 +546,13 @@ class ShrinkTest(CliTest):
                                      'if "BOOM" in open(sys.argv[1]).read():\n    time.sleep(600)\nsys.exit(1)\n')
         path = self.write('in.txt', ''.join(f'line {i}\n' for i in range(200)) + 'BOOM\n')
         cases = []
+
+        def end_runs_left():  # if whittle failed this test, its runs (which ignore SIGTERM) must not outlive it
+            for _, _, pids, _ in cases:
+                for pid in (read(pids).split() if os.path.exists(pids) else []):
+                    with contextlib.suppress(OSError):
+                        os.kill(int(pid), signal.SIGKILL)
+        self.addCleanup(end_runs_left)
         for number, name in ((signal.SIGTERM, 'SIGTERM'), (signal.SIGHUP, 'SIGHUP')):  # side by side
             temp, env = os.path.join(self.dir, f'temp-{name}'), dict(os.environ, TMPDIR=os.path.join(self.dir, f'temp-{name}'))
             pids = os.path.join(self.dir, f'pids-{name}')

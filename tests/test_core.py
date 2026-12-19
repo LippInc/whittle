@@ -2773,6 +2773,18 @@ class Round6ReviewTest(unittest.TestCase):
         self.assertNotEqual(strict(tb.format(h='file'), ''), strict(tb.format(h='syslog'), ''))
         self.assertNotEqual(signature(tb.format(h='file')), signature(tb.format(h='syslog')))
 
+    def test_an_empty_quoted_value_is_no_echo_of_the_input(self):
+        # held-out loc case py-subfolder-import: the original fails on 'n/a', an answer with the field emptied on '':
+        # '' is in every text, so both read as <in> and the answer was verified for another value
+        source = 'ROWS = [("a", "5%"), ("c", "n/a%")]\n'
+        said = ('Traceback (most recent call last):\n  File "h.py", line 2, in parse_rate\n'
+                'ValueError: could not convert string to float: {}\n')
+        self.assertFalse(whole_alike(strict(said.format("'n/a'"), source), strict(said.format("''"), source)))
+        self.assertFalse(whole_alike(strict(said.format("'n/a'"), source), strict(said.format("' '"), source)))
+        # both ways: an input that holds the empty value itself still matches itself, and a shrunk echo still reads
+        self.assertTrue(whole_alike(strict(said.format("''"), source), strict(said.format("''"), source)))
+        self.assertTrue(whole_alike(strict(said.format("'n/a'"), source), strict(said.format("'n/'"), source)))
+
     def test_only_a_random_word_may_vary_between_the_originals_runs(self):
         from whittlelib.fingerprint import volatile_pattern
         field = "exit 1: ValueError: invalid value for field '{}' in validate in <module> (prog.py:4)"

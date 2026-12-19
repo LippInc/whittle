@@ -258,6 +258,9 @@ def unescaped(value):
 
 def copied(plain, source, budget):
     """Was this quoted text copied from the input? Word by word (a value cut short or joined anew), or, with no word
-    in it, whole."""
+    in it, whole. An empty or blank value is never copied: it is what emptying a field leaves (`float('')` is not the
+    input's `float('n/a')`)."""
+    if not plain.strip():
+        return False
     words = INPUT_WORD.findall(plain)
     return all(source.holds(word, budget) for word in words) if words else source.holds(plain, budget)

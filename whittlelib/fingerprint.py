@@ -249,7 +249,7 @@ def token_bag(key):
 
 def volatile_pattern(strings, allow_str=True):
     """Compare distinct failure strings from runs of the same original input. Returns:
-    - `('unordered', None)` when all strings agree once flat `{...}` set/dict literals are sorted
+    - `('unordered', None, None)` when all strings agree once flat `{...}` set/dict literals are sorted
       (class 5e: Python set / Go map printed in random order);
     - `('pattern', loose_re, exact_re)` when all strings share the same framing (exit/exception
       plus at least 2 fixed message words) and differ in at most 2 volatile token positions (class

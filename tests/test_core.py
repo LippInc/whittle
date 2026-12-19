@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import locale
 import os
 import re
 import subprocess
@@ -356,6 +357,185 @@ class SignatureTest(unittest.TestCase):
         self.assertNotEqual(whittle.mask(r'bad escape \x81'), whittle.mask(r'bad escape \x82'))
         for path in (r'C:\Users\x\a.py', r'C:\z', r'\\server\share\f', r'\Temp\tmp1\f.txt', r'\x\y', r'\z/a', '/tmp/x'):
             self.assertEqual(whittle.mask(f'in {path} line 7'), 'in <path> line N', path)
+
+
+PY_TRACE = ('Traceback (most recent call last):\n  File "C:\\app\\balances.py", line 23, in <module>\n'
+            '    validate(sys.argv[1])\n  File "C:\\app\\balances.py", line 20, in validate\n'
+            '    raise NegativeBalance(f"negative balance not allowed: {{line}}")\n{said}\n')
+NODE = ('C:\\app\\ledger.js:8\n    throw new Error("...");\n    ^\n\n{said}\n    at validateCsv (C:\\app\\ledger.js:8:47)\n'
+        '    at Object.<anonymous> (C:\\app\\ledger.js:11:1)\n    at node:internal/main/run_main_module:33:47\n\n'
+        'Node.js v24.14.0\n')
+NODE_ASSERT = ('node:internal/assert/utils:77\n    throw err;\n    ^\n\nAssertionError [ERR_ASSERTION]: {said}\n'
+               '    at Object.<anonymous> (C:\\app\\assert.js:4:8)\n    at node:internal/main/run_main_module:33:47 {{\n'
+               "  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n"
+               "  operator: '=='\n}}\n\nNode.js v24.14.0\n")
+NODE_CAUSE = ('Error: outer\n    at [eval]:1:11\n    ... 5 lines matching cause stack trace ...\n'
+              '    at node:internal/main/eval_string:71:3 {{\n  [cause]: {cause}: inner\n      at [eval]:1:38\n}}\n')
+JAVA = ('Exception in thread "main" java.lang.IllegalArgumentException: {said}\n'
+        '\tat Inventory.process(Inventory.java:10)\n\tat Inventory.main(Inventory.java:15)\n')
+JAVA_CAUSE = ('Exception in thread "main" java.lang.RuntimeException: load failed\n\tat App.main(App.java:9)\n'
+              'Caused by: java.lang.{cause}: x\n\tat App.read(App.java:4)\n\t... 1 more\n')
+
+
+class FormatsTest(unittest.TestCase):
+    """Held-out tester 7 (2026-12-19): output formats whose message the signature lost, so a shrink drifted to another
+    bug (most often an empty file) and said "verified". Each output here is as the real program printed it."""
+
+    def test_an_exception_of_any_name_keeps_its_message(self):
+        # NegativeBalance(Exception) and JavaScript's plain Error: the name matched no *Error/*Exception pattern
+        negative = whittle.signature(PY_TRACE.format(said='NegativeBalance: negative balance not allowed: -50'))
+        self.assertEqual(negative, 'NegativeBalance: negative balance not allowed: -N in validate')
+        self.assertNotEqual(negative, whittle.signature(PY_TRACE.format(said='EmptyPayload: file has zero rows')))
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='EmptyPayload')), 'EmptyPayload in validate')
+        node = whittle.signature(NODE.format(said='Error: Negative amount forbidden by ledger rule'))
+        self.assertEqual(node, 'Error: Negative amount forbidden by ledger rule in validateCsv')
+        self.assertNotEqual(node, whittle.signature(NODE.format(said='Error: CSV file is empty: missing header row')))
+        csharp = 'Unhandled exception. System.InvalidOperationException: {}\n   at Program.Main(String[] args) in C:\\a\\P.cs:line 5\n'
+        self.assertEqual(whittle.signature(csharp.format('Sequence contains no elements')),
+                         'InvalidOperationException: Sequence contains no elements in Program.Main')
+        ruby = "x.rb:3:in 'validate': {} (NegativeBalance)\n\tfrom x.rb:7:in '<main>'\n"
+        self.assertNotEqual(whittle.signature(ruby.format('negative balance')), whittle.signature(ruby.format('empty file')))
+
+    def test_java_and_node_exceptions_keep_their_messages(self):
+        java = whittle.signature(JAVA.format(said='Negative inventory quantity prohibited'))
+        self.assertEqual(java, 'IllegalArgumentException: Negative inventory quantity prohibited in Inventory.process')
+        self.assertNotEqual(java, whittle.signature(JAVA.format(said='Empty CSV input')))
+        node = whittle.signature(NODE_ASSERT.format(said='Amount must be non-negative'))
+        self.assertEqual(node, 'AssertionError [ERR_ASSERTION]: Amount must be non-negative in Object.<anonymous>')
+        self.assertNotEqual(node, whittle.signature(NODE_ASSERT.format(said='File must not be empty')))
+        self.assertEqual(whittle.signature(JAVA_CAUSE.format(cause='ArithmeticException')),
+                         'RuntimeException: load failed in App.main (from ArithmeticException: x)')
+        self.assertEqual(whittle.signature(NODE_CAUSE.format(cause='TypeError')), 'Error: outer (from TypeError: inner)')
+        self.assertNotEqual(whittle.signature(NODE_CAUSE.format(cause='TypeError')),
+                            whittle.signature(NODE_CAUSE.format(cause='RangeError')))
+
+    def test_a_chained_cause_survives_windows_line_ends(self):
+        # Python on Windows ends every line in \r\n, and the chain line (`... the following exception:`) then never
+        # matched, so `RuntimeError: failed to load file` from a ZeroDivisionError and from a KeyError read the same
+        chain = ('Traceback (most recent call last):\n  File "c.py", line 9, in load\n    1 / 0\n{cause}\n\n'
+                 'The above exception was the direct cause of the following exception:\n\n'
+                 'Traceback (most recent call last):\n  File "c.py", line 13, in load\n'
+                 "    raise RuntimeError('failed to load file') from e\nRuntimeError: failed to load file\n")
+        zero = whittle.signature(chain.format(cause='ZeroDivisionError: division by zero').replace('\n', '\r\n'))
+        self.assertEqual(zero, 'RuntimeError: failed to load file in load (from ZeroDivisionError: division by zero)')
+        self.assertNotEqual(zero, whittle.signature(chain.format(cause="KeyError: 'missing_header_key'").replace('\n', '\r\n')))
+
+    def test_every_line_of_a_message_counts(self):
+        reason = whittle.signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n  - rows[15].tax must be >= 0'))
+        self.assertEqual(reason, 'ValueError: Schema validation failed: - rows[N].tax must be >= N in validate')
+        self.assertNotEqual(reason, whittle.signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n'
+                                                                           '  - document is empty')))
+        self.assertEqual(whittle.signature(NODE.format(said='Error: first line\nsecond line')),
+                         'Error: first line second line in validateCsv')
+
+    def test_a_count_of_errors_is_not_the_error(self):
+        # ESLint prints the error, then `✖ 1 problem (1 error, 0 warnings)`: the last error-looking line, which every
+        # problem shares; the count is passed over, a place like `21:1` before `error` is not a count
+        lint = 'C:\\app\\src.js\n  {}:1  error  {}\n\n\u2716 1 problem (1 error, 0 warnings)\n'
+        found = whittle.signature(lint.format(21, 'eval can be harmful  no-eval'))
+        self.assertEqual(found, 'N:N  error  eval can be harmful  no-eval')
+        self.assertNotEqual(found, whittle.signature(lint.format(1, 'Empty source file  no-empty-file')))
+        self.assertEqual(whittle.signature('Fatal: config broken\nFound 2 errors in 1 file\n'), 'Fatal: config broken')
+
+    def test_what_a_compiler_prints_under_its_error_counts(self):
+        rustc = 'error[E0308]: mismatched types\n --> {path}:12:18\n   |\n12 |     let x: i32 = 3.14;\n   |      {mark}\n\n' \
+                'error: aborting due to 1 previous error\n'
+        floating = whittle.signature(rustc.format(path='/t/a.rs', mark='^^^^ expected `i32`, found floating-point number'))
+        self.assertEqual(floating, 'error[E0308]: mismatched types expected `i32`, found floating-point number')
+        empty = ('error[E0308]: mismatched types\n --> /t/a.rs:1:1\n  |\n  = note: expected `main`, found empty crate\n\n'
+                 'error: aborting due to 1 previous error\n')
+        self.assertNotEqual(floating, whittle.signature(empty))
+        gcc = 'repro.c:3:5: error: x undeclared\n    3 |     {line}\n      |     ^\n1 error generated.\n'
+        self.assertEqual(whittle.signature(gcc.format(line='x = 1;')), 'error: x undeclared')  # the copied source line
+        self.assertEqual(whittle.signature(gcc.format(line='x=1;')), 'error: x undeclared')    # shrinks with the input
+
+    def test_a_message_under_a_line_that_ends_in_a_colon_counts(self):
+        panic = ("thread 'main' panicked at src/main.rs:2:5:\n{}\n"
+                 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n')
+        bounds = whittle.signature(panic.format('index out of bounds: the len is 3 but the index is 5'))
+        self.assertIn('index out of bounds', bounds)
+        self.assertNotEqual(bounds, whittle.signature(panic.format('attempt to divide by zero')))
+
+    def test_an_exit_status_in_a_message_is_kept(self):
+        called = ("subprocess.CalledProcessError: Command '['C:\\\\py\\\\python.exe', 'tool.py', 'C:\\\\t\\\\1\\\\ice.txt']' "
+                  'returned non-zero exit status {}.\n')
+        crash = whittle.signature(called.format(99))
+        self.assertEqual(crash, "CalledProcessError: Command '[<str>, 'tool.py', <str>]' returned non-zero exit status 99.")
+        self.assertNotEqual(crash, whittle.signature(called.format(2)))
+        self.assertEqual(whittle.mask('exit code 3 after 12 s, errno 13, signal 11'), 'exit code 3 after N s, errno 13, signal 11')
+
+    def test_ids_without_0x_do_not_split_a_failure(self):
+        ids = {whittle.signature(f'RuntimeError: trace {i} failed\n') for i in ('d4c3cd8c91a0', '9f1e22ab03c4', '123456789012')}
+        self.assertEqual(ids, {'RuntimeError: trace N failed'})
+        self.assertEqual(whittle.mask('commit e3c1732, see deadbeef'), 'commit N, see deadbeef')  # no digit: a word
+
+    def test_curly_quotes_and_backticks_are_quoted_values(self):
+        payload = 'hello ' * 10 + 'BAD'
+        for start, end in ('\u2018\u2019', '\u201c\u201d', '``', '\u00ab\u00bb'):
+            self.assertEqual(whittle.mask(f'unexpected token {start}{payload}{end} in input'), 'unexpected token <str> in input')
+            self.assertEqual(whittle.mask(f'expected {start}i32{end}'), f'expected {start}i32{end}')  # a short one stays
+
+    def test_output_in_the_windows_code_page_is_read(self):
+        # Python on Windows writes to a pipe in cp1252: ‘ arrived as byte 0x91, U+FFFD in UTF-8, and no longer paired
+        self.assertEqual(whittle.decoded('\u2018caf\u00e9\u2019'.encode()), '\u2018caf\u00e9\u2019')
+        code_page = locale.getpreferredencoding(False)
+        self.assertEqual(whittle.decoded(b'\x91x\x92'), b'\x91x\x92'.decode(code_page, 'replace'))
+
+
+class StrictTest(unittest.TestCase):
+    """The strict fingerprint, which an answer must match too before it is called verified, and the rules around it."""
+
+    def outcome(self, text, source, code=1):
+        found = whittle.Outcome(f'exit {code}: {whittle.signature(text)}')
+        found.full = f'exit {code}: {whittle.strict(text, source)}'
+        return found
+
+    def test_strict_keeps_what_the_signature_cuts(self):
+        # keys of 46 characters read `KeyError: <str>` both; a 0-byte answer failed on the other key, "verified"
+        source = 'n1=1\nalpha_' + 'k' * 40 + '=1\n'
+        beta, alpha = "KeyError: 'beta_{}'\n".format('k' * 40), "KeyError: 'alpha_{}'\n".format('k' * 40)
+        self.assertEqual(whittle.signature(beta), whittle.signature(alpha))
+        self.assertEqual(whittle.strict(beta, source), "KeyError: 'beta_{}'".format('k' * 40))
+        self.assertEqual(whittle.strict(alpha, source), 'KeyError: <in>')  # copied from the input
+        long = 'ValueError: ' + 'word ' * 30
+        self.assertEqual(whittle.signature(long + 'one\n'), whittle.signature(long + 'two\n'))  # past 120 characters
+        self.assertNotEqual(whittle.strict(long + 'one\n', ''), whittle.strict(long + 'two\n', ''))
+        chain = ('Traceback (most recent call last):\n  File "p.py", line 1, in f\n{}\n\n'
+                 'During handling of the above exception, another exception occurred:\n\n')
+        three = chain.format('KeyError: 1') + chain.format('{}') + 'Traceback (most recent call last):\n' \
+            '  File "p.py", line 5, in g\nRuntimeError: outer\n'
+        self.assertEqual(whittle.signature(three.format('OSError: a')), whittle.signature(three.format('OSError: b')))
+        self.assertEqual(whittle.strict(three.format('OSError: a'), ''),
+                         'RuntimeError: outer in g (from OSError: a) (from KeyError: N)')  # every link, nearest first
+
+    def test_strict_masks_text_copied_from_the_input(self):
+        source = 'a' * 50 + 'BAD' + 'b' * 50
+        self.assertEqual(whittle.strict(f"ValueError: invalid payload '{source}'\n", source),
+                         whittle.strict("ValueError: invalid payload 'BAD'\n", source))
+        self.assertEqual(whittle.strict("ValueError: bad payload: 'tok tok\\nTRIGGER\\n'\n", 'tok tok\nTRIGGER\n'),
+                         'ValueError: bad payload: <in>')  # repr's escapes are undone first
+        self.assertEqual(whittle.strict("ValueError: no 'GOOD' in C:\\t\\x.txt at 12:30\n", 'BAD'),
+                         "ValueError: no 'GOOD' in <path> at N:N")  # not copied: stays; paths and numbers do not
+        self.assertEqual(whittle.strict('error: exit status 99\n', ''), 'error: exit status 99')
+
+    def test_same_lets_a_long_quoted_value_shrink(self):
+        # an echo of 41 characters or more read <str>, of 40 or fewer a key: the shrink stopped at 41 bytes
+        target = 'exit 1: ValueError: invalid payload <str> in <module>'
+        self.assertTrue(whittle.same(target, "exit 1: ValueError: invalid payload 'BAD' in <module>"))
+        self.assertTrue(whittle.same(target, target))
+        self.assertFalse(whittle.same(target, 'exit 1: ValueError: invalid payload in <module>'))
+        self.assertFalse(whittle.same("exit 1: KeyError: 'price' in total", "exit 1: KeyError: 'name' in total"))
+
+    def test_the_check_searches_again_only_when_each_run_differs_in_full_alone(self):
+        source = 'alpha_' + 'k' * 40 + '=1'
+        target = self.outcome("KeyError: 'beta_{}'\n".format('k' * 40), source)
+        drifted = self.outcome("KeyError: 'alpha_{}'\n".format('k' * 40), source)
+        self.assertIs(whittle.fails_otherwise(target, [target, drifted, target]), drifted)
+        self.assertIsNone(whittle.fails_otherwise(target, [target, target]))  # verified
+        self.assertIsNone(whittle.fails_otherwise(target, [drifted, 'pass']))  # flaky: no second search
+        self.assertTrue(whittle.same_in_full(target, target))
+        self.assertFalse(whittle.same_in_full(target, drifted))
+        self.assertIn('original: exit 1: KeyError', whittle.two_errors(target, drifted))
 
 
 class FingerprintTest(unittest.TestCase):

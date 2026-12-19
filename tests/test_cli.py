@@ -276,8 +276,9 @@ class ShrinkTest(CliTest):
         data = ('tok ' * 750 + '\n') * 24 + 'TRIGGER\n'
         code, out = whittle('shrink', self.write('p.txt', data), '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
-        # TRIGGER\n, not TRIGGER: without its newline the payload is a plain word, which stays in the fingerprint
-        self.assertEqual(read(os.path.join(self.dir, 'p.whittled.txt')), b'TRIGGER\n')
+        # TRIGGER alone: the target's <str> takes any quoted text, a plain word too (on e3c1732 it stopped at TRIGGER\n,
+        # as 'TRIGGER' read as a key, another fingerprint)
+        self.assertEqual(read(os.path.join(self.dir, 'p.whittled.txt')), b'TRIGGER')
 
     def test_match_sees_a_needle_before_a_long_log(self):
         # held-out attack: FATAL_NEEDLE, then 72 KB of log on stdout: --match saw only the tail and said "passes".
@@ -455,6 +456,128 @@ class ShrinkTest(CliTest):
         code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.py'))
         self.assertIn('2x  exit 1: RuntimeError: after the flood in explode', out)
         self.assertLess(time.monotonic() - start, 30)
+
+
+def needs(*tools):
+    """Skip a test whose fixture runs on a tool that is not installed here (node, javac, java)."""
+    missing = [tool for tool in tools if not shutil.which(tool)]
+    return unittest.skipIf(missing, f'{", ".join(missing)} not installed')
+
+
+DRIFTS = ("import os, sys\ndata = open(sys.argv[1], 'rb').read()\nlog = sys.argv[2]\n"
+          "seen = open(log).read().split().count(data.hex()) if os.path.exists(log) else 0\n"
+          "open(log, 'a').write(data.hex() + '\\n')\nif b'BAD' in data:\n"
+          "    raise ValueError(repr(('first' if seen < 2 else 'later') + ' of the runs of this input, at length 41+'))\n")
+#   fails on BAD with one message for the first 2 runs of an input and another, as long, for the later ones
+
+
+class FormatShrinkTest(CliTest):
+    """Held-out tester 7 (2026-12-19): on e3c1732 each of these shrank to another bug (most often 0 bytes) or stalled,
+    and said "verified"; the formats are those of real programs (tests/fixtures)."""
+
+    def shrink(self, name, data, *command, options=()):
+        """Shrink a new file `name` holding `data`; return (exit code, output, the answer's bytes)."""
+        path = self.write(name, data)
+        code, out = whittle('shrink', path, *options, '--', *command)
+        stem, ext = os.path.splitext(path)
+        return code, out, read(f'{stem}.whittled{ext}')
+
+    def test_a_custom_exception_keeps_its_bug(self):
+        code, out, answer = self.shrink('balances.txt', '100\n200\n-50\n400\n', PY, fixture('balances.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: NegativeBalance: negative balance not allowed: -N in validate', out)
+        self.assertEqual(answer, b'-50')  # not 0 bytes, where EmptyPayload is raised
+
+    @needs('node')
+    def test_a_javascript_error_keeps_its_bug(self):
+        code, out, answer = self.shrink('ledger.csv', 'id,amount\n1,100\n2,100\n3,-50\n4,200\n', 'node',
+                                        fixture('ledger.js'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: Error: Negative amount forbidden by ledger rule in validateCsv', out)
+        self.assertEqual(answer, b'id,amount\n,-50')
+
+    @needs('node')
+    def test_a_node_assertion_keeps_its_message(self):
+        code, out, answer = self.shrink('balances.txt', '100\n200\n-50\n400\n', 'node', fixture('assert.js'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('AssertionError [ERR_ASSERTION]: Amount must be non-negative', out)
+        self.assertEqual(answer, b'-')
+
+    @needs('javac', 'java')
+    def test_a_java_exception_keeps_its_message(self):
+        subprocess.run(['javac', '-d', self.dir, fixture('Inventory.java')], check=True)
+        code, out, answer = self.shrink('inv.csv', 'sku,qty\nA1,10\nA2,10\nBAD,-9\n', 'java', '-cp', self.dir,
+                                        'Inventory', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('IllegalArgumentException: Negative inventory quantity prohibited in Inventory.process', out)
+        self.assertEqual(answer, b'sku,qty\n-')
+
+    def test_a_shrink_keeps_the_cause_of_a_chained_exception(self):
+        code, out, answer = self.shrink('c2.txt', 'ok\nZERO\n', PY, fixture('chained.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('(from ZeroDivisionError: division by zero)', out)
+        self.assertEqual(answer, b'ZERO')  # not 0 bytes, which fails from a KeyError
+
+    def test_a_message_of_several_lines_keeps_its_reason(self):
+        rows = ',\n'.join(f'  {{"tax": {-3 if i == 2 else 5}}}' for i in range(4))
+        code, out, answer = self.shrink('doc.json', f'{{"rows": [\n{rows}\n]}}\n', PY, fixture('schema.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('Schema validation failed: - rows[N].tax must be >= N', out)
+        self.assertIn(b'"tax":-3', answer)
+
+    def test_a_linter_keeps_its_error_not_its_count(self):
+        code, out, answer = self.shrink('src.js', 'const a = 1;\n' * 5 + "eval('1+1');\n", PY, fixture('lint.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(answer, b'eval(')
+
+    def test_a_rustc_error_keeps_what_it_prints_under_it(self):
+        code, out, answer = self.shrink('prog.rs', 'fn helper() {}\nfn main() { let x = BAD_FLOAT; }\n', PY,
+                                        fixture('rustc.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(answer, b'BAD_FLOAT')
+
+    def test_an_exit_status_in_a_message_keeps_a_crash_apart(self):
+        code, out, answer = self.shrink('ice.txt', 'line1\nline2\nSEGFAULT_TRIGGER\nline3\n', PY, fixture('run_tool.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('returned non-zero exit status 99.', out)
+        self.assertEqual(answer, b'SEGFAULT_TRIGGER')  # not 0 bytes: the tool's usage error, exit status 2
+
+    def test_an_id_in_a_message_does_not_stall_a_shrink(self):
+        code, out, answer = self.shrink('prices.txt', '10\n20\n-1\n30\n', PY, fixture('digest.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(answer, b'-')  # it stalled at 100 %: every candidate's hash read as another failure
+        code, out = whittle('check', '--runs', '3', '--', PY, '-c', "import secrets; raise RuntimeError('trace ' + "
+                            "secrets.token_hex(6) + ' failed')")
+        self.assertEqual(code, 0, out)
+        self.assertIn('3x  exit 1: RuntimeError: trace N failed', out)
+
+    def test_a_quoted_input_shrinks_to_its_culprit(self):
+        for style in ('straight', 'curly', 'backtick'):
+            code, out, answer = self.shrink(f'{style}.txt', 'a' * 100 + 'BAD' + 'b' * 100, PY, fixture('quoted.py'),
+                                            style, '{}')
+            self.assertEqual(code, 0, out)
+            self.assertEqual(answer, b'BAD', style)  # straight quotes stopped at 41 bytes, the others at 105
+
+    def test_an_answer_that_fails_on_another_key_is_searched_again(self):
+        data = ''.join(f'n{i}={i}\n' for i in range(8)) + 'alpha_' + 'k' * 40 + '=1\n'
+        code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 bytes fail as the target by its summary, but with another whole error:\n"
+                      f"  original: exit 1: KeyError: 'beta_{'k' * 40}' in <module>\n"
+                      '  answer:   exit 1: KeyError: <in> in <module>\n'
+                      'so whittle searches again from the start, comparing whole errors', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertNotIn('an empty input fails the same way', out)
+        self.assertEqual(answer, b'alpha_' + b'k' * 40 + b'=')  # it fails on beta only while alpha is there
+
+    def test_an_answer_whose_whole_error_differs_again_is_not_verified(self):
+        script, log = self.write('drifts.py', DRIFTS), os.path.join(self.dir, 'seen.log')
+        code, out, _ = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}', log, options=('--runs', '2', '-j', '1'))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count('but with another whole error'), 2, out)  # the first answer, then the second one
+        self.assertIn("NOT verified: the answer fails as the target by its summary in 2/2 runs, but with another whole "
+                      "error:\n  original: exit 1: ValueError: 'first of the runs", out)
+        self.assertNotIn('\nverified', out)
 
 
 class DiffTest(CliTest):
@@ -644,6 +767,17 @@ class DiffTest(CliTest):
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('bad.toml:8\n    - key7 = 7\n    + key7 = -7', out)
         self.assertIn('BAD - these fails that way 0/3\nso reverting just these ends this failure', out)
+
+    def test_good_that_fails_alike_only_by_its_summary_is_told_apart(self):
+        # GOOD lacks the 46-character key alpha_k..., BAD has it but lacks beta_k...: both read `KeyError: <str>`, so
+        # e3c1732 refused ("GOOD fails the same way too"); their whole errors differ, and those are compared instead
+        alpha = 'alpha_' + 'k' * 40
+        good, bad = self.write('good.txt', 'n=1\nm=1\n'), self.write('bad.txt', f'n=2\nm=1\n{alpha}=1\n')
+        code, out = whittle('diff', good, bad, '--', PY, fixture('keys.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('GOOD fails as the target by its summary, but with another whole error', out)
+        self.assertIn(f'1 of 2 changes cause it', out)
+        self.assertIn(f'    + {alpha}=1\nverified: GOOD + these fails as the target 3/3', out)
 
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
@@ -884,6 +1018,14 @@ class CheckTest(CliTest):
         lines = ["2x  exit 1: KeyError: 'session' in <module>", '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
         self.assertEqual([out.find(line) for line in lines], sorted(out.find(line) for line in lines), out)  # ties: by name
         self.assertNotIn(-1, [out.find(line) for line in lines], out)
+
+    def test_check_tells_three_causes_apart(self):
+        # held-out tester 7: on Windows the chain line ended in \r\n and was missed, so these were one outcome, 6x
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('three_chains.py'),
+                            os.path.join(self.dir, 'turn'))
+        self.assertEqual(code, 1, out)
+        for cause in (' (from ZeroDivisionError: division by zero)', " (from KeyError: 'k')", ''):
+            self.assertIn(f'2x  exit 1: RuntimeError: x in <module>{cause}  (', out)
 
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')

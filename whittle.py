@@ -50,11 +50,12 @@ else:
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
 SAID = re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # "Name: message"; pytest starts it with "E"
-NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*([A-Za-z_$][\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name [CODE]: `
+NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name
+#   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-STACK_LINE = re.compile(r'\s+(?:at \S.*[(:]|from \S+:\d+:in |\.\.\. \d+ more)')  # a frame printed under its error
-#                                                                 (JavaScript, Java, C#, Ruby), or Java's `... 3 more`
+STACK_LINE = re.compile(r'\s+(?:at \S.*[(:]|from \S+:\d+:in |\.\.\. )')  # a frame printed under its error (JavaScript,
+#   Java, C#, Ruby), or frames left out: Java's `... 3 more`, Node's `... 5 lines matching cause stack trace ...`
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '

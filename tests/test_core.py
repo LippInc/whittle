@@ -400,6 +400,8 @@ class FormatsTest(unittest.TestCase):
         java = whittle.signature(JAVA.format(said='Negative inventory quantity prohibited'))
         self.assertEqual(java, 'IllegalArgumentException: Negative inventory quantity prohibited in Inventory.process')
         self.assertNotEqual(java, whittle.signature(JAVA.format(said='Empty CSV input')))
+        self.assertEqual(java, whittle.signature('loading rows 1..5\n' + JAVA.format(said='Negative inventory quantity '
+                                                                                    'prohibited')))  # a log line above
         node = whittle.signature(NODE_ASSERT.format(said='Amount must be non-negative'))
         self.assertEqual(node, 'AssertionError [ERR_ASSERTION]: Amount must be non-negative in Object.<anonymous>')
         self.assertNotEqual(node, whittle.signature(NODE_ASSERT.format(said='File must not be empty')))
@@ -479,16 +481,16 @@ class FormatsTest(unittest.TestCase):
         # beyond the tester's cases: each pair is two bugs, and the second line of a pair names the first bug again
         # with its paths, places and ids changed
         pairs = [
-            ('    def test_x():\nE       mypkg.NegativeBalance: negative balance\n\ntests/t.py:5: NegativeBalance\n',
-             '    def test_x():\nE       mypkg.EmptyPayload: zero rows\n\ntests/t.py:5: EmptyPayload\n',
-             '    def test_x():\nE       mypkg.NegativeBalance: negative balance\n\ntests/t.py:9: NegativeBalance\n'),
+            ('E       mypkg.NegativeBalance: negative balance\n\ntests/t.py:5: NegativeBalance\nFAILED tests/t.py::test_x\n',
+             'E       mypkg.EmptyPayload: zero rows\n\ntests/t.py:5: EmptyPayload\nFAILED tests/t.py::test_x\n',
+             'E       mypkg.NegativeBalance: negative balance\n\ntests/t.py:9: NegativeBalance\nFAILED tests/t.py::test_x\n'),
             ('PHP Fatal error:  Uncaught InvalidArgumentException: Negative qty in /app/x.php:5\nStack trace:\n#0 {main}\n',
              'PHP Fatal error:  Uncaught InvalidArgumentException: Empty input in /app/x.php:3\nStack trace:\n#0 {main}\n',
              'PHP Fatal error:  Uncaught InvalidArgumentException: Negative qty in /tmp/q/x.php:7\nStack trace:\n#0 {main}\n'),
             ('Unhandled exception. System.InvalidOperationException: load failed\n ---> System.FormatException: bad\n'
              '   at P.Parse() in C:\\a\\P.cs:line 3\n   --- End of inner exception stack trace ---\n   at P.Main()\n',
              'Unhandled exception. System.InvalidOperationException: load failed\n ---> System.IO.IOException: gone\n'
-             '   at P.Read() in C:\\a\\P.cs:line 5\n   --- End of inner exception stack trace ---\n   at P.Main()\n',
+             '   at P.Parse() in C:\\a\\P.cs:line 5\n   --- End of inner exception stack trace ---\n   at P.Main()\n',
              'Unhandled exception. System.InvalidOperationException: load failed\n ---> System.FormatException: bad\n'
              '   at P.Parse() in D:\\b\\P.cs:line 4\n   --- End of inner exception stack trace ---\n   at P.Main()\n'),
             ('** (ArithmeticError) bad argument in arithmetic expression\n    x.exs:3: (file)\n',

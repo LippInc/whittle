@@ -570,6 +570,16 @@ class FormatShrinkTest(CliTest):
         self.assertNotIn('an empty input fails the same way', out)
         self.assertEqual(answer, b'alpha_' + b'k' * 40 + b'=')  # it fails on beta only while alpha is there
 
+    def test_a_whole_error_that_changes_between_runs_is_not_compared(self):
+        # a random token of 54 characters in the message: <str> in the signature, kept whole in the strict fingerprint,
+        # which then matches no other run; the first runs show it, and only the signature is compared
+        script = self.write('token.py', "import secrets, sys\nif 'BAD' in open(sys.argv[1]).read():\n"
+                                        "    raise ValueError(repr(secrets.token_urlsafe(40)))\n")
+        code, out, answer = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('the whole error changes from run to run, so only its summary is compared', out)
+        self.assertEqual(answer, b'BAD')
+
     def test_an_answer_whose_whole_error_differs_again_is_not_verified(self):
         script, log = self.write('drifts.py', DRIFTS), os.path.join(self.dir, 'seen.log')
         code, out, _ = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}', log, options=('--runs', '2', '-j', '1'))

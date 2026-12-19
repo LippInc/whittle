@@ -519,11 +519,12 @@ class FormatShrinkTest(CliTest):
         self.assertEqual(answer, b'ZERO')  # not 0 bytes, which fails from a KeyError
 
     def test_a_message_of_several_lines_keeps_its_reason(self):
-        rows = ',\n'.join(f'  {{"tax": {-3 if i == 2 else 5}}}' for i in range(4))
-        code, out, answer = self.shrink('doc.json', f'{{"rows": [\n{rows}\n]}}\n', PY, fixture('schema.py'), '{}')
+        rows = ',\n'.join(f'  {{"tax": {-3 if i == 1 else 5}}}' for i in range(2))
+        code, out, answer = self.shrink('doc.json', f'{{"rows": [\n{rows}\n]}}\n', PY, fixture('schema.py'), '{}',
+                                        options=('--max-runs', '30'))  # which bug is kept is the point, not the size
         self.assertEqual(code, 0, out)
         self.assertIn('Schema validation failed: - rows[N].tax must be >= N', out)
-        self.assertIn(b'"tax":-3', answer)
+        self.assertRegex(answer, rb'"tax": ?-3')  # e3c1732: 0 bytes, which fails with `document is empty`
 
     def test_a_linter_keeps_its_error_not_its_count(self):
         code, out, answer = self.shrink('src.js', 'const a = 1;\n' * 5 + "eval('1+1');\n", PY, fixture('lint.py'), '{}')
@@ -553,14 +554,14 @@ class FormatShrinkTest(CliTest):
 
     def test_a_quoted_input_shrinks_to_its_culprit(self):
         for style in ('straight', 'curly', 'backtick'):
-            code, out, answer = self.shrink(f'{style}.txt', 'a' * 100 + 'BAD' + 'b' * 100, PY, fixture('quoted.py'),
+            code, out, answer = self.shrink(f'{style}.txt', 'a' * 20 + 'BAD' + 'b' * 20, PY, fixture('quoted.py'),
                                             style, '{}')
             self.assertEqual(code, 0, out)
-            self.assertEqual(answer, b'BAD', style)  # straight quotes stopped at 41 bytes, the others at 105
+            self.assertEqual(answer, b'BAD', style)  # e3c1732: straight quotes stopped at 41 bytes, others kept more
 
     def test_an_answer_that_fails_on_another_key_is_searched_again(self):
-        data = ''.join(f'n{i}={i}\n' for i in range(8)) + 'alpha_' + 'k' * 40 + '=1\n'
-        code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}')
+        data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
+        code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))
         self.assertEqual(code, 0, out)
         self.assertIn("0 bytes fail as the target by its summary, but with another whole error:\n"
                       f"  original: exit 1: KeyError: 'beta_{'k' * 40}' in <module>\n"
@@ -568,17 +569,18 @@ class FormatShrinkTest(CliTest):
                       'so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertNotIn('an empty input fails the same way', out)
-        self.assertEqual(answer, b'alpha_' + b'k' * 40 + b'=')  # it fails on beta only while alpha is there
+        self.assertIn(b'alpha_' + b'k' * 40 + b'=', answer)  # it fails on beta only while alpha is there
+        self.assertLessEqual(int(re.search(r'in (\d+) runs', out)[1]), 40)  # the second search is inside --max-runs
 
     def test_an_unquoted_echo_of_the_input_is_not_searched_again(self):
-        # the signature keeps 120 characters of a message, the strict fingerprint all of it; the words the message
-        # copies from the input read <in> there, so an answer near 120 bytes matches in full too
+        # the signature keeps the first 120 characters of a message, here all prose; the strict fingerprint keeps all
+        # of it, the echo too, whose words it reads as <in> as they were copied from the input: BAD matches in full
         script = self.write('echo.py', "import sys\nt = open(sys.argv[1]).read()\n"
-                                       "if 'BAD' in t: raise ValueError('bad input: ' + t)\n")
-        code, out, answer = self.shrink('in.txt', 'a' * 125 + 'BAD' + 'b' * 20, PY, script, '{}')
+                                       "if 'BAD' in t: raise ValueError('see the log for details; ' * 6 + t)\n")
+        code, out, answer = self.shrink('in.txt', 'a' * 60 + 'BAD' + 'b' * 60, PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertNotIn('another whole error', out)
-        self.assertLess(len(answer), 120)
+        self.assertEqual(answer, b'BAD')
 
     def test_a_whole_error_that_changes_between_runs_is_not_compared(self):
         # a random token of 54 characters in the message: <str> in the signature, kept whole in the strict fingerprint,

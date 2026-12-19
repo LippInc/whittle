@@ -39,50 +39,55 @@ MAX_TIMEOUT = 11 * 24 * 3600  # seconds: 11 days; past about 1e22, Windows saw a
 
 def parse(argv):
     """Split at `--` (the user's command is never parsed by us), then parse whittle's own options."""
-    p = argparse.ArgumentParser('whittle', description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('mode', choices=['shrink', 'diff', 'check'])
-    p.add_argument('inputs', nargs='*', help='shrink: FILE; diff: GOOD BAD (files, folders, git revisions, env dumps)')
-    p.add_argument('--runs', type=int, default=3, help='runs for each check of an answer, and for check (default 3)')
-    p.add_argument('--timeout', type=float, help='seconds per run (default: 3x the slowest first run + 1; check: none)')
-    p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
-    p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
-    p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    p.add_argument('--max-runs', type=int, default=0, help='at most N runs in all, the first runs and the check of the '
-                   'answer included (shrink: 2x --runs or more, diff: 5x); the search stops where the check still fits '
-                   'and reports the best so far (0: no limit)')
-    p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
+    parser = argparse.ArgumentParser('whittle', description=HELP,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('mode', choices=['shrink', 'diff', 'check'])
+    parser.add_argument('inputs', nargs='*',
+                        help='shrink: FILE; diff: GOOD BAD (files, folders, git revisions, env dumps)')
+    parser.add_argument('--runs', type=int, default=3,
+                        help='runs for each check of an answer, and for check (default 3)')
+    parser.add_argument('--timeout', type=float,
+                        help='seconds per run (default: 3x the slowest first run + 1; check: none)')
+    parser.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
+    parser.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
+    parser.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
+    parser.add_argument('--max-runs', type=int, default=0,
+                        help='at most N runs in all, the first runs and the check of the answer included (shrink: 2x '
+                        '--runs or more, diff: 5x); the search stops where the check still fits and reports the best '
+                        'so far (0: no limit)')
+    parser.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     split = argv.index('--') if '--' in argv else len(argv)
-    args = p.parse_intermixed_args(argv[:split])
+    args = parser.parse_intermixed_args(argv[:split])
     wanted = {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}[args.mode]
     if len(args.inputs) != len(wanted.split()):
-        p.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
+        parser.error(f'{args.mode} takes {wanted or "no inputs"} before the --')
     if not argv[split + 1:]:
-        p.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
+        parser.error('put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.py {}')
     if not 1 <= args.runs <= MAX_RUNS:  # 1e24 runs would never end, and their futures alone would fill memory
-        p.error(f'--runs must be at least 1 and at most {MAX_RUNS:,}, not {args.runs}')
+        parser.error(f'--runs must be at least 1 and at most {MAX_RUNS:,}, not {args.runs}')
     if args.env and args.mode != 'diff':
-        p.error('--env works with diff only: GOOD and BAD are then environment dumps')
+        parser.error('--env works with diff only: GOOD and BAD are then environment dumps')
     if args.max_runs > 0 and args.mode == 'check':
-        p.error('--max-runs is for shrink and diff; check runs the command --runs times')
+        parser.error('--max-runs is for shrink and diff; check runs the command --runs times')
     if not 1 <= args.jobs <= MAX_JOBS:
-        p.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
+        parser.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
     if args.max_runs < 0:
-        p.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
+        parser.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
     least = {'shrink': 2, 'diff': 5}.get(args.mode, 0) * args.runs  # the first runs and the answer's check
     if 0 < args.max_runs < least:
-        p.error(f'--max-runs counts every run: {args.mode} needs {least} for its first runs and the check of its answer '
-                f'(--runs {args.runs}), so give at least {least}, or fewer --runs')
+        parser.error(f'--max-runs counts every run: {args.mode} needs {least} for its first runs and the check of its '
+                     f'answer (--runs {args.runs}), so give at least {least}, or fewer --runs')
     if args.timeout is not None and not 0 < args.timeout <= MAX_TIMEOUT:  # also nan and inf
-        p.error(f'--timeout must be a number of seconds above 0 and at most {MAX_TIMEOUT:,}, not {args.timeout}')
+        parser.error(f'--timeout must be a number of seconds above 0 and at most {MAX_TIMEOUT:,}, not {args.timeout}')
     if args.match is not None:  # compiled here, so a bad pattern is one sentence before any run, not a traceback
         if args.any_failure:
-            p.error('use --match or --any-failure, not both')
+            parser.error('use --match or --any-failure, not both')
         if not args.match:
-            p.error('--match needs a pattern: an empty one matches every output, passing runs too')
+            parser.error('--match needs a pattern: an empty one matches every output, passing runs too')
         try:
             args.match = re.compile(args.match, re.M)  # ^ and $ match each line (stdout and stderr are joined with \n)
         except (re.error, OverflowError, RecursionError) as error:  # a{5000000000}, ((((... 2,000 deep
-            p.error(f'--match {args.match!r} is not a valid regular expression: {error}')
+            parser.error(f'--match {args.match!r} is not a valid regular expression: {error}')
     return args, argv[split + 1:]
 
 

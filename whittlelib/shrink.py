@@ -8,10 +8,10 @@ import sys
 from .masking import Source
 from .output import InputScope
 from .fingerprint import same, same_in_full
-from .runner import decoded
 from .files import regular, write_file
-from .search import reduce
+from .runner import decoded
 from .rounds import bracket_rounds, each, nested
+from .search import reduce
 from .checking import compared_by, hint, search_and_check, trust
 
 
@@ -47,32 +47,24 @@ def shrink(args, runner):
 
     def search(alike):
         """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
-        def fails(kept):
-            return alike(target, attempt(glue(kept))[0])
-
-        def save(kept):
-            saved.checkpoint(glue(kept))
+        def shrink_by(rounds, units, build):  # `build`: a candidate's bytes from the units kept
+            return reduce(runner, rounds, units, lambda kept: alike(target, attempt(build(kept)).outcome),
+                          lambda kept: saved.checkpoint(build(kept)))
 
         lines = original.splitlines(True)
-        kept = reduce(runner, nested(lines) + [each], lines, fails, save)
+        kept = shrink_by(nested(lines) + [each], lines, glue)
         if not runner.stopped:
             bracket_groups = bracket_rounds(glue(kept))
             if bracket_groups:
-                kept = reduce(runner, bracket_groups, [glue(kept)], fails, save)
+                kept = shrink_by(bracket_groups, [glue(kept)], glue)
         if not runner.stopped:
-            word_rounds = [lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))]
-            kept = reduce(runner, word_rounds, kept, fails, save)
+            kept = shrink_by([lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))], kept, glue)
         data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
-            def fails_untidied(kept):
-                return alike(target, attempt(b''.join(kept))[0])
-
-            def save_untidied(kept):
-                saved.checkpoint(b''.join(kept))
             units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
-            kept = reduce(runner, [removals_the_tidy_changed], units, fails_untidied, save_untidied)
+            kept = shrink_by([removals_the_tidy_changed], units, b''.join)
             if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
-                kept = reduce(runner, [each], kept, fails_untidied, save_untidied)
+                kept = shrink_by([each], kept, b''.join)
             data = b''.join(kept)
         return data
 
@@ -85,7 +77,7 @@ def shrink(args, runner):
         ended = saved.run(runner, data)
         if sum(same_in_full(target, outcome) for outcome in ended) == args.runs:
             return ended, True
-        probe = attempt(data)[0]
+        probe = attempt(data).outcome
         if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
             if not saved.move_to_original_name(data):
                 return ended, True

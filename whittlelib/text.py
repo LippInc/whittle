@@ -1,5 +1,6 @@
 """Two small helpers for lines of text, shared by the fingerprint and the search."""
 
+
 def cut(text, size):
     """`text` up to `size` characters; a cut one ends in ... so it does not read as the whole message."""
     return text if len(text) <= size else text[:size] + '...'

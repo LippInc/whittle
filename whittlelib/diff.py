@@ -5,10 +5,10 @@ import os
 from .masking import Source
 from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
-from .runner import decoded
 from .files import ignores_case
-from .search import reduce, search_cap
+from .runner import Ran, decoded
 from .rounds import each, nested
+from .search import reduce, search_cap
 from .checking import compared_by, hint, search_and_check, trust
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
@@ -41,12 +41,12 @@ def diff(args, runner):
 
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
-        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]),
-                       lambda chosen: None)
+        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen).outcome),
+                        lambda chosen: None)
         if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()
         if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):
-            if alike(target, attempt([])[0]):
+            if alike(target, attempt([]).outcome):
                 good_failed()
         return answer
 
@@ -171,7 +171,7 @@ def file_changes(args, runner):
     def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
         files = materialize(slots, chosen, good, bad)
         if clash and unbuildable(files, good, clash):
-            return UNBUILDABLE, 0.0
+            return Ran(UNBUILDABLE, 0.0)
         folder = runner.workspace.stage(files, good)
         return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
 

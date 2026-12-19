@@ -62,7 +62,6 @@ class Workspace:
             self.folders[ident] = tempfile.mkdtemp(dir=self.root)
             return self.restage(self.folders[ident], wanted)
 
-
     def restage(self, folder, wanted):
         """stage() in `folder`: put back what the last run there changed, remove what it made."""
         os.makedirs(folder, exist_ok=True)

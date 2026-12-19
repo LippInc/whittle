@@ -1,10 +1,10 @@
 """Before the search, the failure is trusted only if it fails the same way every time; after it, the answer is
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
-
 from .text import cut
 from .fingerprint import differs, fails_otherwise, in_full, same, same_in_full, two_errors
 from .search import search_cap
+
 
 def trust(runner, args, what, attempt, candidate):
     """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case.

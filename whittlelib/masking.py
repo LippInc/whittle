@@ -137,7 +137,7 @@ def mask(text, source=None, size=None, key_error=False):
     temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key or property name stays at any
     length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''` or a prefix is another
     failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by another path component
-    stays intact (`\\z` and `\\q` both read `<path>` before). A status (`exit status 99`) keeps its number: a crash
+    stays intact (masked as paths, `\\z` and `\\q` read the same). A status (`exit status 99`) keeps its number: a crash
     and a usage error differ only there.
 
     With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to

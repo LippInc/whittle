@@ -259,8 +259,8 @@ def said_lines(text, lines, first, said):
     """A `Name: message` found with no traceback (`said`, a SAID match in `text`; `first`: those at a line's start),
     with the lines of its message after it. In pytest's `E` lines, the block's first `Name: ` and every E line under
     it: a message over a blank line (`E` alone) or under a line of its own; before PHP's `Stack trace:`, the lines up
-    to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). Only the first line was taken, so two errors that
-    differ below it were one."""
+    to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). With the first line alone, two errors that differ
+    below it would be one."""
     starts = [0] + [m.end() for m in re.finditer('\n', text)]
     at = bisect.bisect_right(starts, said.start()) - 1
     if PYTEST_E.match(lines[at]):
@@ -287,9 +287,9 @@ def python_chain(lines):
     message is different: the program's own output does not begin so, a message may (`Invalid configuration`, a blank
     line, `port: must be positive`), so all that follows a blank line is the message's, in any wording, up to the next
     traceback, a test runner's rule or heading (`-----`, `==== short test summary info ====`) or FAILED line, or
-    MESSAGE_TAIL characters. It was taken only when indented or under a colon, and two bugs that differ below the
-    blank line read as one: a shrink answered 0 bytes failing with another reason, "verified". Taking in too much can
-    only make whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
+    MESSAGE_TAIL characters. Taken only when indented or under a colon, two bugs that differ below the blank line read
+    as one (a shrink answered 0 bytes failing with another reason, "verified"); taking in too much can only make
+    whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
     before it."""
     chains, linked, i = [], False, 0
     while i < len(lines):
@@ -352,8 +352,10 @@ def stacked_chain(lines):
             first = named_at[0] if named_at else 0
             if not (named_at and names_error(statement[first])):  # the message may begin above a blank line
                 above = head_above(lines, stack, start)
-                if above is not None and (above[1] or not named_at):
-                    statement, first = lines[above[0]:i], 0
+                if above is not None:
+                    head, names_an_error = above
+                    if names_an_error or not named_at:
+                        statement, first = lines[head:i], 0
             if statement:
                 statements.append(statement[first:])
     errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]

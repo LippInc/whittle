@@ -23,7 +23,7 @@ def windows_jobs():
     the job too, and ending the job ends it all at once: a `cmd /c start /b` child outlived its run before (taskkill /T
     found no tree once its parent had ended), and a folder it held stayed. The job is closed with whittle too
     (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE), so a whittle that is killed takes its runs with it. None where Windows has
-    no jobs to give: runs then start as before."""
+    no jobs to give: runs then start without one."""
     import ctypes
     from ctypes import wintypes
     k32, ntdll = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll')

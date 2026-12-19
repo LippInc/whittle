@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import uuid
+from typing import NamedTuple
 
 from .masking import Whole
 from .fingerprint import Outcome, as_printed, failure, render, render_in_full
@@ -28,6 +29,12 @@ NOTICE = 10  # seconds a run may go on with no timeout set before whittle says t
 
 
 QUIET = None  # in the helper process: where faulthandler writes (nowhere)
+
+
+class Ran(NamedTuple):
+    """One run of the command: how it ended, and how long it took."""
+    outcome: Outcome
+    seconds: float
 
 
 class Stop(Exception):
@@ -99,7 +106,7 @@ class Runner:
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
 
     def run(self, arg=None, cwd=None, env=None):
-        """Run the command once; return (fingerprint, seconds)."""
+        """Run the command once: a Ran."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
         env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})  # a stale .pyc must never hide
@@ -128,7 +135,7 @@ class Runner:
                 kill_tree(proc)                                                # run: taskkill per run would be slow
             self.alive.discard(proc)
             self.reap()
-            return self.fingerprint(code, head_and_tail(out) + '\n' + head_and_tail(err)), time.monotonic() - start
+            return Ran(self.fingerprint(code, head_and_tail(out) + '\n' + head_and_tail(err)), time.monotonic() - start)
 
     def reap(self, every=False):
         """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left
@@ -202,7 +209,7 @@ class Runner:
                                      'forever on a long line; write it without one') from None
 
     def repeat(self, attempt, candidate):
-        """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
+        """Run one candidate --runs times in parallel: a list of Ran."""
         return self.map(lambda _: attempt(candidate), range(self.args.runs))
 
     def map(self, fn, items):

@@ -113,7 +113,7 @@ def shrink(args, runner):
         `strict`)."""
         if not saved.save(data):
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
-        ended = saved.run(runner, here)
+        ended = saved.run(runner, here, data)
         # each run past the check's own must fit under --max-runs too
         if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
                 or not has_room(runner, 1):
@@ -124,14 +124,14 @@ def shrink(args, runner):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py)
             if beside and not saved.alias and saved.move_to_sibling_name(data):
-                ended = saved.run(runner, here)
+                ended = saved.run(runner, here, data)
                 if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
                         or not has_room(runner, args.runs):
                     return ended, True
             if not saved.move_to_original_name(data):
                 return ended, True
             runner.inputs.add_path(saved.path)
-            return saved.run(runner, here), True
+            return saved.run(runner, here, data), True
         if not strict and same(target, probe) \
                 and not all(same(target, outcome) for outcome in ended) \
                 and has_room(runner, args.runs - 1):
@@ -160,7 +160,7 @@ def shrink(args, runner):
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
               f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and removes what '
               'each run wrote before the next')
-    work = names_work_folder(target.text)
+    work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so whittle '
                          'caused it, not the input (another whittle running at the same time, '
@@ -202,8 +202,11 @@ def runs_as_here(runner, target, copied, side, name, place, siblings):
     if alike(copied):
         siblings.remove()
         return True
-    side = side()
-    if alike(side):
+    try:
+        side = side()
+    except OSError as error:  # a folder whittle cannot write in: no sibling, nor a backup
+        side, cannot = None, f'cannot write there: {error.strerror or error}'
+    if side is not None and alike(side):
         print(f'copied alone, {name} fails otherwise ({copied}), so whittle writes each candidate '
               f'beside it ({os.path.basename(siblings.mine()[0])}, ...), which goes at the end')
         return False
@@ -218,8 +221,8 @@ def runs_as_here(runner, target, copied, side, name, place, siblings):
         return True
     runner.fewer_jobs(1)
     print(f'copied alone or beside itself under another name, {name} fails otherwise ({copied}; '
-          f'{side}), so whittle writes each candidate in its place, one at a time; the original is '
-          f'in {shown(place.backup)} until whittle puts it back')
+          f'{cannot if side is None else side}), so whittle writes each candidate in its place, '
+          f'one at a time; the original is in {shown(place.backup)} until whittle puts it back')
     return True
 
 
@@ -231,7 +234,8 @@ def watched(runner, path, original, place, saved, siblings):
     Its put-backs run when whittle ends, however it ends."""
     def own(candidate):
         answer = os.path.abspath(saved.stem)
-        mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled', answer + '.whittled.d'}
+        mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
+                answer + '.whittled.d'}
         if place.taken:
             mine.add(place.path)
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
@@ -325,12 +329,17 @@ class AnswerFile:
         with contextlib.suppress(OSError):  # a locked or unwritable answer file never aborts the search
             write_file(self.path, data)
 
-    def run(self, runner, here):
+    def run(self, runner, here, data):
         """The saved answer's outcomes in --runs runs, run as the user will run it: where it is
         saved, beside the original (in its own folder once it keeps the original's name), from the
-        start folder (`here`)."""
-        return [outcome for outcome, _ in runner.repeat(lambda _: here(str(self.path), self.alias),
-                                                        self.path)]
+        start folder (`here`). A run that rewrote it (a formatter) leaves the next one `data`."""
+        def once(_):
+            ran = here(str(self.path), self.alias)
+            with contextlib.suppress(OSError):
+                if self.path.read_bytes() != data:
+                    write_file(self.path, data)
+            return ran
+        return [outcome for outcome, _ in runner.repeat(once, self.path)]
 
     def move_to_sibling_name(self, data):
         """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`

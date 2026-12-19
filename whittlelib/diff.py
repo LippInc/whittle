@@ -67,7 +67,7 @@ def diff(args, runner):
     changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
     changes.trusted()
-    work = names_work_folder(target.text)
+    work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so '
                          'whittle caused it, not BAD (another whittle running at the same time, '
@@ -278,8 +278,8 @@ class InPlace:
     def settle(self, target, attempt, edits):
         if self.wrote:
             print(f'the command writes into the folder it runs in ({", ".join(self.wrote[:3])}'
-                  f'{", ..." * (len(self.wrote) > 3)}), so whittle runs it one at a time and removes '
-                  'what each run wrote before the next')
+                  f'{", ..." * (len(self.wrote) > 3)}), so whittle runs it one at a time and '
+                  'removes what each run wrote before the next')
         self.where = 'copy'
         copied = attempt(edits).outcome
         if same_in_full(target, copied) \

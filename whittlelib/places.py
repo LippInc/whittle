@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import threading
 import time
@@ -21,8 +22,8 @@ from .files import delete, rmtree, write_file
 SESSIONS = os.path.join(tempfile.gettempdir(), 'whittle.sessions')
 BACKUP = '.whittle-backup'  # FILE.whittle-backup: the original while candidates are written over it
 WATCHED = 20_000  # files a watch lists at the top of a folder
-KEPT = 1024 * 1024  # files at the top of a watched folder up to this size are copied
-KEPT_FILES = 200  # and at most this many of them
+KEPT = 256 * 1024  # files at the top of a watched folder up to this size are copied
+KEPT_FILES = 100  # and at most this many of them
 # a whittle work folder (tempfile.mkdtemp's 8 characters after the prefix)
 WORK = re.compile(r'[\\/]whittle-[a-z0-9_]{8}(?![a-z0-9_-])', re.I)
 LOCK_AT = 1 << 30  # the byte of a session file that is locked: past its text, which others can read
@@ -69,11 +70,17 @@ def alive(pid):
     return True
 
 
-def names_work_folder(text):
+def names_work_folder(text, own, paths):
     """The whittle work folder a run's output names, if it names one (a test runner that walked into
-    the folder of another whittle running at the same time): whittle's doing, never the input's."""
-    found = WORK.search(text or '')
-    return found and found.group(0)[1:]
+    the folder of another whittle running at the same time): whittle's doing, never the input's.
+    Not its own work folder `own` (a folder diff runs in it), nor a folder of the user's `paths`."""
+    theirs = {os.path.normcase(part) for path in paths
+              for part in os.path.abspath(path).replace('\\', '/').split('/')}
+    theirs.add(os.path.normcase(os.path.basename(own)))
+    for found in WORK.finditer(text or ''):
+        if os.path.normcase(found.group(0)[1:]) not in theirs:
+            return found.group(0)[1:]
+    return None
 
 
 def shown(path):
@@ -217,9 +224,9 @@ class Original:
         self.note()
         created = not os.path.exists(self.path)
         write_file(self.path, data)
-        if created:  # a script run as itself (`{}` as the command) stays executable
+        if created:  # a script run as itself (`{}` as the command) stays executable, and writable
             with contextlib.suppress(OSError):
-                os.chmod(self.path, self.mode)
+                os.chmod(self.path, self.mode | stat.S_IWUSR)
 
     def put_back(self):
         """Rename the backup over the input again: '' when done, else what to tell the user."""

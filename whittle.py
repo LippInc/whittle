@@ -212,9 +212,11 @@ def failure(text):
 
 def python_chain(lines):
     """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. An exception is the
-    first line at the margin after its traceback's indented frames, and the lines after it up to a blank line (a
-    message of several lines). A traceback that follows Python's chain line (`The above exception was the direct
-    cause...`) goes on the chain before it."""
+    first line at the margin after its traceback's indented frames, and the lines of its message after it, up to a
+    blank line: indented ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field
+    name). A line at the margin after it is what the program printed next (an atexit handler's `cleanup: released lock
+    of job kbcebq`, make's `*** Error 1`): taken in, a random word there made a stable failure look flaky. A traceback
+    that follows Python's chain line (`The above exception was the direct cause...`) goes on the chain before it."""
     chains, linked, i = [], False, 0
     while i < len(lines):
         if lines[i].rstrip() != TRACEBACK:
@@ -225,7 +227,9 @@ def python_chain(lines):
         while i < len(lines) and lines[i][:1].isspace():  # frames, the source lines under them, ^^^ markers
             i += 1
         start = i
-        while i < len(lines) and lines[i].strip() and lines[i].rstrip() != TRACEBACK:
+        while i < len(lines) and lines[i].strip() and lines[i].rstrip() != TRACEBACK and (
+                i == start or lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
+                or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
             i += 1
         if linked and chains:
             chains[-1].insert(0, lines[start:i])

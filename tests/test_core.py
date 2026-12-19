@@ -535,6 +535,19 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(whittle.signature(JAVA_CAUSE.format(cause='ArithmeticException')),  # under a frame: still one
                          'RuntimeException: load failed in App.main (from ArithmeticException: x)')
 
+    def test_what_python_prints_after_its_message_is_not_part_of_it(self):
+        # an atexit handler printed `cleanup: released lock of job <6 random letters>` under the traceback, which ran
+        # on to the next blank line: a stable failure read as flaky, and whittle refused it
+        after = [whittle.signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job ' + job))
+                 for job in ('kbcebq', 'qwerty')] + [whittle.signature(PY_TRACE.format(said='ValueError: negative amount\n'
+                                                                                      'make: *** [Makefile:3: all] Error 1'))]
+        self.assertEqual(set(after), {'ValueError: negative amount in validate'})
+        pydantic = 'ValidationError: 1 validation error for Model\n{}\n  Input should be a valid integer\n'
+        self.assertNotEqual(whittle.signature(PY_TRACE.format(said=pydantic.format('price'))),  # a line heading
+                            whittle.signature(PY_TRACE.format(said=pydantic.format('count'))))  # indented ones goes on
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: bad rows:\nrow 3')),
+                         'ValueError: bad rows: row N in validate')  # after a colon too
+
     def test_a_long_run_of_blanks_takes_no_time(self):
         # `Name: x` then 130,000 spaces took 80 s per fingerprint, in whittle's own process, which no --timeout stops
         for text in ('log x ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError: a' + ' ' * 40000 + 'b\n'):

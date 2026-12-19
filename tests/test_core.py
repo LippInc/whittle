@@ -475,6 +475,41 @@ class FormatsTest(unittest.TestCase):
             self.assertEqual(whittle.mask(f'unexpected token {start}{payload}{end} in input'), 'unexpected token <str> in input')
             self.assertEqual(whittle.mask(f'expected {start}i32{end}'), f'expected {start}i32{end}')  # a short one stays
 
+    def test_other_languages_and_tools_keep_their_message(self):
+        # beyond the tester's cases: each pair is two bugs, and the second line of a pair names the first bug again
+        # with its paths, places and ids changed
+        pairs = [
+            ('    def test_x():\nE       mypkg.NegativeBalance: negative balance\n\ntests/t.py:5: NegativeBalance\n',
+             '    def test_x():\nE       mypkg.EmptyPayload: zero rows\n\ntests/t.py:5: EmptyPayload\n',
+             '    def test_x():\nE       mypkg.NegativeBalance: negative balance\n\ntests/t.py:9: NegativeBalance\n'),
+            ('PHP Fatal error:  Uncaught InvalidArgumentException: Negative qty in /app/x.php:5\nStack trace:\n#0 {main}\n',
+             'PHP Fatal error:  Uncaught InvalidArgumentException: Empty input in /app/x.php:3\nStack trace:\n#0 {main}\n',
+             'PHP Fatal error:  Uncaught InvalidArgumentException: Negative qty in /tmp/q/x.php:7\nStack trace:\n#0 {main}\n'),
+            ('Unhandled exception. System.InvalidOperationException: load failed\n ---> System.FormatException: bad\n'
+             '   at P.Parse() in C:\\a\\P.cs:line 3\n   --- End of inner exception stack trace ---\n   at P.Main()\n',
+             'Unhandled exception. System.InvalidOperationException: load failed\n ---> System.IO.IOException: gone\n'
+             '   at P.Read() in C:\\a\\P.cs:line 5\n   --- End of inner exception stack trace ---\n   at P.Main()\n',
+             'Unhandled exception. System.InvalidOperationException: load failed\n ---> System.FormatException: bad\n'
+             '   at P.Parse() in D:\\b\\P.cs:line 4\n   --- End of inner exception stack trace ---\n   at P.Main()\n'),
+            ('** (ArithmeticError) bad argument in arithmetic expression\n    x.exs:3: (file)\n',
+             '** (ArithmeticError) division by zero\n    x.exs:3: (file)\n',
+             '** (ArithmeticError) bad argument in arithmetic expression\n    x.exs:8: (file)\n'),
+            ('==1234==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000014\n==1234==ABORTING\n',
+             '==1234==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000\n==1234==ABORTING\n',
+             '==99==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x60200000ff14\n==99==ABORTING\n'),
+            ('fatal: helper failed rc=99\n', 'fatal: helper failed rc=2\n', 'fatal: helper failed rc=99\n'),
+            ('Error: upstream failed req_8f3a2b1c9d\n', 'Error: upstream refused\n', 'Error: upstream failed req_1a2b3c4d5e\n'),
+            ('repro.c:3:5: Fehler: interner Compilerfehler\n1 Fehler generiert.\n',
+             'repro.c:1:1: Fehler: erwartete Deklaration\n1 Fehler generiert.\n',
+             'repro.c:9:2: Fehler: interner Compilerfehler\n1 Fehler generiert.\n'),
+            ('panic: runtime error: index out of range [5] with length 3\n\ngoroutine 1 [running]:\nmain.main()\n',
+             'panic: open data.txt: no such file or directory\n\ngoroutine 1 [running]:\nmain.main()\n',
+             'panic: runtime error: index out of range [7] with length 2\n\ngoroutine 1 [running]:\nmain.main()\n'),
+        ]
+        for one, other, again in pairs:
+            self.assertNotEqual(whittle.signature(one), whittle.signature(other), one)
+            self.assertEqual(whittle.signature(one), whittle.signature(again), one)
+
     def test_output_in_the_windows_code_page_is_read(self):
         # Python on Windows writes to a pipe in cp1252: ‘ arrived as byte 0x91, U+FFFD in UTF-8, and no longer paired
         self.assertEqual(whittle.decoded('\u2018caf\u00e9\u2019'.encode()), '\u2018caf\u00e9\u2019')

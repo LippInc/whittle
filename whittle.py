@@ -49,13 +49,16 @@ else:
 
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
-SAID = re.compile(rf'^(?:E\s+)?(?:\w+\.)*({NAME}): (.+?)\s*$', re.M)  # "Name: message"; pytest starts it with "E"
+SAID = re.compile(rf'(?:^E\s+(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))(?:: |\) )(?P<said>.+?)\s*$',
+                  re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`), Elixir's `(Name) message`, and in pytest's
+#                          `E   pkg.Name: message` lines a name of any form
 NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name
 #   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-STACK_LINE = re.compile(r'\s+(?:at \S.*[(:]|from \S+:\d+:in |\.\.\. )')  # a frame printed under its error (JavaScript,
-#   Java, C#, Ruby), or frames left out: Java's `... 3 more`, Node's `... 5 lines matching cause stack trace ...`
+STACK_LINE = re.compile(r'\s+(?:at \S.*[(:]|from \S+:\d+:in |\.\.\. |--- )')  # a frame printed under its error
+#   (JavaScript, Java, C#, Ruby), or a line between frames: Java's `... 3 more`, Node's `... 5 lines matching cause
+#   stack trace ...`, C#'s `--- End of inner exception stack trace ---`
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
@@ -68,6 +71,7 @@ DIAGNOSTIC = re.compile(
     r'^(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):\s+(\S.*?)\s*$',
     re.M,
 )  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`) and rustc (`error[E0308]: msg`); plain `error:` is not
+LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
 GUTTER = re.compile(r'\s*\|[\s^~-]*')  # the marker line under that (`   |   ^^^^ expected i32`): the label after it stays
 COLOUR = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')  # terminal colours, titles, links
@@ -88,13 +92,14 @@ DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a
 QUOTED = re.compile(r"\B(?:'[^'\n]*'|\"[^\"\n]*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")  # straight
 #   quotes: one next to a letter (can't) starts no value; curly quotes, guillemets and backticks pair as they are
 KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: [^\W\d][\w.-]*)*')  # a key or short phrase kept in the fingerprint
-STATUS = re.compile(r'\b(?:exit status|exit code|status|code|errno|signal)\s*[=:]?\s*-?\d+', re.I)  # `exit status 99`
+STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
+                    re.I)  # `exit status 99`
 #   names a failure (a crash, not a usage error) where other numbers are sizes, counts or places: it is kept
 KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
-    (r'\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\b', 'N'),  # an id or hash without 0x (`d4c3cd8c91a0`, a git
+    (r'(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),  # an id or hash without 0x (`d4c3cd8c91a0`, a git
     #   commit): seven or more hex digits, a letter and a digit among them. N, as a random one of digits alone reads
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
 ]
@@ -182,7 +187,7 @@ def failure(text):
     if chain:
         said, causes = chain[0], chain[1:]
     else:
-        said, causes = [f'{name}: {message}' for name, message in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:], []
+        said, causes = [f"{m['any'] or m['usual']}: {m['said']}" for m in list(SAID.finditer(text))[-1:]] or EXCEPTION.findall(text)[-1:], []
     if said or frames or tests:
         return said, causes, frames, tests, 'exception'
     for i, line in enumerate(lines):
@@ -254,20 +259,29 @@ def notes(lines):
 
 
 def error_lines(lines):
-    """For output with no exception and no compiler diagnostic: the last error-looking line that is not a count of
-    errors (a linter's `✖ 1 problem (1 error, 0 warnings)` read the same for every problem), with the lines that go
-    on with its message: more deeply indented ones, or the rest of its paragraph when it ends in a colon (Rust's
-    `thread 'main' panicked at src/main.rs:2:5:` and its message under it). With none, the last line."""
+    """For output with no exception and no compiler diagnostic: the last error-looking line that says more than that,
+    not a count of errors (a linter's `✖ 1 problem (1 error, 0 warnings)` read the same for every problem) nor the
+    word alone (ASan's `==1234==ABORTING` under its report), with the lines that go on with its message: more deeply
+    indented ones, or the rest of its paragraph when it ends in a colon (Rust's `thread 'main' panicked at
+    src/main.rs:2:5:` and its message under it). With no error-looking line, the first `file:line: kind: message`
+    (a compiler in another language: `repro.c:3:5: Fehler: ...`), else the last line."""
     lines = [line.rstrip() for line in lines]
     written = [i for i, line in enumerate(lines) if line.strip()]
     if not written:
         return ['(no output)']
     erring = [i for i in written if ERRORISH.search(mask(lines[i]))]
-    at = next((i for i in reversed(erring) if not SUMMARY.search(lines[i])), erring[-1] if erring else written[-1])
+    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(mask(lines[i]))]
+    located = [i for i in written if LOCATED.match(lines[i])][:1]
+    at = (telling or erring or located or written)[-1]
     end = at + 1
     while end < len(lines) and lines[end].strip() and (lines[at].endswith(':') or indent(lines[end]) > indent(lines[at])):
         end += 1
     return lines[at:end]
+
+
+def bare(line):
+    """Does an error-looking line say only that (`==N==ABORTING`, `FAILED`): no word of three letters or more besides?"""
+    return all(ERRORISH.search(word) for word in re.findall(r'[^\W\d_]{3,}', line))
 
 
 def named(statement):

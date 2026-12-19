@@ -21,7 +21,8 @@ def search_cap(runner):
     caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # its own: checking
     if args.max_runs:
         mode = getattr(args, 'mode', None)
-        caps.append(args.max_runs - CHECKS.get(mode, 0) * getattr(args, 'runs', 0) - PROBES.get(mode, 0))
+        reserved = CHECKS.get(mode, 0) * getattr(args, 'runs', 0) + PROBES.get(mode, 0)
+        caps.append(args.max_runs - reserved)
     return min(caps, default=None)
 
 

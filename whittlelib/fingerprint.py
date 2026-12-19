@@ -31,7 +31,8 @@ MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')
 # where `Received: 10000` was verified for tester B t06)
 ASSERTED = re.compile(r'\s*(?:Expected|Received|Actual)(?: value)?:\s')
 # a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's,
-# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no failure
+# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no
+# failure
 WARNING = re.compile(r'(?:\S+:\d+(?::\d+)?:\s*)?(?:warning\b|\w*Warning:)', re.I)
 # a word's plural -s: `1 error` and `3 errors` are one line
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
@@ -90,8 +91,8 @@ class Lines:
                 continue
             warned = bool(WARNING.match(line)) or warned and not line[:1].strip() \
                 or warned and bool(SOURCE_LINE.match(line))  # its lines go on indented
-            if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or SUMMARY.search(plain) \
-                    or MARKS.fullmatch(line) and marks_input:
+            if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) \
+                    or SUMMARY.search(plain) or MARKS.fullmatch(line) and marks_input:
                 continue
             key = self.key(plain, keep)
             marks_input = '<in>' in key

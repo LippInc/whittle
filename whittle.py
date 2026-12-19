@@ -2344,11 +2344,12 @@ def shrink(args, runner):
             break
 
         def run_saved(saved_path):
-            res = runner.run(os.path.abspath(saved_path))
-            with contextlib.suppress(OSError):
-                if saved_path.read_bytes() != data:
-                    write_file(saved_path, data)
-            return res
+            """The saved answer under its own name, and inside its own `.whittled` folder once it keeps the original
+            name (a tool may care: javac, rustc), in a run folder like every other run's: never in the user's folder,
+            where what a run makes beside it would stay and reach the next run."""
+            relative = f'{saved_path.parent.name}/{saved_path.name}' if kept_name else saved_path.name
+            folder = stage(runner, {relative: data})
+            return runner.run(os.path.join(folder, *relative.split('/')))
 
         ended = [fp for fp, _ in runner.repeat(run_saved, out)]
         if sum(same_in_full(target, fp) for fp in ended) == args.runs:

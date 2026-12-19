@@ -1413,6 +1413,8 @@ class DiffTest(CliTest):
         code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BAD')
+        # the check of the saved answer runs in a run folder too: nothing a run makes lands in the user's folder
+        self.assertEqual(sorted(os.listdir(self.dir)), ['bak.py', 'in.txt', 'in.whittled.txt'], out)
 
     @unittest.skipIf(os.name == 'nt', 'Windows does not keep a program out of a read-only folder')
     def test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back(self):

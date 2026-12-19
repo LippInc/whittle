@@ -82,6 +82,7 @@ WRAPPER = re.compile(
     r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit',
     re.I,
 )  # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c, `failed to ...`)
+PERL_AT = re.compile(r' at \S+ line \d+[.,]')  # perl's place after its message: an error, whatever its words
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
@@ -535,7 +536,9 @@ def error_lines(lines):
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
-    real = [i for i in telling if not WRAPPER.search(lines[i])]  # a driver's line over the error is not it
+    real = [i for i in telling if not WRAPPER.search(lines[i])]  # a driver's line over the errors is none: the
+    if len(real) < len(telling):  # first of them is the error (perl -c: `Global symbol ... at x.pl line 21.`)
+        real = sorted(real + [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])])[:1]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (real or telling or erring or located or written)[-1]
     kind = 'line' if (telling or located) else 'summary' if erring else 'last'

@@ -1257,8 +1257,11 @@ class Round4FormatsTest(unittest.TestCase):
     def test_a_drivers_line_over_the_error_is_not_the_error(self):
         # round 5, class 4: perl -c's `had compilation errors` (tester A t12), make's `*** [..] Error 1` (A t13),
         # a script's own `ERROR: Failed to ...` (tester B t05, cmd.exe) were taken for the error
-        perl = 'syntax error at /x/in.pl line 26, near "@samples"\n/x/in.pl had compilation errors.\n'
-        self.assertEqual(signature(perl), 'syntax error at <path> line N, near <str>')
+        perl = ('Global symbol "$total" requires explicit package name (did you forget to declare "my $total"?) at '
+                '/x/in.pl line 21.\nsyntax error at /x/in.pl line 26, near "@samples"\n/x/in.pl had compilation errors.\n')
+        self.assertTrue(signature(perl).startswith('Global symbol <str> requires'), signature(perl))  # the first
+        code = 'my $total; @samples'  # the input names both: only the copy it held tells them apart
+        self.assertFalse(whole_alike(strict(perl, code), strict(perl.replace('$total', '@samples'), code)))
         make = ('cc1: fatal error: missing.c: No such file or directory\ncompilation terminated.\n'
                 'make: *** [in.mk:11: build] Error 1\n')
         self.assertIn('missing.c', signature(make))

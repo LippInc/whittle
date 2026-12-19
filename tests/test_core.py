@@ -253,6 +253,27 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(whittle.signature('ValueError: short\n'), 'ValueError: short')
         self.assertTrue(whittle.signature('error: ' + 'x' * 300).endswith('x' * 193 + '...'))
 
+    def test_a_chained_exception_names_its_cause(self):
+        # held-out attack: RuntimeError('wrapper') raised from a ValueError and from a KeyError read as one failure,
+        # so shrinking drifted from one cause to the other
+        def chain(cause, how='The above exception was the direct cause of the following exception:'):
+            return ('Traceback (most recent call last):\n  File "p.py", line 3, in <module>\n    parse()\n'
+                    f'{cause}\n\n{how}\n\nTraceback (most recent call last):\n  File "p.py", line 5, in <module>\n'
+                    "    raise RuntimeError('wrapper') from e\nRuntimeError: wrapper\n")
+        one = whittle.signature(chain('ValueError: inner A'))
+        self.assertEqual(one, 'RuntimeError: wrapper in <module> (from ValueError: inner A)')
+        self.assertNotEqual(one, whittle.signature(chain("KeyError: 'inner'")))
+        self.assertEqual(whittle.signature(chain('ValueError', 'During handling of the above exception, another '
+                                                 'exception occurred:')), 'RuntimeError: wrapper in <module> (from ValueError)')
+        self.assertEqual(whittle.signature(chain('ValueError: inner A').replace('The above', 'Above')),
+                         'RuntimeError: wrapper in <module>')  # no chain line, no cause
+
+    def test_colour_codes_are_not_part_of_it(self):
+        # held-out attack: a program that colours its error printed the target as `mValueError: bug alpham`
+        self.assertEqual(whittle.signature('\x1b[31mValueError: bug alpha\x1b[0m\n'), 'ValueError: bug alpha')
+        self.assertEqual(whittle.signature('\x1b[1;31merror:\x1b[0m cannot open \x1b]8;;file:///a\x07a\x1b]8;;\x07\n'),
+                         'error: cannot open a')
+
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')

@@ -52,6 +52,9 @@ PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the 
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
+CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
+                     r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
+COLOUR = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')  # terminal colours, titles, links
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
 MAX_RUNS = 100_000  # --runs: a check of a rare flake needs many, but not without end
 MAX_JOBS = 256  # -j: each run at once is a process and a candidate held in memory; 1e5 would swamp the machine
@@ -102,10 +105,16 @@ def signature(text):
     function is printed (pytest's tracebacks): there "TypeError" alone let a diff drift from the real check to
     `__init__() takes 1 positional argument` (measured on pytest #15412). Programs that print none of these get
     their last error-looking line instead, masked, so a path or a number in it cannot split one failure in two.
+    An exception raised from another one names that first one too (`RuntimeError: wrapper` from a ValueError and from
+    a KeyError are two bugs), and terminal colour codes are dropped first.
     """
+    text = COLOUR.sub('', text)
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
     kind = [f'{name}: {cut(mask(said), 120)}' for name, said in SAID.findall(text)[-1:]] or EXCEPTION.findall(text)[-1:]
-    parts = kind + ['in ' + f for f in frames] + sorted(set(FAILED_TEST.findall(text)))
+    chained = CHAINED.search(text)  # the chain's first exception is the last one printed before the chain's first link
+    before = text[:chained.start()] if chained else ''
+    cause = [f'{name}: {cut(mask(said), 120)}' for name, said in SAID.findall(before)[-1:]] or EXCEPTION.findall(before)[-1:]
+    parts = kind + ['in ' + f for f in frames] + [f'(from {c})' for c in cause] + sorted(set(FAILED_TEST.findall(text)))
     if parts:
         return ' '.join(parts)
     lines = [line.strip() for line in mask(text).splitlines() if line.strip()] or ['(no output)']
@@ -293,7 +302,7 @@ class Runner:
         self.pool.shutdown()  # quick: every run it waits for is dead, every search looks at `closing` every 0.2 s
         if self.matcher:
             self.matcher.terminate()  # and with it a search that would never end
-        shutil.rmtree(self.temp, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
+        rmtree(self.temp)
 
 
 QUIET = None  # in the helper process: where faulthandler writes (nowhere)
@@ -322,6 +331,33 @@ def writable_then_retry(func, path, _):
     with contextlib.suppress(OSError):
         os.chmod(path, stat.S_IWRITE)
         func(path)
+
+
+def rmtree(folder):
+    """Delete a folder and all it holds, read-only files too; a link in it goes, never what it points to."""
+    shutil.rmtree(folder, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
+
+
+def clear(folder, path):
+    """Make room under `folder` for a file at `path`, whatever a run left there: a file, a folder (a run can turn a
+    file into one), a link (never followed: a run can point it anywhere), or a file or link where a folder on the way
+    belongs. Without this a run that swapped a file and a folder stopped whittle, and whittle wrote through a link."""
+    at, parts = folder, os.path.relpath(path, folder).split(os.sep)
+    for depth, part in enumerate(parts, 1):
+        at = os.path.join(at, part)
+        try:
+            info = os.lstat(at)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        if depth == len(parts) or not stat.S_ISDIR(info.st_mode) or linked(at):
+            if stat.S_ISDIR(info.st_mode) and not linked(at):
+                rmtree(at)
+            else:
+                try:
+                    os.remove(at)  # on Windows this removes a link to a folder too, not what it points to
+                except PermissionError:  # a run made it read-only, which Windows will not delete as it is
+                    writable_then_retry(os.remove, at, None)
+            return
 
 
 def ddmin(units, fails, runner, on_better):
@@ -458,7 +494,8 @@ def stage(runner, files, seed=None):
     Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
     test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
     A file counts as changed when its modification time or its size is not what it was right after whittle wrote it
-    (as make decides, plus the size for clocks too coarse to tell two writes apart): checking 629 files of pytest
+    (as make decides, plus the size for clocks too coarse to tell two writes apart), or on Linux and macOS its
+    change time (a run that writes the same size and sets the old modification time back): checking 629 files of pytest
     that way takes 0.02 s, writing them all before every run took 0.4 s. The stamps come from one walk of the
     folder, not a call per file (2,000 files on Windows: 2.5 ms instead of 20 ms). Files a run creates do stay.
     Every file is closed before the run starts (Windows will not let a program open a file still open for writing).
@@ -470,12 +507,7 @@ def stage(runner, files, seed=None):
     changed = [(path, data) for path, data in {**(seed or {}), **files}.items() if staged.get(path) != (data, stamps.get(path))]
     for path, data in sorted(changed, key=lambda item: item[1] is not None):  # deletions first: GOOD's file conf
         target = os.path.join(folder, *path.split('/'))                         # must go before BAD's conf/ can come
-        try:
-            os.remove(target)
-        except FileNotFoundError:
-            pass
-        except PermissionError:  # a run made it read-only, which Windows will not delete as it is
-            writable_then_retry(os.remove, target, None)
+        clear(folder, target)
         if data is None:
             parent = os.path.dirname(target)
             with contextlib.suppress(OSError):  # a folder left empty goes too, as git keeps none; stops at one in use
@@ -494,7 +526,8 @@ def stage(runner, files, seed=None):
 
 
 def file_stamps(folder):
-    """{relative path: (modification time in ns, size)} of every file under `folder`, from one walk of its folders."""
+    """{relative path: (modification time in ns, size)} of every file under `folder`, from one walk of its folders.
+    A link to a folder (a junction too, which Python does not call a link) is not entered: a run may have made it."""
     stamps = {}
     pending = ['']
     while pending:
@@ -502,10 +535,11 @@ def file_stamps(folder):
         with os.scandir(os.path.join(folder, relative)) as entries:
             for entry in entries:
                 if entry.is_dir(follow_symlinks=False):
-                    pending.append(relative + entry.name + '/')
-                else:
+                    if not linked(entry.path):
+                        pending.append(relative + entry.name + '/')
+                else:  # st_ctime: on Linux and macOS the last change, which no program can set back (Windows: creation)
                     info = entry.stat(follow_symlinks=False)
-                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size
+                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size, info.st_ctime_ns
     return stamps
 
 
@@ -587,15 +621,17 @@ def shrink(args, runner):
 
     def tokens(kept):
         """Every run of letters, of digits or of spaces, and every other byte, is a unit (so `line_137421_BOOM_xx`
-        can shrink to `BOOM`; as one word it could only go whole). A run longer than 64 is cut into pieces of 64."""
+        can shrink to `BOOM`; as one word it could only go whole). A run of letters or digits longer than 64 is cut into
+        pieces of 64 (a run of blanks is not: on 100 KB of them that made no difference)."""
         return each(re.findall(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]', glue(kept)))
 
     def letters(kept):
-        """The last round: a run of more than 16 letters or digits left (`aaa...BOOM...bbb`, a word the token round
-        could only keep whole) is split into its bytes, so a culprit inside it shrinks to itself. Other tokens stay
-        units. With no such run left the round has nothing to remove and runs nothing."""
+        """The last round: a run of more than 16 letters, digits or blanks left (`aaa...BOOM...bbb`, a word the token
+        round could only keep whole; a tab inside 100 KB of spaces) is split into its bytes, so a culprit inside it
+        shrinks to itself. Other tokens stay units. With no such run left the round has nothing to remove and runs
+        nothing."""
         units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', glue(kept))
-        long = [len(unit) > 16 and unit.isalnum() for unit in units]
+        long = [len(unit) > 16 and (unit.isalnum() or unit.isspace()) for unit in units]
         if not any(long):
             return [(units, False)]
         return [([piece], True) for unit, split in zip(units, long)
@@ -631,16 +667,17 @@ def shrink(args, runner):
             kept = reduce(runner, [each], kept, fails_bare, save_bare)
         data = b''.join(kept)
     out.write_bytes(data)
+    searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{len(runner.runs)} runs; saved to {out}{replaced}\n'
+          f'{searched} runs; saved to {out}{replaced}\n'
           + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
              '(`whittle check` shows how often) or depends on something outside the input'))
     if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + slow(runner, target))
     if len(data) <= 400:
-        print('---\n' + data.decode('utf-8', 'replace'))
+        print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
     return 0 if confirmed == args.runs else 1
 
 
@@ -660,6 +697,24 @@ def load(spec, name=None):
             contents = readers.map(pathlib.Path.read_bytes, paths)
             return {p.relative_to(spec).as_posix(): data for p, data in zip(paths, contents)}
     return revision(spec)
+
+
+def same_kind(good, bad):
+    """Refuse a file against a tree (folder or revision), and a file or folder named like a git revision when the other
+    side is a revision: `diff main~1 main` with a file `main` here read BAD as that file and ran the command in the
+    user's own folder."""
+    kinds = ['a file' if os.path.isfile(spec) else 'a folder' if os.path.isdir(spec) else 'a git revision'
+             for spec in (good, bad)]
+    if kinds[0] == kinds[1]:
+        return
+    for spec, kind in zip((good, bad), kinds):  # one side is a revision only if git is here: load() read it with git
+        if 'a git revision' in kinds and kind != 'a git revision' and not spec.startswith('-') and subprocess.run(
+                ['git', 'rev-parse', '--verify', '--quiet', spec + '^{tree}'], capture_output=True).returncode == 0:
+            raise SystemExit(f'whittle: {spec} is {kind} here and also a git revision; whittle reads it as the {kind[2:]}: '
+                             'rename that, or name the revision another way (its commit id, refs/heads/...)')
+    if 'a file' in kinds:
+        raise SystemExit(f'whittle: GOOD is {kinds[0]} and BAD is {kinds[1]}; diff compares two files, or two trees '
+                         '(folders or git revisions)')
 
 
 def git(spec, *args, data=None):
@@ -1002,6 +1057,7 @@ def diff(args, runner):
         single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
         good = load(args.inputs[0], single)
         bad = load(args.inputs[1])
+        same_kind(*args.inputs[:2])
         if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, len(good)))):
             print(f'{len(good):,} files in GOOD: {args.jobs} runs at a time, as each needs its own copy of the tree')
         slots, groups = plan(good, bad)

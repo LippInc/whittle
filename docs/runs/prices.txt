@@ -1,7 +1,7 @@
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
 target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (the same in 3/3 runs)
-56,555 bytes -> 24 bytes (0.0424 %) in 379 runs; saved to tests\fixtures\prices.whittled.json
+56,555 bytes -> 24 bytes (0.0424 %) in 376 runs; saved to tests\fixtures\prices.whittled.json
 verified: fails as the target in 3/3 runs
 ---
 {"items":[{"price":""}]}
-[15.0 s, exit 0]
+[14.5 s, exit 0]

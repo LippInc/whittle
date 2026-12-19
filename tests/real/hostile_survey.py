@@ -1040,8 +1040,10 @@ def main(argv=None):
     for case in selected:
         res = run_case(case, args.timeout)
         results.append(res)
+        # control characters printed as \xNN: two raw NUL bytes made git (and GitHub) show the saved survey as binary
+        last = ''.join(c if c >= ' ' or c == '\t' else f'\\x{ord(c):02x}' for c in res['last_line'])
         print(f"{res['name']} | {res['category']} | exit {res['exit']} | {res['seconds']:.2f}s | "
-              f"{res['verdict']} | {res['last_line']}", flush=True)
+              f"{res['verdict']} | {last}", flush=True)
 
     counts = {v: sum(r['verdict'] == v for r in results) for v in ('SURVIVED', 'CRASHED', 'HUNG', 'WRONG', 'SKIPPED')}
     ran = len(results) - counts['SKIPPED']

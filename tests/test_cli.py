@@ -193,6 +193,13 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'w.whittled.txt')), b'BOOM')
 
+    def test_a_culprit_inside_a_long_run_of_blanks(self):
+        # held-out attack: 100 KB of spaces with one tab in the middle was one unit (blanks were never cut), kept whole
+        path = self.write('ws.txt', b' ' * 50_000 + b'\t' + b' ' * 50_000)
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', r'\t')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'ws.whittled.txt')), b'\t')
+
     def test_a_word_of_a_megabyte_is_cut_into_pieces_first(self):
         # split byte by byte at once it took 120 runs and 21 s; pieces of 64 first, 55 runs and 4 s (-j 4)
         path = self.write('m.txt', 'a' * 500_000 + 'BOOM' + 'b' * 500_000)
@@ -209,8 +216,8 @@ class ShrinkTest(CliTest):
 
     def test_an_error_on_stderr_survives_a_flood_on_stdout(self):
         # held-out attack: the error came first on stderr, then 72 KB of log on stdout; one merged 64 KB tail lost
-        # the error, and the shrink drifted to the easier bug (an empty file) with "verified". Here 120 KB of log
-        # come before it and after it: in one merged stream it would sit past both ends whittle reads.
+        # the error, and the shrink drifted to the easier bug (an empty file) with "verified". Here 108 KB of log
+        # (120 KB on Windows, \r\n) come before it and after it: in one merged stream it would sit past both ends whittle reads.
         script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
                                        'if "HEADER" not in d: said = "ValueError: missing header\\n"\n'
                                        'elif "BOOM" in d: said = "RuntimeError: real crash\\n"\n'
@@ -315,12 +322,33 @@ class ShrinkTest(CliTest):
             self.assertIn(needle, result)
         self.assertLessEqual(len(result), 12)
 
+    def test_the_answer_on_screen_keeps_its_line_ends(self):
+        # held-out attack: on Windows the answer `BAD1\r\nBAD2` came out on the screen as `BAD1\r\r\nBAD2`
+        path = self.write('crlf.txt', b'x\r\n' * 20 + b'BAD1\r\nBAD2' + b'\r\ny' * 20)
+        done = subprocess.run([PY, WHITTLE, 'shrink', path, '--', PY, fixture('contains.py'), '{}', r'BAD1\r\nBAD2'],
+                              capture_output=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(read(os.path.join(self.dir, 'crlf.whittled.txt')), b'BAD1\r\nBAD2')
+        self.assertTrue(done.stdout.endswith(f'---{os.linesep}BAD1{os.linesep}BAD2{os.linesep}'.encode()), done.stdout)
+
     def test_stdin_is_fed_when_there_is_no_placeholder(self):
         path = self.write('in.txt', 'a\nb\nneedle\nc\n')
         code, out = whittle('shrink', path, '--', PY, '-c',
                             'import sys\nif "needle" in sys.stdin.read(): raise SystemExit("found it")')
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'needle')
+
+    def test_the_run_count_is_what_found_the_answer_in_both_modes(self):
+        # held-out attack: diff printed "(10 runs)" after running 20, while shrink counted its check runs too; both
+        # now count the runs that found the answer, and the check's runs show as N/N on the verified line
+        counter = self.write('count.py', "import os, sys, uuid\nopen(os.path.join(sys.argv[2], uuid.uuid4().hex), "
+                             "'w').close()\nif b'BOOM' in open(sys.argv[1], 'rb').read():\n    raise ValueError('boom')\n")
+        for inputs, checks, said in (([self.write('in.txt', 'a\nb\nBOOM\nc\n')], 3, r'in (\d+) runs; saved'),
+                                     ([self.write('g.txt', 'a\n'), self.write('b.txt', 'a\nBOOM\nb\n')], 6, r'\((\d+) runs\):')):
+            runs = tempfile.mkdtemp(dir=self.dir)
+            code, out = whittle('shrink' if len(inputs) == 1 else 'diff', *inputs, '-j', '4', '--', PY, counter, '{}', runs)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(int(re.search(said, out)[1]) + checks, len(os.listdir(runs)), out)
 
     def test_max_runs_writes_the_best_so_far(self):
         path = self.write('prices.json', price_list(items=60))
@@ -439,6 +467,78 @@ class DiffTest(CliTest):
         self.assertIn('app.py: added', out)
         self.assertCleanExit(out)
 
+    def test_a_file_against_a_tree_is_refused(self):
+        # held-out attack: in a repository with a file named `main`, `diff main~1 main` read BAD as that file and ran
+        # the command in the user's own folder (as a diff of two files does); a folder against a file did the same
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(repo)
+
+        def git(*args):
+            subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *args], check=True,
+                           capture_output=True)
+        git('init', '-q', '-b', 'main')
+        for text in ('ok\n', 'ok\nBAD\n'):
+            self.write('repo/ok.txt', text)
+            git('add', '.')
+            git('commit', '-q', '-m', 'step')
+        touch = "open('TOUCHED', 'w').close(); assert 'BAD' not in open('ok.txt').read()"
+        code, out = whittle('diff', '-j', '1', 'HEAD~1', '.', '--', PY, '-c', touch, cwd=repo)  # a folder and a
+        self.assertEqual(code, 0, out)                                                       # revision: two trees
+        self.assertIn('ok.txt:2\n    + BAD', out)
+        self.write('repo/main', 'a file named like the branch\n')
+        code, out = whittle('diff', 'main~1', 'main', '--', PY, '-c', touch, cwd=repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn('whittle: main is a file here and also a git revision', out)
+        os.remove(os.path.join(repo, 'main'))
+        self.write('repo/main/a.txt', 'a folder named like the branch\n')
+        code, out = whittle('diff', 'main~1', 'main', '--', PY, '-c', touch, cwd=repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn('whittle: main is a folder here and also a git revision', out)
+        folder, file = os.path.dirname(self.write('gdir/ok.txt', 'ok\n')), self.write('bfile.txt', 'ok\nBAD\n')
+        for good, bad, said in ((folder, file, 'GOOD is a folder and BAD is a file'),
+                                (file, folder, 'GOOD is a file and BAD is a folder')):
+            code, out = whittle('diff', good, bad, '--', PY, '-c', touch, cwd=self.dir)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f'whittle: {said}; diff compares two files, or two trees (folders or git revisions)', out)
+        self.assertFalse(os.path.exists(os.path.join(repo, 'TOUCHED')) or os.path.exists(os.path.join(self.dir, 'TOUCHED')))
+        self.assertCleanExit(out)
+
+    def test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back(self):
+        # held-out attack: a run that turned keep.txt into a folder, the folder sub/ into a file, or made a folder where
+        # BAD adds a file, stopped whittle with "Permission denied" or "Cannot create a file when that file already
+        # exists"; and a run that turned sub/ into a link to a folder outside had whittle write sub/x.txt through it
+        outside = os.path.join(self.dir, 'outside')
+        os.makedirs(outside)
+        for side, app in (('good', 'ok\n'), ('bad', 'ok\nBAD\n')):
+            self.write(f'{side}/app.txt', app)
+            self.write(f'{side}/keep.txt', 'keep\n')
+            self.write(f'{side}/sub/x.txt', 'x\n')
+        self.write('bad/added.txt', 'new\n')
+        link = ("def link(to, name):\n    subprocess.run(['cmd', '/c', 'mklink', '/J', name, to], check=True, "
+                "capture_output=True)\n" if os.name == 'nt' else 'def link(to, name):\n    os.symlink(to, name)\n')
+        script = self.write('swap.py', (
+            'import os, shutil, subprocess, sys\n' + link +
+            "os.path.lexists('loop') or link(os.getcwd(), 'loop')  # a link back up: never walked into\n"
+            "assert open('keep.txt').read() == 'keep\\n' and open('sub/x.txt').read() == 'x\\n'\n"
+            "bad = 'BAD' in open('app.txt').read()\n"
+            "os.remove('keep.txt'); os.makedirs('keep.txt/inside')\n"
+            "try:\n    shutil.rmtree('sub')\n"
+            "except OSError:  # whittle left the link there\n    os.unlink('sub') if os.path.islink('sub') else os.rmdir('sub')\n"
+            f"if sys.argv[1] == 'file': open('sub', 'w').write('now a file')\n"
+            f"else: link({outside!r}, 'sub')\n"
+            "os.path.exists('added.txt') or os.makedirs('added.txt/d')\n"
+            "if bad: raise ValueError('bad')\n"))
+        for how in ('file', 'link'):
+            code, out = whittle('diff', '-j', '1', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'), '--',
+                                PY, script, how)
+            self.assertEqual(code, 0, out)
+            self.assertIn('app.txt:2\n    + BAD', out)
+            self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
+            self.assertEqual(os.listdir(outside), [], 'whittle wrote through a link a run made')
+        self.assertCleanExit(out)
+
     def test_a_revision_git_cannot_read_says_why(self):
         code, out = whittle('diff', 'v0.1', 'v0.2', '--', PY, '-c', 'pass', cwd=self.dir)  # not a repository
         self.assertEqual(code, 1, out)
@@ -509,6 +609,22 @@ class DiffTest(CliTest):
                'open("app.conf", "w").write(conf.replace("slow", "fast and then some"))\n'
                'os.utime("app.conf", ns=(before.st_atime_ns, before.st_mtime_ns))\n'
                'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
+        for side, conf in (('good', 'mode=slow\nlevel=1\n'), ('bad', 'mode=fast\nlevel=2\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/app.conf', conf)
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('+ mode=fast', out)
+
+    @unittest.skipIf(os.name == 'nt' and not os.environ.get('WHITTLE_TEST_CTIME'),
+                     'Windows keeps no change time that a program cannot set back (README, Limits)')
+    def test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time(self):
+        # held-out attack: the same size and the old modification time put back; Linux and macOS still move st_ctime
+        run = ('import os\nbefore = os.stat("app.conf")\nconf = open("app.conf", "rb").read()\n'
+               'open("app.conf", "wb").write(conf.replace(b"slow", b"fast"))  # bytes: the same size on Windows too\n'
+               'os.utime("app.conf", ns=(before.st_atime_ns, before.st_mtime_ns))\n'
+               'if b"mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
         for side, conf in (('good', 'mode=slow\nlevel=1\n'), ('bad', 'mode=fast\nlevel=2\n')):
             self.write(f'{side}/run.py', run)
             self.write(f'{side}/app.conf', conf)

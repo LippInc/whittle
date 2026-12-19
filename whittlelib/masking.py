@@ -13,6 +13,9 @@ STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|e
                     re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
 #                            sizes, counts or places: it is kept
 WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
+INPUT_WORD = re.compile(r'\w+')  # a word of the input, or of a quoted value looked up in it
+BRACKET = re.compile(r'[()\[\]{}]')  # in a quoted value it reads as code, not as a key
+REPR_ESCAPE = re.compile(r'\\([nrt\\\'"])')  # repr's escapes: \n \r \t \\ \' \"
 RUN_GAP = r'[^\w<>]*'  # what may stand between words copied from the input one after another, which are one copy
 KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
@@ -80,7 +83,7 @@ class Source:
 
     def __init__(self, text):
         self.text = text
-        self.words = frozenset(re.findall(r'\w+', text))
+        self.words = frozenset(INPUT_WORD.findall(text))
         self.searched = {}  # piece -> whether the input holds it
 
     def holds(self, piece, budget):
@@ -114,7 +117,7 @@ def is_missing_key(text, start, end, inner, key_error):
     if key_error and not text[end:].strip():
         prefix = before.strip()
         if not prefix or MISSING_KEY_ERROR.search(prefix.rstrip(':').strip()):
-            return not any(c.isspace() for c in inner) or (not re.search(r'[()\[\]{}]', inner) and len(inner.split()) <= 5)
+            return not any(c.isspace() for c in inner) or (not BRACKET.search(inner) and len(inner.split()) <= 5)
     return False
 
 
@@ -130,15 +133,15 @@ def mask(text, source=None, size=None, key_error=False):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
     A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
-    to 'šokk') or _, then letters, digits, _ . - — separated by single spaces: a key, a name, a type, a module): `KeyError: 'price'` and `KeyError: 'name'`
-    are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _
-    alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside
-    quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own
-    temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key or property name stays at any
-    length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''` or a prefix is another
-    failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by another path component
-    stays intact (masked as paths, `\\z` and `\\q` read the same). A status (`exit status 99`) keeps its number: a crash
-    and a usage error differ only there.
+    to 'šokk') or _, then letters, digits, _ . - — separated by single spaces: a key, a name, a type, a module):
+    `KeyError: 'price'` and `KeyError: 'name'` are two bugs, and shrinking drifted from the first to the second while
+    both read `KeyError: <str>`; letters and _ alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps
+    its digits too (masking digits inside quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift
+    to 'last name'), while Python's own temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key
+    or property name stays at any length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''`
+    or a prefix is another failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by
+    another path component stays intact (masked as paths, `\\z` and `\\q` read the same). A status (`exit status 99`)
+    keeps its number: a crash and a usage error differ only there.
 
     With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to
     `size` characters: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
@@ -226,11 +229,11 @@ def copies(text, slot, quoted, source, budget):
 
 def unescaped(value):
     """A quoted value with repr's escapes (\\n, \\') undone."""
-    return re.sub(r'\\([nrt\\\'"])', lambda m: {'n': '\n', 'r': '\r', 't': '\t'}.get(m[1], m[1]), value)
+    return REPR_ESCAPE.sub(lambda m: {'n': '\n', 'r': '\r', 't': '\t'}.get(m[1], m[1]), value)
 
 
 def copied(plain, source, budget):
     """Was this quoted text copied from the input? Word by word (a value cut short or joined anew), or, with no word
     in it, whole."""
-    words = re.findall(r'\w+', plain)
+    words = INPUT_WORD.findall(plain)
     return all(source.holds(word, budget) for word in words) if words else source.holds(plain, budget)

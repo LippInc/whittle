@@ -75,7 +75,8 @@ def linked(path):
     """Is this folder a link to another one (a symlink, or a junction on Windows)?"""
     info = os.lstat(path)
     tag = getattr(info, 'st_reparse_tag', 0)  # Windows only, as are the IO_REPARSE_TAG_* names: read them only then
-    return stat.S_ISLNK(info.st_mode) or bool(tag) and tag in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK)
+    return stat.S_ISLNK(info.st_mode) or (
+        bool(tag) and tag in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK))
 
 
 def ignores_case(folder):

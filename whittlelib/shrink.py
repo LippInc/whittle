@@ -16,6 +16,8 @@ from .checking import compared_by, hint, search_and_check, trust
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
+RUNS = re.compile(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]')  # runs of letters, of digits, of blanks; any other byte
+TOKENS = re.compile(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]')  # the same, letters and digits 64 at most
 
 
 def shrink(args, runner):
@@ -61,7 +63,7 @@ def shrink(args, runner):
             kept = shrink_by([lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))], kept, glue)
         data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
-            units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
+            units = RUNS.findall(data)
             kept = shrink_by([removals_the_tidy_changed], units, b''.join)
             if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
                 kept = shrink_by([each], kept, b''.join)
@@ -128,7 +130,7 @@ def tokens(data):
     """A round in which every run of letters, of digits or of spaces, and every other byte, is a unit (so
     `line_137421_BOOM_xx` can shrink to `BOOM`; as one word it could only go whole). A run of letters or digits longer
     than 64 is cut into pieces of 64 (a run of blanks is not: on 100 KB of them that made no difference)."""
-    return each(re.findall(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]', data))
+    return each(TOKENS.findall(data))
 
 
 def letters(data):
@@ -136,7 +138,7 @@ def letters(data):
     round could only keep whole; a tab inside 100 KB of spaces) is split into its bytes, so a culprit inside it
     shrinks to itself. Other tokens stay units. With no such run left the round has nothing to remove and runs
     nothing."""
-    units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
+    units = RUNS.findall(data)
     long = [len(unit) > 16 and (unit.isalnum() or unit.isspace()) for unit in units]
     if not any(long):
         return [(units, False)]

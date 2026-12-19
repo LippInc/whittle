@@ -180,14 +180,14 @@ class Runner:
         if self.args.any_failure:
             return Outcome('failure')
         how = f"{'exit' if code > 0 else 'signal'} {abs(code)}: "  # a negative code: the signal that ended it (POSIX)
-        found = failure(text, self.inputs)
-        outcome = Outcome(how + render(found))
+        parsed = failure(text, self.inputs)
+        outcome = Outcome(how + render(parsed))
         kind = 'exit code' if code > 0 else 'signal'
         outcome.basis = {'code': f'{kind} only', 'summary': f'{kind} and summary line only',
-                         'last': f'{kind} and last line only'}.get(found.form)
+                         'last': f'{kind} and last line only'}.get(parsed.form)
         if self.source is not None:
-            full = render_in_full(found, self.source)
-            outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(found)
+            full = render_in_full(parsed, self.source)
+            outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
         return outcome
 
     def matches(self, text):
@@ -224,7 +224,8 @@ class Runner:
                     self.waiting_said = True
                     sys.stderr.write(f'whittle: a run has gone on for {NOTICE} s and there is no --timeout, so '
                                      'whittle waits for it; if the command hangs, stop whittle (Ctrl-C) and give '
-                                     '--timeout SECONDS: a run that goes past it then counts as the failure "timeout"\n')
+                                     '--timeout SECONDS: a run that goes past it then counts as the failure '
+                                     '"timeout"\n')
                     sys.stderr.flush()
         except BaseException:  # Ctrl-C: what has not started yet never starts
             for future in futures:

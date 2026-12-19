@@ -14,7 +14,10 @@ READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files 
 #               68 s this way, as antivirus scans every file on its first read
 
 
-DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', *(f'{port}{n}' for port in ('COM', 'LPT') for n in range(1, 10))}
+DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$',
+           *(f'{port}{n}' for port in ('COM', 'LPT') for n in range(1, 10))}
+NOT_IN_NAMES = re.compile(r'[<>:"|?*\x00-\x1f]')  # characters Windows does not allow in a file name
+ENV_LINE = re.compile(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', re.M)  # `KEY=value` in a dump, `export ` or not
 
 
 def load(spec, name=None, skipped=None):
@@ -55,8 +58,9 @@ def same_kind(good, bad):
     for spec, kind in zip((good, bad), kinds):  # one side is a revision only if git is here: load() read it with git
         if 'a git revision' in kinds and kind != 'a git revision' and not spec.startswith('-') and subprocess.run(
                 ['git', 'rev-parse', '--verify', '--quiet', spec + '^{tree}'], capture_output=True).returncode == 0:
-            raise SystemExit(f'whittle: {spec} is {kind} here and also a git revision; whittle reads it as the {kind[2:]}: '
-                             'rename that, or name the revision another way (its commit id, refs/heads/...)')
+            raise SystemExit(f'whittle: {spec} is {kind} here and also a git revision; whittle reads it as the '
+                             f'{kind[2:]}: rename that, or name the revision another way (its commit id, '
+                             'refs/heads/...)')
     if 'a file' in kinds:
         raise SystemExit(f'whittle: GOOD is {kinds[0]} and BAD is {kinds[1]}; diff compares two files, or two trees '
                          '(folders or git revisions)')
@@ -133,7 +137,7 @@ def unwritable(name):
     for part in name.split('/'):
         if '\\' in part:
             return '\\ in it, which Windows reads as a folder'
-        if re.search(r'[<>:"|?*\x00-\x1f]', part):
+        if NOT_IN_NAMES.search(part):
             return 'a character Windows does not allow in a file name (: would name a hidden stream)'
         if part.endswith(('.', ' ')):
             return 'a dot or a space at its end, which Windows drops'
@@ -175,7 +179,7 @@ def read_env(path):
         pairs = [entry.split('=', 1) for entry in text.split('\0') if entry[:1] not in ('', '=') and '=' in entry]
     else:
         text = text.replace('\r\n', '\n').replace('\r', '\n')  # as read_text() reads lines
-        pairs = re.findall(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', text, re.M)
+        pairs = ENV_LINE.findall(text)
     for key, value in pairs:
         if '\0' in key + value:
             name = key.replace('\0', '\\0')

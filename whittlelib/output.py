@@ -82,6 +82,8 @@ RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
 
 
+ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
+LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
 RUNTIME_PATH = re.compile(  # a frame in a language's runtime, standard library or installed packages
     r'(?:^node:|^internal/|[/\\](?:node_modules|site-packages|dist-packages|lib[/\\]python[\d.]*|lib[/\\]ruby|gems)[/\\]'
@@ -127,7 +129,7 @@ class InputScope:
         path = file_path.strip()
         if not path or path.startswith('<') or path in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
             return True
-        is_abs = os.path.isabs(path) or bool(re.match(r'^[A-Za-z]:[\\/]|^/', path))
+        is_abs = os.path.isabs(path) or bool(ABSOLUTE.match(path))
         if self.relative_is_input and not is_abs:
             return True
         norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
@@ -228,7 +230,8 @@ def single_failure(text, inputs=None):
     chain = python_chain(lines) or stacked_chain(lines)
     if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
         messages = list(SAID.finditer(text))
-        first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
+        # those at a line's start: pytest's E line, not its summary's `FAILED x.py::t - Name: message`
+        first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\n']
         if messages:
             chain = [said_lines(text, lines, first, (first or messages)[-1])]
         else:
@@ -435,5 +438,6 @@ def error_lines(lines):
 
 
 def says_only_error(line):
-    """Does an error-looking line say only that (`==N==ABORTING`, `FAILED`): no word of three letters or more besides?"""
-    return all(ERRORISH.search(word) for word in re.findall(r'[^\W\d_]{3,}', line))
+    """Does an error-looking line say only that (`==N==ABORTING`, `FAILED`), with no other word of three letters or
+    more?"""
+    return all(ERRORISH.search(word) for word in LONG_WORD.findall(line))

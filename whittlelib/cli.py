@@ -104,8 +104,8 @@ def main(argv=None, as_program=False):
         except OSError as error:  # a missing or unwritable file, or a command that cannot start
             long = os.name == 'nt' and len(str(error.filename or '')) >= 260  # Windows then says it cannot find a path
             raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
-                f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long paths '
-                'are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
+                f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long '
+                'paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
         except KeyboardInterrupt:
             code = 130
     finally:

@@ -41,9 +41,10 @@ def windows_jobs():
     extended_limits, basic_accounting, exit_code = 9, 1, 1
 
     class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        _fields_ = [('times', ctypes.c_int64 * 2), ('LimitFlags', wintypes.DWORD), ('working_set', ctypes.c_size_t * 2),
-                    ('ActiveProcessLimit', wintypes.DWORD), ('Affinity', ctypes.c_size_t), ('classes', wintypes.DWORD * 2),
-                    ('io', ctypes.c_uint64 * 6), ('memory', ctypes.c_size_t * 4)]
+        _fields_ = [('times', ctypes.c_int64 * 2), ('LimitFlags', wintypes.DWORD),
+                    ('working_set', ctypes.c_size_t * 2), ('ActiveProcessLimit', wintypes.DWORD),
+                    ('Affinity', ctypes.c_size_t), ('classes', wintypes.DWORD * 2), ('io', ctypes.c_uint64 * 6),
+                    ('memory', ctypes.c_size_t * 4)]
 
     class Counts(ctypes.Structure):  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
         _fields_ = [('times', ctypes.c_int64 * 4), ('faults', wintypes.DWORD), ('TotalProcesses', wintypes.DWORD),

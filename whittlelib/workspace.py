@@ -44,15 +44,16 @@ class Workspace:
         test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
         A file counts as changed when its modification time, size or mode is not what it was right after whittle wrote
         it (as make decides, plus the size for clocks too coarse to tell two writes apart and the mode for a read-only
-        mark), or on Linux and macOS its change time (a run that writes the same size and sets the old modification time
-        back). A file whose times are as late as the latest whittle wrote may have been rewritten within the same tick of
-        the clock (about 4 ms on Linux: a fast program rewrote one in place, 6 runs in 15 saw it), so its bytes are
-        compared, as git does for a racily clean file. Checking 629 files of pytest by stamp takes 0.02 s, writing them
-        all before every run took 0.4 s; the stamps come from one walk of the folder (2,000 files on Windows: 2.5 ms).
-        What a run made goes before the next one: new files and links, new folders, and the mode of a folder it changed
-        (chmod 555): a run that left a read-only out.log made the next one fail to append, another failure. Where that
-        cannot be done (a folder it made unreadable), the thread takes a new folder and the old one goes at the end.
-        Every file is closed before the run starts (Windows will not let a program open a file still open for writing).
+        mark), or on Linux and macOS its change time (a run that writes the same size and sets the old modification
+        time back). A file whose times are as late as the latest whittle wrote may have been rewritten within the same
+        tick of the clock (about 4 ms on Linux: a fast program rewrote one in place, 6 runs in 15 saw it), so its bytes
+        are compared, as git does for a racily clean file. Checking 629 files of pytest by stamp takes 0.02 s, writing
+        them all before every run took 0.4 s; the stamps come from one walk of the folder (2,000 files on Windows: 2.5
+        ms). What a run made goes before the next one: new files and links, new folders, and the mode of a folder it
+        changed (chmod 555): a run that left a read-only out.log made the next one fail to append, another failure.
+        Where that cannot be done (a folder it made unreadable), the thread takes a new folder and the old one goes at
+        the end. Every file is closed before the run starts (Windows will not let a program open a file still open for
+        writing).
         """
         wanted = {**(seed or {}), **files}
         ident = threading.get_ident()

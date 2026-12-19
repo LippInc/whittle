@@ -78,16 +78,17 @@ def signature(text, inputs=None):
     a message counts (a validator's `failed:` with the reason on the next line drifted to another reason). With no
     exception, a compiler-style diagnostic (`file:line[:col]: [fatal ]error: msg`, or rustc's `error[E0308]: msg`, or
     plain `error:`) takes its first match without the location, since compilers print the real error first and a
-    summary (`1 error generated.`) last, plus the notes under it. Other programs get their last error-looking line that is not
-    a count instead, masked, so a path or a number in it cannot split one failure in two. An exception raised from
-    another one names that first one too (`RuntimeError: wrapper` from a ValueError and from a KeyError are two bugs).
+    summary (`1 error generated.`) last, plus the notes under it. Other programs get their last error-looking line
+    that is not a count instead, masked, so a path or a number in it cannot split one failure in two. An exception
+    raised from another one names that first one too (`RuntimeError: wrapper` from a ValueError and from a KeyError
+    are two bugs).
     """
     return render(failure(text, inputs))
 
 
-def render(found):
-    """signature() from what failure() found."""
-    said, causes, frames, tests, form = found
+def render(parsed):
+    """signature() from what failure() read (`parsed`, a Failure)."""
+    said, causes, frames, tests, form = parsed
     if form == 'tests':
         return cut(' | '.join(f'{name}: {render(sub)}' if sub else name for name, sub in said), 600)
     if form == 'diagnostic':
@@ -115,9 +116,9 @@ def prepared(text):
     return Source(text)
 
 
-def render_in_full(found, source):
-    """strict() from what failure() found, with `source` a Source."""
-    said, causes, frames, tests, form = found
+def render_in_full(parsed, source):
+    """strict() from what failure() read (`parsed`), with `source` a Source."""
+    said, causes, frames, tests, form = parsed
     echoes = []
 
     def masked_in_full(statement):
@@ -148,10 +149,10 @@ def render_in_full(found, source):
                           + [f'(from {masked_in_full(cause)})' for cause in causes] + tests), echoes)
 
 
-def as_printed(found):
-    """What failure() found as the program printed it, on one line, cut to 300 characters: for a person comparing two
-    errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
-    said, causes, frames, tests, form = found
+def as_printed(parsed):
+    """What failure() read (`parsed`) as the program printed it, on one line, cut to 300 characters: for a person
+    comparing two errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
+    said, causes, frames, tests, form = parsed
     if form == 'tests':
         return cut(' | '.join(f'{name}: {as_printed(sub)}' if sub else name for name, sub in said), 300)
 

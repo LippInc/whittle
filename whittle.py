@@ -1125,8 +1125,8 @@ def walk(folder):
 def linked(path):
     """Is this folder a link to another one (a symlink, or a junction on Windows)?"""
     info = os.lstat(path)
-    junction = getattr(info, 'st_reparse_tag', 0) in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK)
-    return stat.S_ISLNK(info.st_mode) or junction
+    tag = getattr(info, 'st_reparse_tag', 0)  # Windows only, as are the IO_REPARSE_TAG_* names: read them only then
+    return stat.S_ISLNK(info.st_mode) or bool(tag) and tag in (stat.IO_REPARSE_TAG_MOUNT_POINT, stat.IO_REPARSE_TAG_SYMLINK)
 
 
 DEVICES = {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', *(f'{port}{n}' for port in ('COM', 'LPT') for n in range(1, 10))}

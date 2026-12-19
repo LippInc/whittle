@@ -900,7 +900,8 @@ class InputTest(unittest.TestCase):
                     f.write(text)
 
                 def deny_answer(file, mode='r', *args, **kwargs):
-                    if os.fspath(file) == answer and ('w' in mode or '+' in mode):
+                    # tempfile opens by descriptor (an int) through the same open on Python 3.9
+                    if not isinstance(file, int) and os.fspath(file) == answer and ('w' in mode or '+' in mode):
                         raise PermissionError(13, 'Permission denied', os.fspath(file))
                     return real_open(file, mode, *args, **kwargs)
                 out, err = io.StringIO(), io.StringIO()
@@ -951,6 +952,18 @@ class InputTest(unittest.TestCase):
                 with open(os.path.join(folder, path), 'wb') as f:
                     f.write(path.encode())
             self.assertEqual(whittle.load(folder), {'b.txt': b'b.txt', 'src/a.py': b'src/a.py'})
+
+    def test_a_folder_walk_needs_no_windows_only_names(self):
+        # the stat module has IO_REPARSE_TAG_* (junctions) on Windows only: reading them for every folder crashed each
+        # folder walk on Linux and macOS, unseen by the Windows runs; here they are hidden on any system
+        import stat
+        no_tags = SimpleNamespace(**{name: getattr(stat, name) for name in dir(stat)
+                                     if not name.startswith(('__', 'IO_REPARSE_TAG_'))})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(whittle, 'stat', no_tags):
+            os.makedirs(os.path.join(folder, 'src'))
+            with open(os.path.join(folder, 'src', 'a.py'), 'wb') as f:
+                f.write(b'x')
+            self.assertEqual(whittle.load(folder), {'src/a.py': b'x'})
 
 
 class LargeTreeTest(unittest.TestCase):

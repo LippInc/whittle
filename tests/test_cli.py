@@ -1519,7 +1519,8 @@ class DiffTest(CliTest):
             code, out = whittle('shrink', data, '--max-runs', str(cap), '-j', '4', '--', PY, tool, '{}', runs)
             self.assertCleanExit(out)
             self.assertLessEqual(len(os.listdir(runs)), cap, out)
-        self.assertIn('(kept original name)', out)  # with room for it, the answer is still checked under its name
+            # with room kept for it, the answer is still checked under its name
+            self.assertIn('(kept original name)', out)
 
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))

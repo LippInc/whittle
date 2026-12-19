@@ -57,10 +57,13 @@ class Lines:
 
     def __init__(self, texts, source, inputs):
         self.source, self.inputs = source, inputs
-        names = sorted({name for name in getattr(inputs, 'names', ()) if name}, key=len,
-                       reverse=True)
-        self.names = names and re.compile(
-            '|'.join(rf'(?<![\w.-]){re.escape(name)}(?![\w.-])' for name in names), re.I)
+        names = {name for name in getattr(inputs, 'names', ()) if name}
+        # a name without its extension too, but not a folder's (`Orders.whittled\Orders.java`):
+        # pylint's `Module billing_lint.whittled` (tester B t17)
+        stems = {name.rpartition('.')[0] for name in names} - names - {''}
+        self.names = names and re.compile('|'.join(
+            rf'(?<![\w.-]){re.escape(name)}(?![\w.-]' + ('' if name in names else r'|[\\/]') + ')'
+            for name in sorted(names | stems, key=len, reverse=True)), re.I)
         self.texts, self.others, self.seen, self.first = list(texts), [], None, None
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
 

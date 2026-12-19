@@ -49,17 +49,20 @@ else:
 
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
-SAID = re.compile(rf'(?:^E\s+(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
+SAID = re.compile(rf'(?:(?:^E\s+|^\*\*\s+\()(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
                   r'(?:: |\) )(?P<said>.*\S)', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
-#   Elixir's `(Name) message`, and in pytest's `E   pkg.Name: message` lines a name of any form. The message ends at
-#   the line's last non-blank (`.+?\s*$` rescanned the blanks at every step: 130,000 spaces took 80 s)
-NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name
-#   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
+#   Elixir's `** (Name) message` (any name), and in pytest's `E   pkg.Name: message` lines a name of any form. The
+#   message ends at the line's last non-blank (`.+?\s*$` rescanned the blanks at every step: 130,000 spaces took 80 s)
+NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)'
+                   r'|^\*\*\s+\((?:[\w.]+\.)*([A-Z]\w*)\)(?=\s|$)')  # `pkg.Name [CODE]: ` or Elixir `** (Name)`
+#   a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-FRAME_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in )')  # a
+ELIXIR_FRAME = r'(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+\S'
+EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A-Z][\w.]*/\d+)', re.M)
+FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
 #   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
-#   `from x.rb:3:in`; not a source line `at = f(x)`)
+#   `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
 BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s
 #   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
@@ -71,10 +74,12 @@ ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 SUMMARY = re.compile(r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)|(?:errors|failures)\s*=\s*\d', re.I)  # a
 #   count of errors (`1 error generated.`, `Found 2 errors`), not a place (a linter's `21:1  error  eval ...`)
 DIAGNOSTIC = re.compile(
-    r'^(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):\s+(\S(?:.*\S)?)',
+    r'^(?:(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error)|(error\[\w+\])):'
+    r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`) and rustc (`error[E0308]: msg`); plain `error:` is not.
-#    The message ends at its last non-blank, found at once: `(\S.*?)\s*$` took 75 s on a line of 130,000 spaces
+)  # gcc, clang, mypy (`file:line[:col]: [fatal ]error: msg`), rustc (`error[E0308]: msg`), ESLint (`  2:1  error  msg`).
+#    Plain `error:` is not. The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
 SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
 GUTTER = re.compile(r'\s*\|[\s^~-]*')  # the marker line under that (`   |   ^^^^ expected i32`): the label after it stays
@@ -92,10 +97,10 @@ PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past 
 READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files on Windows took 167 s one by one and
 #               68 s this way, as antivirus scans every file on its first read
 CLOSER = re.compile(rb'[)\]}][)\]},;]*')  # a line of closers alone (`}`, `},`, `});`): it ends a block
-DANGLING = re.compile(rb',(?=\s*[,)\]}])|(?<=[(\[{])(\s*),')  # a comma before a closer or a comma, or after an opener
-QUOTED = re.compile(r"\B(?:'[^'\n]*'|\"[^\"\n]*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")  # straight
-#   quotes: one next to a letter (can't) starts no value; curly quotes, guillemets and backticks pair as they are
-KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: [^\W\d][\w.-]*)*')  # a key or short phrase kept in the fingerprint
+DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
+QUOTED = re.compile(r"(?<!\\)\B(?:'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")  # straight
+#   quotes (with \' / \" escapes inside): one next to a letter (can't) starts no value; curly/guillemets/backticks pair
+KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: \w[\w.-]*)*')  # a key or short phrase kept in the fingerprint
 STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
                     re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
 #                            sizes, counts or places: it is kept
@@ -109,9 +114,19 @@ VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quo
     #   commit): seven or more hex digits, a letter and a digit among them. N, as a random one of digits alone reads
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
 ]
-ESCAPE = r'(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|N\{[^}\r\n]+\}|[A-Za-z])(?![\\/\w]|[.-]\w)'
-PATH = re.compile(rf'(?:[A-Za-z]:[\\/]|/|\\(?!{ESCAPE}))[^\s:"\'<>|]+')  # short escapes (\z, \x81, \u00e9, \N{...}) are not paths
-NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep hex digits inside a short escape
+STRONG_ESCAPE = r'(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|N\{[^}\r\n]+\})'
+OCTAL_ESCAPE = rf'[0-7]{{1,3}}(?![/\w]|[.-]\w|\\(?!{STRONG_ESCAPE}|[0-7]{{1,3}}(?![\\/\w]|[.-]\w)))'
+ESCAPE = (
+    rf'(?:{STRONG_ESCAPE}(?!/)'
+    rf'|{OCTAL_ESCAPE}'
+    r'|(?:x[0-9a-fA-F]|u[0-9a-fA-F]{1,3}|U[0-9a-fA-F]{1,7}|[A-Za-z]|[^\w\s\\/])(?![\\/\w]|[.-]\w)'
+    r'|\\(?![/\w]|[.-]\w))'
+)
+PATH = re.compile(
+    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|/|\\(?!{ESCAPE}))[^\s:"\'<>|]+'
+    rf'|(?<![\w./-])[\w.-]+/(?:[^\s:"\'<>|/]+/[^\s:"\'<>|]*|[^\s:"\'<>|/]+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
+)  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*)
+NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep digits inside escapes (\x81, \u00e9, \777, \033)
 
 
 class Stop(Exception):
@@ -203,6 +218,9 @@ def mask(text, source=None, size=None):
             if source is not None:
                 plain = unescaped(inner)
                 if not copied(plain, source, budget):
+                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):
+                        kept.append(word)
+                        return tag
                     return word  # left as it is, to be masked like the rest
                 quoted.append(plain)
                 return slot
@@ -304,7 +322,7 @@ def failure(text):
     """
     text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
     lines = text.split('\n')
-    frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
+    frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1] or EX_FRAME.findall(text)[:1]
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
     if not chain:  # no traceback: the last `Name: message`, else the last name alone
@@ -318,17 +336,17 @@ def failure(text):
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
         if diag:
-            return [f'{diag[1] or diag[2]}: {diag[3]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
+            return [f'{diag[1] or diag[2] or diag[3]}: {diag[4]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
     return error_lines(lines), [], [], [], 'line'
 
 
 def python_chain(lines):
     """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. An exception is the
-    first line at the margin after its traceback's indented frames, and the lines of its message after it, up to a
-    blank line: indented ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field
-    name). A line at the margin after it is what the program printed next (an atexit handler's `cleanup: released lock
-    of job kbcebq`, make's `*** Error 1`): taken in, a random word there made a stable failure look flaky. A traceback
-    that follows Python's chain line (`The above exception was the direct cause...`) goes on the chain before it."""
+    first line at the margin after its traceback's indented frames, and the lines of its message after it: indented
+    ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field name), across blank
+    lines inside the message too. A line at the margin after it is what the program printed next (an atexit handler's
+    `cleanup: released lock of job kbcebq`, make's `*** Error 1`): taken in, a random word there made a stable failure
+    look flaky. A traceback after Python's chain line (`The above exception was...`) goes on the chain before it."""
     chains, linked, i = [], False, 0
     while i < len(lines):
         if lines[i].rstrip() != TRACEBACK:
@@ -339,10 +357,28 @@ def python_chain(lines):
         while i < len(lines) and lines[i][:1].isspace():  # frames, the source lines under them, ^^^ markers
             i += 1
         start = i
-        while i < len(lines) and lines[i].strip() and lines[i].rstrip() != TRACEBACK and (
-                i == start or lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
-                or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
-            i += 1
+        while i < len(lines):
+            if lines[i].strip():
+                if lines[i].rstrip() == TRACEBACK:
+                    break
+                if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
+                                      or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
+                    break
+                i += 1
+            elif i > start:  # blank line inside a message: continue only if an indented block or colon body follows
+                j = i
+                while j < len(lines) and not lines[j].strip():
+                    j += 1
+                if (j < len(lines) and lines[j].rstrip() != TRACEBACK and not CHAINED.match(lines[j])
+                        and not FAILED_TEST.match(lines[j]) and not re.match(r'^[-=]{3,}$', lines[j].strip())
+                        and (lines[j][:1].isspace()
+                             or j + 1 < len(lines) and lines[j + 1][:1].isspace() and lines[j + 1].strip()
+                             or lines[i - 1].rstrip().endswith(':'))):
+                    i = j + 1
+                else:
+                    break
+            else:
+                break
         if linked and chains:
             chains[-1].insert(0, lines[start:i])
         else:
@@ -377,11 +413,11 @@ def stacked_chain(lines):
 
 def notes(lines):
     """What a compiler prints under its error to say more (rustc's `^^^^ expected i32, found ...`, `= note: ...`), up to
-    the first line at the margin. The source line it copies and its `-->` location change as the input shrinks, so
-    they are left out."""
+    the first line at the margin or the next diagnostic/linter entry. The source line it copies and its `-->` location
+    change as the input shrinks, so they are left out."""
     said = []
     for line in lines:
-        if not (line[:1].isspace() or SOURCE_LINE.match(line)):
+        if not (line[:1].isspace() or SOURCE_LINE.match(line)) or DIAGNOSTIC.match(line) or LINT_LINE.match(line):
             break
         if SOURCE_LINE.match(line) or line.lstrip().startswith('-->'):
             continue
@@ -425,7 +461,7 @@ def named(statement):
     `Name: ` in its first line (a bare `KeyError`, Ruby's `x.rb:3:in 'f': msg (Err)`) the name is None."""
     first = NAMED.search(statement[0])
     rest = statement[0][first.end():] if first else statement[0]
-    return first and first[1], ' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())
+    return first and (first[1] or first[2]), ' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())
 
 
 def diagnostic(said):
@@ -603,11 +639,21 @@ def decoded(data, cut_before=False, cut_after=False):
 def kill_tree(proc):
     """Kill a run and everything it started; killing only the parent would leave e.g. `pytest -n 4` workers alive."""
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
+        try:
+            done = subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            done = None
+        if done is None or done.returncode:
+            with contextlib.suppress(OSError):
+                proc.kill()
     else:
-        with contextlib.suppress(OSError):  # each run leads its own process group (start_new_session)
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait()
+        except OSError:
+            with contextlib.suppress(OSError):
+                proc.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(5)
 
 
 class Runner:
@@ -638,6 +684,7 @@ class Runner:
         self.told = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
+        self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
         self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
 
     def run(self, arg=None, cwd=None, env=None):
@@ -920,8 +967,10 @@ def reduce(runner, rounds, kept, fails_on, save):
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better))
-    except (Stop, KeyboardInterrupt):
+    except (Stop, KeyboardInterrupt) as stop:
         runner.stopped = True
+        if isinstance(stop, KeyboardInterrupt):
+            runner.interrupted = True
         runner.stop_all()
         runner.progress('')
         print('stopped early: reporting the smallest failing case found so far')
@@ -988,7 +1037,7 @@ def search_again(runner, attempt, original, target, ended, what):
     original's whole error proves to change from run to run (steady), whole errors are not compared, fingerprints are,
     exactly: an answer that matched only through same()'s <str> is searched again too."""
     other = fails_otherwise(target, ended)
-    if other is None or runner.stopped:
+    if other is None or runner.stopped or runner.args.max_runs and len(runner.runs) + runner.args.runs >= runner.args.max_runs:
         return None
     if steady(runner, attempt, original, target):
         print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
@@ -1050,9 +1099,9 @@ def file_stamps(folder):
                 if entry.is_dir(follow_symlinks=False):
                     if not linked(entry.path):
                         pending.append(relative + entry.name + '/')
-                else:  # st_ctime: on Linux and macOS the last change, which no program can set back (Windows: creation)
+                else:  # st_ctime: on Linux/macOS last change (Windows: creation); st_mode: catches read-only chmod
                     info = entry.stat(follow_symlinks=False)
-                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size, info.st_ctime_ns
+                    stamps[relative + entry.name] = info.st_mtime_ns, info.st_size, info.st_ctime_ns, info.st_mode
     return stamps
 
 
@@ -1099,6 +1148,58 @@ def nested(units, line=lambda unit: unit):
     """One round per indentation level found in `units`, shallow to deep: the block rounds of shrink and diff."""
     levels = sorted({indent(line(unit)) for unit in units} - {None})
     return [lambda kept, level=level: blocks(kept, level, line) for level in levels]
+
+
+def bracket_spans(data):
+    """Balanced `{...}`, `[...]`, `(...)` spans in `data` (bytes), grouped by nesting depth, skipping brackets inside
+    quoted strings (`"..."`, `'...'` with `\\` escapes; reset on newline). Returns `{depth: [(start, end), ...]}`."""
+    pairs = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}
+    closers, stack, spans = set(pairs.values()), [], collections.defaultdict(list)
+    quote, escape = 0, False
+    for i, b in enumerate(data):
+        if quote:
+            if escape:
+                escape = False
+            elif b == 92:
+                escape = True
+            elif b == quote or b == 10:
+                quote = 0
+        elif b in (34, 39):
+            quote = b
+        elif b in pairs:
+            stack.append((i, pairs[b]))
+        elif b in closers and stack and stack[-1][1] == b:
+            start, _ = stack.pop()
+            spans[len(stack)].append((start, i + 1))
+    return spans
+
+
+def bracket_rounds(data):
+    """One round per nesting depth holding removable balanced spans (strictly inside `data`, at least 2 spans or a
+    span of 16+ bytes, capped at 12 depths), shallow to deep: lets single-line JSON/code shrink in O(log n) runs."""
+    if not any(c in data for c in b'{[('):
+        return []
+    spans = bracket_spans(data)
+    depths = [d for d in sorted(spans)
+              if any((s > 0 or e < len(data)) and e - s > 2 for s, e in spans[d])
+              and (len(spans[d]) >= 2 or max(e - s for s, e in spans[d]) >= 16)][:12]
+
+    def group(kept, depth):
+        raw = b''.join(kept)
+        mine = [(s, e) for s, e in bracket_spans(raw).get(depth, ()) if (s > 0 or e < len(raw)) and e - s > 2]
+        if not mine:
+            return [(kept, False)]
+        groups, pos = [], 0
+        for s, e in mine:
+            if s > pos:
+                groups.append(([raw[pos:s]], False))
+            groups.append(([raw[s:e]], True))
+            pos = e
+        if pos < len(raw):
+            groups.append(([raw[pos:]], False))
+        return groups
+
+    return [lambda kept, d=d: group(kept, d) for d in depths]
 
 
 def write_file(path, data):
@@ -1189,7 +1290,14 @@ def shrink(args, runner):
     def search():
         """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
         lines = original.splitlines(True)
-        data = glue(reduce(runner, nested(lines) + [each, tokens, letters], lines, fails, save))
+        kept = reduce(runner, nested(lines) + [each], lines, fails, save)
+        if not runner.stopped:
+            b_rounds = bracket_rounds(glue(kept))
+            if b_rounds:
+                kept = reduce(runner, b_rounds, [glue(kept)], fails, save)
+        if not runner.stopped:
+            kept = reduce(runner, [tokens, letters], kept, fails, save)
+        data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`, not `KEEP}`
             units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
             kept = reduce(runner, [bare], units, fails_bare, save_bare)
@@ -1206,11 +1314,14 @@ def shrink(args, runner):
     while True:  # (exactly when there is no strict fingerprint: --match, a timeout too); the check, strict ones too
         data = search()
         searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
+        if runner.interrupted:
+            ended = []
+            break
         ended = [fp for fp, _ in runner.repeat(attempt, data)]
         if alike is same_in_full or search_again(runner, attempt, original, target, ended, f'{len(data):,} bytes') is None:
             break
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
-    other = fails_otherwise(target, ended)
+    other = fails_otherwise(target, ended) if not runner.interrupted else None
     save_error = None
     try:
         write_file(out, data)
@@ -1220,7 +1331,8 @@ def shrink(args, runner):
     where = '; not saved' if save_error else f'; saved to {out}{replaced}'
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{searched} runs{where}\n'
-          + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
+          + ('not verified: stopped by Ctrl-C' if runner.interrupted else
+             f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
              f'{differs(target)}:\n{two_errors(target, other)}' if other is not None else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
@@ -1231,7 +1343,7 @@ def shrink(args, runner):
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
     if save_error:
         print(f'whittle: could not write {out}: {save_error.strerror or save_error}', file=sys.stderr)
-    return 0 if confirmed == args.runs and not save_error else 1
+    return 130 if runner.interrupted else 0 if confirmed == args.runs and not save_error else 1
 
 
 def load(spec, name=None):
@@ -1647,13 +1759,19 @@ def diff(args, runner):
         changed = {path for old, new, _ in slots for path in (old, new) if path}
         source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
 
+    def good_failed():
+        raise SystemExit(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
+                         f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
+                         'on something outside GOOD and BAD')
+
     def search():
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
         found = reduce(runner, rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]), lambda chosen: None)
         if not found:  # only GOOD itself can make the answer empty, and it passed in every run before the search
-            raise SystemExit(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
-                             f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
-                             'on something outside GOOD and BAD')
+            good_failed()
+        if not runner.stopped and (not args.max_runs or len(runner.runs) < args.max_runs):
+            if alike(target, attempt([])[0]):
+                good_failed()
         return found
 
     runner.source = Source('\n'.join(source))  # what a message may quote from the input: the changed files, or values
@@ -1673,16 +1791,24 @@ def diff(args, runner):
     while True:
         found = search()
         searched = len(runner.runs)  # the runs that found it; the check's runs are the N/N below
+        if runner.interrupted:
+            print(f'{len(found)} of {len(edits)} changes so far ({searched} runs):')
+            print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
+            print('not verified: stopped by Ctrl-C')
+            return 130
         ended = [fp for fp, _ in runner.repeat(attempt, found)]
         if alike is same_in_full or search_again(runner, attempt, edits, target, ended,
                                                  f'{len(found)} of {len(edits)} changes') is None:
             break
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
     other = fails_otherwise(target, ended)
-    print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')
-    print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     yes = sum(same_in_full(target, fp) for fp in ended)
     back = sum(same_in_full(target, fp) for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
+    if yes == args.runs and (back or runner.stopped and len(found) < len(edits)):
+        if any(same_in_full(target, fp) for fp, _ in (runner.repeat(attempt, []) if back else [attempt([])])):
+            good_failed()
+    print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')
+    print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     ok = yes == args.runs
     print(f'{"verified" if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
           f'BAD - these fails that way {back}/{args.runs}'
@@ -1715,8 +1841,8 @@ def parse(argv):
     p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    p.add_argument('--max-runs', type=int, default=0, help='stop the search after N runs (the first --runs count) and report the best so far; checking '
-                   'that answer takes --runs more (0: no limit)')
+    p.add_argument('--max-runs', type=int, default=0, help='stop the search after N runs (first runs count; at least --runs for shrink, 2*--runs for diff) and report the best so far; checking '
+                   'that answer runs on top (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
     args = p.parse_intermixed_args(argv[:cut])

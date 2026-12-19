@@ -150,6 +150,61 @@ class ShrinkTest(CliTest):
         done = subprocess.run([PY, script, os.path.join(self.dir, 'keys.whittled.txt')], capture_output=True)
         self.assertIn("KeyError: 'first name'", done.stderr.decode(), out)
 
+    def test_keys_with_spaces_and_digits_are_different_failures(self):
+        # quoted keys with both a space and a digit ('item 1' vs 'item 2') became <str>; single-line JSON also shrank
+        # slowly without bracket rounds
+        alt = self.write('alt.py', 'import pathlib\np = pathlib.Path(r"' + os.path.join(self.dir, 'c.txt') + '")\n'
+                                   'n = int(p.read_text()) if p.exists() else 0\np.write_text(str(n + 1))\n'
+                                   'raise KeyError("item 1" if n % 2 == 0 else "item 2")\n')
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, alt)
+        self.assertEqual(code, 1, out)
+        self.assertIn("2x  exit 1: KeyError: 'item 1'", out)
+        self.assertIn("2x  exit 1: KeyError: 'item 2'", out)
+        rows = [{'item 1': f'row {i}', 'item 2': i + 0.5} for i in range(16)]
+        del rows[11]['item 2']
+        path = self.write('table.json', json.dumps({'rows': rows}))  # single-line JSON
+        script = self.write('sum_items.py', 'import json, sys\n\ndef total(rows):\n    s = 0\n'
+                            '    for row in rows:\n        label = row["item 1"]\n        s += row["item 2"]\n'
+                            '    return s\nprint(total(json.load(open(sys.argv[1]))["rows"]))\n')
+        code, out = whittle('shrink', path, '--max-runs', '300', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'item 2' in total", out)
+        self.assertNotIn('another whole error', out)
+        self.assertNotIn('stopped early', out)
+        runs = int(re.search(r'in (\d+) runs', out)[1])
+        self.assertLess(runs, 250, out)
+        ans = read(os.path.join(self.dir, 'table.whittled.json'))
+        self.assertLess(len(ans), 30, ans)
+        done = subprocess.run([PY, script, os.path.join(self.dir, 'table.whittled.json')], capture_output=True)
+        self.assertIn("KeyError: 'item 2'", done.stderr.decode(), out)
+
+    def test_octal_and_consecutive_escapes_keep_their_bug(self):
+        # octal (\777 vs \444) and consecutive (\x81\x82 vs \x91\x92) escapes became <path> and shrank to 0 bytes
+        path = self.write('oct.txt', 'HEADER\nnoise1\nnoise2\nBAD_OCT\n')
+        script = self.write('oct.py', 'import re, sys\nt = open(sys.argv[1]).read()\n'
+                                      "if 'HEADER' not in t: re.compile(r'\\444')\n"
+                                      "if 'BAD_OCT' in t: re.compile(r'\\777')\n")
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn(r'octal escape value \777', out)
+        self.assertEqual(read(os.path.join(self.dir, 'oct.whittled.txt')), b'HEADERBAD_OCT')
+
+    def test_relative_paths_that_change_between_runs_still_shrink(self):
+        # relative path whose first folder changes per run (work_a/sub/file.dat vs work_b/sub/file.dat) split a failure
+        cnt = os.path.join(self.dir, 'cnt.txt')
+        script = self.write('rel.py', f'import pathlib, sys\nif "BOOM" not in open(sys.argv[1]).read(): sys.exit(0)\n'
+                                      f'p = pathlib.Path({cnt!r})\nn = int(p.read_text()) if p.exists() else 0\n'
+                                      'p.write_text(str(n + 1))\n'
+                                      'raise OSError(f"cannot read work_{chr(97 + n % 3)}/sub/file.dat")\n')
+        path = self.write('rel.txt', 'a\nb\nBOOM\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('cannot read <path> in <module>', out)
+        self.assertEqual(read(os.path.join(self.dir, 'rel.whittled.txt')), b'BOOM')
+        code, out = whittle('check', '--runs', '3', '-j', '1', '--', PY, script, path)
+        self.assertEqual(code, 0, out)
+        self.assertIn('3x  exit 1: OSError: cannot read <path> in <module>', out)
+
     def test_shrink_keeps_the_real_bug(self):
         path = self.write('prices.json', price_list())
         minified = self.write('prices.min.json', 'a real minified file, which whittle must never overwrite')
@@ -572,6 +627,58 @@ class FormatShrinkTest(CliTest):
             self.assertEqual(code, 0, out)
             self.assertEqual(answer, b'BAD', style)  # e3c1732: straight quotes stopped at 41 bytes, others kept more
 
+    def test_an_escaped_quote_inside_a_quoted_input_still_shrinks(self):
+        # repr(t) wraps in '...' and escapes inner ' as \' when t contains both ' and "; before, it stalled at 55 bytes
+        script = self.write('escq.py', "import sys\nt = open(sys.argv[1]).read()\n"
+                                       "if 'BAD' in t: raise ValueError(f'bad payload: {t!r}')\n")
+        code, out, answer = self.shrink('escq.txt', 'x' * 50 + "'" + 'BAD' + '"' + 'y' * 50, PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(answer, b'BAD')
+
+    def test_a_linter_with_two_errors_keeps_the_first(self):
+        # ESLint output with two errors previously took the last error (debugger) instead of the first (eval)
+        script = self.write('lint2.py',
+                            'import sys\np = sys.argv[1]\nt = open(p, encoding="utf-8").read()\nerrs = []\n'
+                            'if not t.strip(): errs.append((1, 1, "Empty source file", "no-empty-file"))\n'
+                            'else:\n'
+                            '    for n, l in enumerate(t.splitlines(), 1):\n'
+                            '        if "eval(" in l: errs.append((n, l.index("eval(") + 1, "eval can be harmful", "no-eval"))\n'
+                            '        if "debugger" in l: errs.append((n, l.index("debugger") + 1, "Unexpected \'debugger\' statement", "no-debugger"))\n'
+                            'if errs:\n    sys.stdout.reconfigure(encoding="utf-8")\n    print(p)\n'
+                            '    for n, c, m, r in errs: print(f"  {n}:{c}  error  {m}  {r}")\n'
+                            '    print(f"\\n\\u2716 {len(errs)} problems ({len(errs)} errors, 0 warnings)")\n    sys.exit(1)\n')
+        code, out, answer = self.shrink('app.js', 'const x = 1;\neval("x + 1");\nconst y = 2;\ndebugger;\n', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: error: eval can be harmful  no-eval', out)
+        self.assertEqual(answer, b'eval(')
+
+    def test_an_elixir_custom_exception_keeps_its_bug(self):
+        # ** (NegativeBalance) with indented Elixir stack frames previously collapsed to the last frame and shrank to 0 B
+        script = self.write('ex.py',
+                            'import sys\nt = open(sys.argv[1], encoding="utf-8").read().strip()\n'
+                            'if not t:\n    sys.stderr.write("** (EmptyPayload) file has zero rows\\n    balances.exs:5: Balances.validate/1\\n    balances.exs:12: (file)\\n")\n    sys.exit(1)\n'
+                            'for l in t.splitlines():\n    if l.strip().startswith("-"):\n'
+                            '        sys.stderr.write(f"** (NegativeBalance) negative balance not allowed: {l.strip()}\\n    balances.exs:8: Balances.validate/1\\n    balances.exs:12: (file)\\n")\n'
+                            '        sys.exit(1)\n')
+        code, out, answer = self.shrink('ledger.txt', '100\n250\n-50\n400\n', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('NegativeBalance: negative balance not allowed: -N in Balances.validate/1', out)
+        self.assertIn(b'-', answer)
+
+    def test_a_python_message_with_a_blank_line_keeps_its_bug(self):
+        # a blank line inside a Python exception message dropped the detail below it and shrank to 0 bytes
+        script = self.write('v.py',
+                            'import json, sys\nt = open(sys.argv[1], encoding="utf-8").read()\n'
+                            'if not t.strip(): raise ValueError("Schema validation failed:\\n\\n  - document is empty")\n'
+                            'for i, item in enumerate(json.loads(t).get("items", [])):\n'
+                            '    if item.get("fee", 0) < 0:\n'
+                            '        raise ValueError(f"Schema validation failed:\\n\\n  - items[{i}].fee must be >= 0")\n')
+        data = '{"items": [\n  {"fee": 10},\n  {"fee": -3}\n]}\n'
+        code, out, answer = self.shrink('inv.json', data, PY, script, '{}', options=('--max-runs', '30'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('Schema validation failed: - items[N].fee must be >= N', out)
+        self.assertRegex(answer, rb'"fee": ?-3')
+
     def test_an_answer_that_fails_on_another_key_is_searched_again(self):
         data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
         code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))
@@ -935,6 +1042,42 @@ class DiffTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('1 of 2 changes cause it', out)
 
+    def test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back(self):
+        # on Windows os.chmod(f, S_IREAD) changes st_mode without changing mtime, size or ctime; without st_mode in
+        # file_stamps(), the next run opened the read-only state.dat for writing and failed with PermissionError
+        run = ('import os, stat\ncfg = open("settings.ini").read()\n'
+               'with open("state.dat", "r+b") as f:\n    f.read()\n'
+               'if "readonly_lock=1" in cfg:\n    os.chmod("state.dat", stat.S_IREAD)\n'
+               '    raise RuntimeError("readonly_lock broke job")\n')
+        for side, cfg in (('good', 'readonly_lock=0\nother=1\n'), ('bad', 'readonly_lock=1\nother=2\n')):
+            self.write(f'{side}/run_job.py', run)
+            self.write(f'{side}/state.dat', 'initial\n')
+            self.write(f'{side}/settings.ini', cfg)
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run_job.py', cwd=self.dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('+ readonly_lock=1', out)
+
+    def test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search(self):
+        # after the initial trust runs (2 * --runs in diff), the search never passes --max-runs at any -j, and a
+        # second search never starts once --max-runs is already spent
+        good = self.write('g.toml', ''.join(f'k{i} = {i}\n' for i in range(12)))
+        bad = self.write('b.toml', ''.join(f'k{i} = {-7 if i == 7 else (0 if i == 0 else i * 10)}\n' for i in range(12)))
+        runs = tempfile.mkdtemp(dir=self.dir)
+        script = self.write('cnt.py', 'import os, sys, uuid\nopen(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
+                                      'd = dict(l.split(" = ", 1) for l in open(sys.argv[1]).read().splitlines() if " = " in l)\n'
+                                      'assert int(d.get("k7", 0)) >= 0, "k7 negative"\n')
+        code, out = whittle('diff', good, bad, '--max-runs', '8', '-j', '4', '--', PY, script, '{}', runs)
+        self.assertEqual(code, 0, out)
+        self.assertIn('stopped early', out)
+        self.assertEqual(int(re.search(r'\((\d+) runs\):', out)[1]), 8, out)
+        # second search skipped once --max-runs is already spent (first search + check reached the cap)
+        data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
+        code, out = whittle('shrink', self.write('k.txt', data), '--max-runs', '9', '-j', '1', '--', PY, fixture('keys.py'), '{}')
+        self.assertEqual(code, 1, out)
+        self.assertNotIn('searches again from the start', out)
+        self.assertIn('NOT verified:', out)
+
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
         self.write('good/pkg/util.py', util)
@@ -1151,18 +1294,45 @@ class HostileTest(CliTest):
         self.assertIn('raise --timeout', out)
 
     def test_good_failing_only_during_the_search_is_called_flaky(self):
-        # GOOD passes its three runs before the search, then fails as the target from the 7th run on: the empty set,
-        # the search's first candidate, would be the answer ("0 of 1 changes cause it") without this check.
-        counter = self.write('runs.txt', '0')
-        script = self.write('flaky_good.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
-                            'open(sys.argv[2], "w").write(str(n))\n'
-                            'if "BOOM" in open(sys.argv[1]).read() or n >= 7:\n    raise ValueError("boom")\n')
+        # GOOD passes its three runs before the search, then fails as the target on the 7th run (whether persistently
+        # or just once): the empty set, the search's first candidate, would be the answer ("0 of 1 changes cause it")
+        # without this check.
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
+        for op in ('>=', '=='):
+            counter = self.write(f'runs_{op == "=="}.txt', '0')
+            script = self.write(f'flaky_good_{op == "=="}.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
+                                'open(sys.argv[2], "w").write(str(n))\n'
+                                f'if "BOOM" in open(sys.argv[1]).read() or n {op} 7:\n    raise ValueError("boom")\n')
+            code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
+            self.assertEqual(code, 1, (op, out))
+            self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
+            self.assertNotIn('0 of', out)
+            self.assertCleanExit(out)
+
+    def test_good_failing_mid_search_after_being_cached_is_called_flaky(self):
+        # GOOD passes until run 11 (after the last round already tested and cached () on run 9): without re-checking
+        # GOOD, whittle blamed an innocent line and printed verified
+        script = self.write('late_flake.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
+                            'open(sys.argv[2], "w").write(str(n))\n'
+                            'if "BOOM" in open(sys.argv[1]).read() or n >= 11:\n    raise ValueError("boom")\n')
+        good = self.write('g.txt', 'a=1\nb=2\nc=3\nd=4\n')
+        bad = self.write('b.txt', 'a=10\nb=20\nc=30\nBOOM\n')
+        for extra in ([], ['--max-runs', '12']):
+            counter = self.write(f'runs_{len(extra)}.txt', '0')
+            code, out = whittle('diff', good, bad, '-j', '1', *extra, '--', PY, script, '{}', counter)
+            self.assertEqual(code, 1, (extra, out))
+            self.assertIn('GOOD failed as the target during the search', out)
+            self.assertNotIn('\nverified:', out)
+            self.assertCleanExit(out)
+        # even when BAD - found passes (back == 0), GOOD failing mid-search must still be caught after search()
+        script2 = self.write('late_flake2.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
+                             'open(sys.argv[2], "w").write(str(n))\nd = open(sys.argv[1]).read()\n'
+                             'if "BOOM" in d or (n >= 11 and "d=40" not in d): raise ValueError("boom")\n')
+        bad2 = self.write('b2.txt', 'BOOM\nb=20\nc=30\nd=40\n')
+        code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}', self.write('runs_b2.txt', '0'))
         self.assertEqual(code, 1, out)
-        self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
-        self.assertNotIn('0 of', out)
-        self.assertCleanExit(out)
+        self.assertIn('GOOD failed as the target during the search', out)
+        self.assertNotIn('\nverified:', out)
 
     def test_work_folders_go_even_when_a_run_leaves_read_only_files(self):
         # git makes its object files read-only, and rmtree will not delete those on Windows as they are

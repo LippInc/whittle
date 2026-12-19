@@ -282,7 +282,7 @@ class SignatureTest(unittest.TestCase):
     def test_mask(self):
         self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
-        self.assertEqual(whittle.mask("can't read 'x 1' or \"y 2\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(whittle.mask("can't read '1, 2' or \"3, 4\""), "can't read <str> or <str>")  # an apostrophe opens nothing
         self.assertEqual(whittle.mask("it's 1 thing' now"), "it's N thing' now")  # nor with a stray quote after it
         self.assertEqual(whittle.mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'price2'")  # digits stay: 'col1' drifted to 'col2'
         self.assertEqual(whittle.mask("['git', '-C']"), "['git', <str>]")
@@ -312,13 +312,13 @@ class SignatureTest(unittest.TestCase):
                          'ValueError: <str>')
         self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 19}'"), f"KeyError: '{'a' * 20} {'b' * 19}'")
         self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
-        self.assertEqual(whittle.mask("KeyError: 'first  name' 'x 1' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
+        self.assertEqual(whittle.mask("KeyError: 'first  name' '1 x' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
 
     def test_mask_keeps_stray_nul_tags_in_the_input(self):
         # mask() hides kept quoted words behind '<\x00>' while masking paths and numbers; when the input already holds
         # that tag (or a longer one), it picks a longer tag so nothing in the input is lost or doubled
-        plain = "before  KeyError: 'price' and 'bad value 123' after  'col1' in /tmp/a line 42"
-        tagged = "before <\x00> KeyError: 'price' and 'bad value 123' after <\x00\x00> 'col1' in /tmp/a line 42"
+        plain = "before  KeyError: 'price' and 'bad, value 123' after  'col1' in /tmp/a line 42"
+        tagged = "before <\x00> KeyError: 'price' and 'bad, value 123' after <\x00\x00> 'col1' in /tmp/a line 42"
         self.assertEqual(whittle.mask(plain), "before  KeyError: 'price' and <str> after  'col1' in <path> line N")
         self.assertEqual(whittle.mask(tagged),
                          "before <\x00> KeyError: 'price' and <str> after <\x00\x00> 'col1' in <path> line N")
@@ -435,13 +435,14 @@ class FormatsTest(unittest.TestCase):
                          'Error: first line second line in validateCsv')
 
     def test_a_count_of_errors_is_not_the_error(self):
-        # ESLint prints the error, then `✖ 1 problem (1 error, 0 warnings)`: the last error-looking line, which every
-        # problem shares; the count is passed over, a place like `21:1` before `error` is not a count
+        # ESLint prints the error, then `✖ 1 problem (1 error, 0 warnings)`: the first error without its place wins;
+        # for plain error lines, the count is passed over, and a place like `21:1` before `error` is not a count
         lint = 'C:\\app\\src.js\n  {}:1  error  {}\n\n\u2716 1 problem (1 error, 0 warnings)\n'
         found = whittle.signature(lint.format(21, 'eval can be harmful  no-eval'))
-        self.assertEqual(found, 'N:N  error  eval can be harmful  no-eval')
+        self.assertEqual(found, 'error: eval can be harmful  no-eval')
         self.assertNotEqual(found, whittle.signature(lint.format(1, 'Empty source file  no-empty-file')))
         self.assertEqual(whittle.signature('Fatal: config broken\nFound 2 errors in 1 file\n'), 'Fatal: config broken')
+        self.assertEqual(whittle.signature('src.js 21:1 error happened\n1 error found\n'), 'src.js N:N error happened')
 
     def test_what_a_compiler_prints_under_its_error_counts(self):
         rustc = 'error[E0308]: mismatched types\n --> {path}:12:18\n   |\n12 |     let x: i32 = 3.14;\n   |      {mark}\n\n' \
@@ -571,6 +572,107 @@ class FormatsTest(unittest.TestCase):
             self.assertEqual(whittle.signature(text).split()[:2], [name, 'a'])
             whittle.strict(text, 'b')
             self.assertLess(time.perf_counter() - start, 1)
+
+    def test_mask_keeps_spaced_keys_with_digits(self):
+        # quoted keys with both a space and a digit token ('item 1' vs 'item 2') became <str> in signature() and
+        # collapsed to 'item N' in strict() when uncopied
+        for a, b in (('item 1', 'item 2'), ('row 10', 'row 20'), ('café 1', 'café 2')):
+            self.assertEqual(whittle.mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
+            self.assertNotEqual(whittle.mask(f"KeyError: '{a}'"), whittle.mask(f"KeyError: '{b}'"))
+            self.assertEqual(whittle.strict(f"KeyError: '{a}'\n", ''), f"KeyError: '{a}'")
+            self.assertNotEqual(whittle.strict(f"KeyError: '{a}'\n", ''), whittle.strict(f"KeyError: '{b}'\n", ''))
+        self.assertEqual(whittle.mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
+
+    def test_mask_keeps_octal_consecutive_and_punctuation_escapes(self):
+        # octal escapes (\777, \033, \0), consecutive escapes (\x81\x82), punctuation escapes (\\, \*), and escapes
+        # before word characters (\u00e9clair) became <path> (or had octal digits masked to N)
+        for esc in (r'\777', r'\444', r'\033', r'\0', r'\x81\x82', r'\033\034', r'\\', r'\*', r'\+', r'\u00e9clair'):
+            self.assertEqual(whittle.mask(f'bad escape {esc} at position 0'), f'bad escape {esc} at position N', esc)
+            self.assertEqual(whittle.strict(f'bad escape {esc} at position 0\n', ''), f'bad escape {esc} at position N', esc)
+        self.assertNotEqual(whittle.signature(r're.PatternError: octal escape value \777 outside of range 0-0o377 at position 0'),
+                            whittle.signature(r're.PatternError: octal escape value \444 outside of range 0-0o377 at position 0'))
+        self.assertNotEqual(whittle.mask(r'bad sequence \x81\x82 in stream'), whittle.mask(r'bad sequence \x91\x92 in stream'))
+        for path in (r'C:\Users\x\a.py', r'C:\z', r'\\server\share\f', r'\Temp\tmp1\f.txt', r'\x\y', r'\z/a', r'\.env', r'\.git\config', '/tmp/x'):
+            self.assertEqual(whittle.mask(f'in {path} line 7'), 'in <path> line N', path)
+
+    def test_mask_handles_escaped_quotes_in_quoted_values(self):
+        # Python's repr(t) escapes inner single quotes as \' when t holds both ' and "; QUOTED stopped early and left
+        # the prefix unmasked
+        payload = 'x' * 50 + "'" + 'BAD' + '"' + 'y' * 50
+        msg = f'ValueError: bad payload: {payload!r}\n'
+        self.assertEqual(whittle.signature(msg), 'ValueError: bad payload: <str>')
+        self.assertEqual(whittle.strict(msg, payload), 'ValueError: bad payload: <in>')
+        self.assertTrue(whittle.whole_alike(whittle.strict(msg, payload), whittle.strict("ValueError: bad payload: 'BAD'\n", payload)))
+        start = time.perf_counter()
+        whittle.mask("'" + r"\'a" * 10000)
+        self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_relative_paths_that_change_first_folder_stay_one_failure(self):
+        # relative paths whose leading folder changes per run (work_a/sub/f vs work_b/sub/f; build_a\out vs build_b\out)
+        # left the first segment unmasked and split a stable failure
+        self.assertEqual(whittle.mask('cannot read work_a/sub/file.dat'), 'cannot read <path>')
+        self.assertEqual(whittle.mask('cannot read work_b/sub/file.dat'), 'cannot read <path>')
+        self.assertEqual(whittle.mask('cannot read work_a/file.dat'), 'cannot read <path>')
+        self.assertEqual(whittle.mask('cannot read ./work_a/out'), 'cannot read <path>')
+        self.assertEqual(whittle.mask('cannot read ../work_b/out'), 'cannot read <path>')
+        self.assertEqual(whittle.mask(r'cannot read build_a\out'), 'cannot read <path>')
+        self.assertEqual(whittle.mask(r'cannot read build_b\out\file.obj'), 'cannot read <path>')
+        self.assertNotEqual(whittle.mask('expected int/float'), whittle.mask('expected str/bytes'))
+        self.assertNotEqual(whittle.mask('mode read/write'), whittle.mask('mode open/close'))
+        self.assertEqual(whittle.mask('1 / 0'), 'N / N')
+        self.assertEqual(whittle.mask(r'foo\u00e9clair'), r'foo\u00e9clair')
+        start = time.perf_counter()
+        whittle.mask('.' * 20000 + ' ' + '-' * 20000)
+        self.assertLess(time.perf_counter() - start, 0.5)
+
+    def test_a_linter_takes_the_first_error_without_its_place(self):
+        # ESLint stylish output with two errors fell back to error_lines(), taking the LAST error with N:N
+        eslint = ('C:\\app\\app.js\n'
+                  '  1:1  warning  unused var  no-unused-vars\n'
+                  '  2:1  error  eval can be harmful  no-eval\n'
+                  "  4:1  error  Unexpected 'debugger' statement  no-debugger\n\n"
+                  '\u2716 3 problems (2 errors, 1 warning)\n')
+        moved = ('app.js\n'
+                 '  9:5  error  eval can be harmful  no-eval\n'
+                 '  12:1  warning  unused var  no-unused-vars\n\n'
+                 '\u2716 2 problems (1 error, 1 warning)\n')
+        self.assertEqual(whittle.signature(eslint), 'error: eval can be harmful  no-eval')
+        self.assertEqual(whittle.signature(eslint), whittle.signature(moved))
+        start = time.perf_counter()
+        self.assertEqual(whittle.signature('  1:1  error  a' + ' ' * 40000 + 'b\n').split()[:2], ['error:', 'a'])
+        self.assertLess(time.perf_counter() - start, 1)
+
+    def test_an_elixir_custom_exception_keeps_its_message(self):
+        # Elixir custom exceptions (** (NegativeBalance) ... with indented file.exs:line: frames) lost both name and
+        # message and collapsed to the last frame line
+        neg = ('** (NegativeBalance) negative balance not allowed: -50\n'
+               '    balances.exs:8: Balances.validate/1\n'
+               '    balances.exs:12: (file)\n')
+        empty = ('** (EmptyPayload) file has zero rows\n'
+                 '    balances.exs:5: Balances.validate/1\n'
+                 '    balances.exs:12: (file)\n')
+        self.assertEqual(whittle.signature(neg), 'NegativeBalance: negative balance not allowed: -N in Balances.validate/1')
+        self.assertNotEqual(whittle.signature(neg), whittle.signature(empty))
+        self.assertEqual(whittle.signature('** (MyApp.NegativeBalance) bad -1\n    (my_app 0.1.0) lib/b.ex:8: Balances.validate/1\n'),
+                         'NegativeBalance: bad -N in Balances.validate/1')
+        self.assertEqual(whittle.signature('** (NegativeBalance) no frames here\n'), 'NegativeBalance: no frames here')
+        self.assertEqual(whittle.signature('** (EmptyPayload)\n    balances.exs:5: Balances.validate/1\n'),
+                         'EmptyPayload in Balances.validate/1')
+
+    def test_a_python_message_with_a_blank_line_keeps_its_detail(self):
+        # a blank line inside a Python exception message cut off the reason below it in both signature() and strict()
+        fee = PY_TRACE.format(said='ValueError: Schema validation failed:\n\n  - items[1].fee must be >= 0')
+        empty = PY_TRACE.format(said='ValueError: Schema validation failed:\n\n  - document is empty')
+        self.assertEqual(whittle.signature(fee), 'ValueError: Schema validation failed: - items[N].fee must be >= N in validate')
+        self.assertNotEqual(whittle.signature(fee), whittle.signature(empty))
+        self.assertNotEqual(whittle.strict(fee, ''), whittle.strict(empty, ''))
+        self.assertIn('detail', whittle.signature(PY_TRACE.format(said='ValueError: Schema failed\n\n  - detail')))
+        self.assertIn('row N', whittle.signature(PY_TRACE.format(said='ValueError: bad rows:\n\nrow 3')))
+        # post-traceback output after a blank line still stays out
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: negative amount\n\ncleanup: released lock of job abcdef')),
+                         'ValueError: negative amount in validate')
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: bad:\n\n------\nRan 1 test')),
+                         'ValueError: bad: in validate')
 
 
 class StrictTest(unittest.TestCase):
@@ -760,6 +862,18 @@ class BlocksTest(unittest.TestCase):
     def test_crlf_and_no_final_newline_are_kept_byte_exact(self):
         data = b'a:\r\n  b\r\nc'
         self.assertEqual(b''.join(g[0][0] for g in joined(whittle.blocks(data.splitlines(True), 0))), data)
+
+    def test_brackets_split_single_line_groups(self):
+        # single-line JSON/code has no indentation blocks; bracket rounds group balanced {...}/[...]/(...) spans
+        data = b'{"rows": [{"item 1": "a{b}"}, {"item 1": "row 1"}, {"item 1": "row 2"}]}'
+        rounds = whittle.bracket_rounds(data)
+        self.assertTrue(rounds)
+        for regroup in rounds:
+            groups = regroup([data])
+            self.assertEqual(b''.join(u for units, _ in groups for u in units), data)
+        item_round = [regroup([data]) for regroup in rounds]
+        removable_sets = [[b''.join(u) for u, can in groups if can] for groups in item_round]
+        self.assertIn([b'{"item 1": "a{b}"}', b'{"item 1": "row 1"}', b'{"item 1": "row 2"}'], removable_sets)
 
 
 class DiffPlanTest(unittest.TestCase):
@@ -1225,6 +1339,106 @@ class WaitTest(unittest.TestCase):
             runner.run()
         self.assertLess(time.monotonic() - start, 30)
         self.assertIsNotNone(runner.runs[0].poll())
+
+    def test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best(self):
+        # Ctrl-C during a hanging search run must stop at once, exit 130, launch no check runs, delete work folders,
+        # and keep the smallest failing case found so far (without calling it verified)
+        with tempfile.TemporaryDirectory() as folder:
+            runs, work = os.path.join(folder, 'runs'), os.path.join(folder, 'work')
+            os.makedirs(runs)
+            os.makedirs(work)
+            data = os.path.join(folder, 'in.txt')
+            with open(data, 'w') as f:
+                f.write('a\nb\nHANG\nc\n')
+            hanger = os.path.join(folder, 'hanger.py')
+            with open(hanger, 'w') as f:
+                f.write('import os, sys, time, uuid\n'
+                        'open(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
+                        'if "HANG" in open(sys.argv[1]).read(): time.sleep(5)\n')
+            ctrl_c_at = []
+
+            def trigger():
+                while len(os.listdir(runs)) < 5:  # 2 trust runs + () + first half + hanging second half
+                    time.sleep(0.05)
+                time.sleep(0.3)
+                ctrl_c_at.append((time.monotonic(), len(os.listdir(runs))))
+                _thread.interrupt_main()
+
+            threading.Thread(target=trigger, daemon=True).start()
+            out = io.StringIO()
+            with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out):
+                code = whittle.main(['shrink', data, '--runs', '2', '--timeout', '2', '-j', '1', '--',
+                                     sys.executable, hanger, '{}', runs])
+            after = time.monotonic() - ctrl_c_at[0][0]
+            self.assertEqual(code, 130, out.getvalue())
+            self.assertLess(after, 3.0, f'ran {after:.2f}s after Ctrl-C')
+            self.assertEqual(len(os.listdir(runs)), ctrl_c_at[0][1], 'launched runs after Ctrl-C')
+            self.assertEqual(os.listdir(work), [])
+            self.assertIn('not verified: stopped by Ctrl-C', out.getvalue())
+            self.assertNotIn('\nverified:', out.getvalue())
+            self.assertTrue(os.path.isfile(os.path.join(folder, 'in.whittled.txt')))
+            # diff too: Ctrl-C during search exits 130 with no verification runs
+            runs_d = os.path.join(folder, 'runs_d')
+            os.makedirs(runs_d)
+            good, bad = os.path.join(folder, 'g.txt'), os.path.join(folder, 'b.txt')
+            with open(good, 'w') as f:
+                f.write('a\nb\n')
+            with open(bad, 'w') as f:
+                f.write('a\nHANG\nc\n')
+            ctrl_c_d = []
+
+            def trigger_d():
+                while len(os.listdir(runs_d)) < 5:
+                    time.sleep(0.05)
+                # wait until a run is actually hanging (no new run for 0.3s)
+                seen = len(os.listdir(runs_d))
+                while True:
+                    time.sleep(0.3)
+                    now = len(os.listdir(runs_d))
+                    if now == seen:
+                        break
+                    seen = now
+                ctrl_c_d.append((time.monotonic(), now))
+                _thread.interrupt_main()
+
+            threading.Thread(target=trigger_d, daemon=True).start()
+            out_d = io.StringIO()
+            with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out_d):
+                code_d = whittle.main(['diff', good, bad, '--runs', '2', '--timeout', '2', '-j', '1', '--',
+                                       sys.executable, hanger, '{}', runs_d])
+            self.assertEqual(code_d, 130, out_d.getvalue())
+            self.assertLess(time.monotonic() - ctrl_c_d[0][0], 3.0)
+            self.assertEqual(len(os.listdir(runs_d)), ctrl_c_d[0][1])
+            self.assertIn('not verified: stopped by Ctrl-C', out_d.getvalue())
+            self.assertEqual(os.listdir(work), [])
+
+    def test_kill_tree_falls_back_when_tree_kill_fails(self):
+        # if taskkill (Windows) or killpg (POSIX) fails, kill_tree must still kill proc and bound proc.wait()
+        proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'], **whittle.NEW_GROUP)
+        try:
+            start = time.monotonic()
+            if os.name == 'nt':
+                fail = subprocess.CompletedProcess(['taskkill'], 1, stdout=b'', stderr=b'denied')
+                with mock.patch.object(whittle.subprocess, 'run', return_value=fail):
+                    whittle.kill_tree(proc)
+            else:
+                with mock.patch.object(whittle.os, 'killpg', side_effect=OSError('denied')):
+                    whittle.kill_tree(proc)
+            self.assertLess(time.monotonic() - start, 2.5)
+            self.assertIsNotNone(proc.poll())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        # and if proc.wait still times out, kill_tree must not hang or raise
+        stub = mock.Mock(pid=12345)
+        stub.wait.side_effect = subprocess.TimeoutExpired(['x'], 5)
+        patcher = (mock.patch.object(whittle.subprocess, 'run', side_effect=OSError('no taskkill'))
+                   if os.name == 'nt' else mock.patch.object(whittle.os, 'killpg', side_effect=OSError('denied')))
+        with patcher:
+            whittle.kill_tree(stub)
+        stub.kill.assert_called_once()
+        self.assertTrue(stub.wait.call_args.args or 'timeout' in stub.wait.call_args.kwargs)
 
 
 def alive(pid):

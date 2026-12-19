@@ -212,7 +212,7 @@ class SignatureProperties(unittest.TestCase):
                                        # drawn here; a temp name is Python's own: tmp + 8 random letters or digits
                                        quoted=repr({'number': f'{rng.randint(0, 99)},{rng.randint(0, 9)}',
                                                     'temp name': 'tmp' + ''.join(rng.choice(letters) for _ in range(8)),
-                                                    'phrase': f'a b {rng.randint(0, 9)}', 'empty': ''}[shape]),
+                                                    'phrase': f'a, b {rng.randint(0, 9)}', 'empty': ''}[shape]),
                                        hex=hex(rng.getrandbits(48)),
                                        uuid='%08x-%04x-%04x-%04x-%012x' % tuple(rng.getrandbits(b) for b in (32, 16, 16, 16, 48)),
                                        n3=rng.randint(0, 10 ** 6))

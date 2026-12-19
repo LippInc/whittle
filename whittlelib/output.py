@@ -276,7 +276,8 @@ class InputScope:
                 continue
             lead = r'[/\\]+' if root.startswith(('/', '\\')) else ''
             esc = lead + r'[/\\]+'.join(parts)
-            abs_pats.append(rf'{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
+            # a URL's spelling too (`file:///C:/...`, `file:///tmp/...`): its scheme goes with the folder
+            abs_pats.append(rf'(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
         self._abs_re = re.compile('|'.join(abs_pats), re.I) if abs_pats else None
         # 2. Relative or short/aliased path containing our work root basename + run subdir
         rnames = sorted({os.path.basename(r.rstrip('\\/')) for r in roots if r}, key=len,

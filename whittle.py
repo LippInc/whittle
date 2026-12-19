@@ -941,7 +941,7 @@ class Runner:
             return
         with self.spawning:
             for _ in range(100):
-                own = self.own | {child.pid for child in multiprocessing.active_children()}
+                own = self.own | {worker.pid for worker in getattr(self.matcher, '_pool', None) or ()}  # --match's
                 stray = children() - own - {proc.pid for proc in self.alive}
                 marks = {proc.mark.encode() for proc in self.alive}
                 killed = False
@@ -1608,7 +1608,6 @@ def shrink(args, runner):
         raise SystemExit(f'whittle: the answer goes to {out}, which is a folder or read-only, or a pipe or a device; '
                          'move it out of the way')  # a pipe no one reads (mkfifo) hung whittle at its first save
 
-
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
         data = b''.join(units)
@@ -1776,13 +1775,14 @@ def git(spec, *args, data=None):
     return done.stdout
 
 
-def revision(spec, skipped=()):
+def revision(spec, skipped=None):
     """A git revision as {path: bytes}: the folder whittle runs in, as the revision holds it, read from git's objects
     byte for byte (`git ls-tree`, then `git cat-file --batch`), so no checkout is touched. `git archive` would leave
     out files marked export-ignore and rewrite export-subst ones. Links and submodules are skipped. Names that would
     land outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else."""
     if spec.startswith('-'):  # git would read it as an option
         raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
+    skipped = [] if skipped is None else skipped
     blobs = []  # (object id, name)
     for entry in git(spec, 'ls-tree', '-r', '-z', spec).split(b'\0'):
         if entry:

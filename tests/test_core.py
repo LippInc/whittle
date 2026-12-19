@@ -816,6 +816,15 @@ class StrictTest(unittest.TestCase):
         found.full = Whole(f'exit {code}: {full}', full.echoes)
         return found
 
+    def test_with_no_whole_error_only_the_very_same_fingerprint_will_do(self):
+        # same()'s <str> takes any quoted text; with no whole error to check behind it, it may not
+        # (round 5: the line check now catches the CLI case, so this asks for it directly)
+        target, other = Outcome("exit 1: KeyError: <str>"), Outcome("exit 1: KeyError: 'x'")
+        self.assertTrue(same(target, other))
+        self.assertIsNone(target.full)
+        self.assertFalse(same_in_full(target, other))
+        self.assertTrue(same_in_full(target, Outcome("exit 1: KeyError: <str>")))
+
     def test_strict_keeps_what_the_signature_cuts(self):
         # non-key quoted values of 46 characters read `<str>` both; a 0-byte answer failed on the other, "verified"
         source = 'n1=1\nalpha_' + 'k' * 40 + '=1\n'
@@ -1479,6 +1488,9 @@ class LinesTest(unittest.TestCase):
                  'Ran 1 test in 0.001s\nFAILED (errors=1)\n'
         self.assertEqual(self.new([original], answer), '')
         self.assertNotEqual(self.new([original], answer + 'Ran 1 test in 0.001s, 1 skipped\n'), '')
+        # the input's name without its extension (tester B t17, pylint), but not another name
+        self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.whittled\n'), '')
+        self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progress\n'), '')
 
     def test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more(self):
         original = 'error[E0308]: mismatched types\n --> prog.rs:3:9\n  |\n3 |     let x: i32 = "a";\n' \
@@ -1500,6 +1512,10 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(self.new([original], answer), '')
         self.assertIn('Error: bang', self.new([original], answer + 'Error: bang\n'))
         self.assertIn('test_y.py', self.new([original], answer + 'test_y.py F [100%]\n'))
+        # node's `,` after an item that is no longer the last (tester B t02)
+        items = '  [errors]: [\n    Error: mirror 1 disabled,\n    TypeError: Invalid URL\n  ]\n'
+        answer = '  [errors]: [\n    Error: mirror 1 disabled\n  ]\n'
+        self.assertEqual(self.new([items], answer), '')
 
     def test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is(self):
         # Q1 t18 (rustc): a shrunk function warned `unused variable`, and every answer that did was searched again

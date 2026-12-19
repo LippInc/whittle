@@ -99,7 +99,7 @@ STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|e
                     re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
 #                            sizes, counts or places: it is kept
 WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
-COPIED_RUN = re.compile(r'<in>(?:[^\w<>]*<in>)+')  # words copied from the input one after another: one copy
+RUN_GAP = r'[^\w<>]*'  # what may stand between words copied from the input one after another, which are one copy
 KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
@@ -118,12 +118,57 @@ class Stop(Exception):
 
 
 class Outcome(str):
-    """How a failing run ended, as the search compares runs (`exit 1: KeyError: 'price' in total`), and `full`: its
-    strict fingerprint, which the final check compares too (None when there is none to compare)."""
+    """How a failing run ended, as the search compares runs (`exit 1: KeyError: 'price' in total`); `full`: its
+    strict fingerprint, a Whole, which the final check compares too (None when there is none to compare); `told`:
+    the error as printed, cut to 300 characters, for a person to read."""
     full = None
+    told = None
 
 
-def mask(text, source=None):
+class Whole(str):
+    """A strict fingerprint: its text, in which <in> stands for text copied from the input, and `echoes`: that text,
+    one per <in>, in order (see whole_alike)."""
+
+    def __new__(cls, text, echoes=()):
+        whole = super().__new__(cls, text)
+        whole.echoes = tuple(echoes)
+        return whole
+
+
+class Source:
+    """The input's text, for the strict fingerprint, which asks of each quoted value and word of a message whether it
+    was copied from the input. The input's words are a set, made once, so a word is looked up, not searched for. Other
+    text (a piece of a word: an echo that shrank inside it) is searched for, at most SEARCHES times per message, and
+    is not copied past that, which only makes the check stricter: on a 20 MB input one search takes about 20 ms, and
+    a message of 3,000 words found nowhere took 60 s per run. Searches made are kept (4,096 pieces of up to 200
+    characters): the same pieces come back run after run. Before, a cache of up to 64 KB values held 240 MB."""
+
+    def __init__(self, text):
+        self.text = text
+        self.words = frozenset(re.findall(r'\w+', text))
+        self.searched = {}  # piece -> whether the input holds it
+
+    def holds(self, piece, budget):
+        """Does the input hold `piece`? `budget` ([searches left]) is the message's own."""
+        if piece in self.words:
+            return True
+        if budget[0] <= 0:
+            return False
+        budget[0] -= 1  # counted whether or not the answer is kept: the same text always reads the same
+        found = self.searched.get(piece)
+        if found is None:
+            found = piece in self.text
+            if len(piece) <= 200:
+                if len(self.searched) >= 4096:
+                    self.searched.clear()
+                self.searched[piece] = found
+        return found
+
+
+SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
+
+
+def mask(text, source=None, size=None):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
     A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
@@ -135,22 +180,31 @@ def mask(text, source=None):
     `\\N{...}`) not followed by another path component stays intact (`\\z` and `\\q` both read `<path>` before).
     A status (`exit status 99`) keeps its number: a crash and a usage error differ only there.
 
-    With `source`, the text of the input, the mask is the strict one of the final check: a quoted value reads <in>
-    only when it was copied from the input (it shrinks with the input); any other quoted text stays, of any length.
-    A word copied from the input reads <in> too, and so does a run of such words: a message that repeats a long
-    input unquoted differed in full between the original and every answer, and the second search found nothing."""
+    With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to
+    `size` characters: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
+    any other quoted text stays, of any length. A word copied from the input reads <in> too, and so does a run of
+    such words: a message that repeats a long input unquoted differed in full between the original and every answer,
+    and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone
+    did not tell the input's two keys apart."""
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
-    kept, tag = [], '<\x00>'
+    kept, tag, slot = [], '<\x00>', '<\x01>'  # where kept text goes back, and where a copy of the input was
     while tag in text:
         tag = tag[:-1] + '\x00>'
+    while slot in text:
+        slot = slot[:-1] + '\x01>'
+    quoted, budget = [], [SEARCHES]
 
     def keep(match):
         word = match.group(0)
         if not match['status']:
             inner = word[1:-1]
             if source is not None:
-                return '<in>' if copied(inner, source) else word  # left as it is, to be masked like the rest
+                plain = unescaped(inner)
+                if not copied(plain, source, budget):
+                    return word  # left as it is, to be masked like the rest
+                quoted.append(plain)
+                return slot
             if not (len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner)):
                 return '<str>'
         kept.append(word)
@@ -159,22 +213,79 @@ def mask(text, source=None):
     text = KEEPABLE.sub(keep, text)
     text = PATH.sub('<path>', text)
     if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
-        text = WORD.sub(lambda m: '<in>' if not m[0].isdigit() and copied(m[0], source) else m[0], text)
-        text = COPIED_RUN.sub('<in>', text)
+        text, echoes = copies(text, slot, iter(quoted), source, budget)
     text = NUMBER.sub(lambda m: m[1] or 'N', text)
     if kept:
         it = iter(kept)
         text = re.sub(tag, lambda _: next(it), text)
-    return text
+    if source is None:
+        return text
+    pieces = text.split(slot)  # only the copies whose <in> is left after the cut are compared
+    text = pieces[0]
+    for n, piece in enumerate(pieces[1:]):
+        if size is not None and len(text) > size:
+            echoes = echoes[:n]
+            break
+        text += '<in>' + piece
+    return Whole(text if size is None else cut(text, size), echoes)
 
 
-@functools.lru_cache(maxsize=4096)
-def copied(value, source):
-    """Was this quoted text copied from the input? Whole, with repr's escapes (\\n, \\') undone, or word by word (a
-    value cut short or joined anew). Cached: the same values come back in run after run, and the input may be large."""
-    plain = re.sub(r'\\([nrt\\\'"])', lambda m: {'n': '\n', 'r': '\r', 't': '\t'}.get(m[1], m[1]), value)
+def copies(text, slot, quoted, source, budget):
+    """mask()'s strict part for unquoted words: (`text` with each word copied from the input, and each run of
+    copies with only blanks or punctuation between them, as one `slot`; the text of each, in order). `quoted` gives
+    the text of the quoted values already made slots."""
+    found = []
+
+    def word(match):
+        if match[0] == slot:
+            found.append(next(quoted))
+        elif not match[0].isdigit() and source.holds(match[0], budget):
+            found.append(match[0])
+        else:
+            return match[0]
+        return slot
+
+    text = re.sub(f'{re.escape(slot)}|{WORD.pattern}', word, text)
+    echoes, at = [], 0
+
+    def run(match):
+        nonlocal at
+        between = match[0].split(slot)[1:-1]
+        echoes.append(found[at] + ''.join(gap + echo for gap, echo in zip(between, found[at + 1:])))
+        at += len(between) + 1
+        return slot
+
+    return re.sub(f'{re.escape(slot)}(?:{RUN_GAP}{re.escape(slot)})*', run, text), echoes
+
+
+def unescaped(value):
+    """A quoted value with repr's escapes (\\n, \\') undone."""
+    return re.sub(r'\\([nrt\\\'"])', lambda m: {'n': '\n', 'r': '\r', 't': '\t'}.get(m[1], m[1]), value)
+
+
+def copied(plain, source, budget):
+    """Was this quoted text copied from the input? Word by word (a value cut short or joined anew), or, with no word
+    in it, whole."""
     words = re.findall(r'\w+', plain)
-    return plain in source or bool(words) and all(word in source for word in words)
+    return all(source.holds(word, budget) for word in words) if words else source.holds(plain, budget)
+
+
+def whole_alike(target, whole):
+    """Does a strict fingerprint match the target's? The same text, and at each <in> the answer's copy of the input is
+    the target's, or what is left of it once the input shrank: its characters in order, some left out ('BAD' of
+    'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD'). Before, a value found anywhere in the input would do: an answer failing on
+    the input's other key (case 8, the input naming both keys) was verified, and in a diff of code, which names every
+    key it looks up, always."""
+    if whole is None or whole != target:
+        return False
+    ours, theirs = getattr(whole, 'echoes', ()), getattr(target, 'echoes', ())
+    return len(ours) == len(theirs) and all(left_of(echo, of) for echo, of in zip(ours, theirs))
+
+
+def left_of(part, whole):
+    """Is `part` what is left of `whole` with some of its characters taken out?"""
+    rest = iter(whole)
+    return all(char in rest for char in part)
 
 
 def failure(text):
@@ -291,8 +402,9 @@ def error_lines(lines):
     written = [i for i, line in enumerate(lines) if line.strip()]
     if not written:
         return ['(no output)']
-    erring = [i for i in written if ERRORISH.search(lines[i]) and ERRORISH.search(mask(lines[i]))]  # mask: slow
-    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(mask(lines[i]))]
+    masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
+    erring = [i for i in masked if ERRORISH.search(masked[i])]
+    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(masked[i])]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (telling or erring or located or written)[-1]
     end = at + 1
@@ -362,24 +474,45 @@ def strict(text, source):
     """The fingerprint of the final check, which must match too before an answer is called verified: what signature()
     names, in full. Every line of each message, every exception of a chain, no cut at 120 characters, and quoted
     text of any length kept unless it was copied from the input (`source`): only paths, ids, numbers (but statuses),
-    and that copied text are masked. It caught what the signature let through: an answer of 0 bytes that failed on
-    another 46-character key (`KeyError: <str>` both)."""
-    return render_in_full(failure(text), source)
+    and that copied text are masked, each message cut at 2,000 characters. It caught what the signature let
+    through: an answer of 0 bytes that failed on another 46-character key (`KeyError: <str>` both). A Whole: what each
+    <in> stands for goes with it. `source`: the input's text, or a Source made of it."""
+    return render_in_full(failure(text), source if isinstance(source, Source) else prepared(source))
+
+
+@functools.lru_cache(maxsize=4)
+def prepared(text):
+    """A Source of the input's text, made once per text."""
+    return Source(text)
 
 
 def render_in_full(found, source):
-    """strict() from what failure() found."""
+    """strict() from what failure() found, with `source` a Source."""
     said, causes, frames, tests, form = found
+    echoes = []
 
     def whole(statement):
-        return cut(mask(' '.join(line.strip() for line in statement if line.strip()), source), 2000)
+        text = mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000)
+        echoes.extend(text.echoes)
+        return text
     if form == 'diagnostic':
         kind, message = diagnostic(said)
-        return f'{kind}: {whole([message])}'
+        return Whole(f'{kind}: {whole([message])}', echoes)
     if form == 'line':
         return whole(said)
     parts = [whole(said)] if said else []
-    return ' '.join(parts + ['in ' + f for f in frames] + [f'(from {whole(c)})' for c in causes] + tests)
+    return Whole(' '.join(parts + ['in ' + f for f in frames] + [f'(from {whole(c)})' for c in causes] + tests), echoes)
+
+
+def told(found):
+    """What failure() found as the program printed it, on one line, cut to 300 characters: for a person comparing two
+    errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
+    said, causes, frames, tests, _ = found
+
+    def line(statement):
+        return ' '.join(part.strip() for part in statement if part.strip())
+    return cut(' '.join([line(said)] * bool(said) + ['in ' + f for f in frames] + [f'(from {line(c)})' for c in causes]
+                        + tests), 300)
 
 
 def cut(text, size):
@@ -401,9 +534,19 @@ def same(target, outcome):
 
 
 def same_in_full(target, outcome):
-    """same(), and the same strict fingerprint too, where the target has one."""
+    """same(), and a strict fingerprint that matches the target's too (whole_alike). Where the target has none (its
+    whole error changed from run to run), the very same fingerprint: same()'s wildcard is safe only with the strict
+    check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
     full = getattr(target, 'full', None)
-    return same(target, outcome) and (full is None or getattr(outcome, 'full', None) == full)
+    if full is None:
+        return outcome == target
+    return same(target, outcome) and whole_alike(full, getattr(outcome, 'full', None))
+
+
+def in_full(outcome):
+    """An outcome's strict fingerprint and what its <in>s stand for: two runs alike to the letter have the same."""
+    full = getattr(outcome, 'full', None)
+    return full, getattr(full, 'echoes', ())
 
 
 def fails_otherwise(target, outcomes):
@@ -415,8 +558,10 @@ def fails_otherwise(target, outcomes):
 
 
 def two_errors(target, outcome):
-    """The original's whole error and an answer's, one under the other, for a person to compare."""
-    return f'  original: {cut(target.full, 300)}\n  answer:   {cut(outcome.full, 300)}'
+    """The original's error and an answer's as printed, one under the other, for a person to compare."""
+    def shown(outcome):
+        return getattr(outcome, 'told', None) or cut(getattr(outcome, 'full', None) or outcome, 300)
+    return f'  original: {shown(target)}\n  answer:   {shown(outcome)}'
 
 
 def ends(file):
@@ -487,7 +632,7 @@ class Runner:
         self.told = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
-        self.source = None  # the input's text, for the strict fingerprint; None: none is made (check)
+        self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
@@ -527,7 +672,8 @@ class Runner:
         found = failure(text)
         outcome = Outcome(how + render(found))
         if self.source is not None:
-            outcome.full = how + render_in_full(found, self.source)
+            full = render_in_full(found, self.source)
+            outcome.full, outcome.told = Whole(how + full, full.echoes), how + told(found)
         return outcome
 
     def matches(self, text):
@@ -1015,7 +1161,7 @@ def shrink(args, runner):
             data = b''.join(kept)
         return data
 
-    runner.source = decoded(original)
+    runner.source = Source(decoded(original))
     target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
     replaced = ' (replacing the file that was there)' if out.exists() else ''
@@ -1475,7 +1621,7 @@ def diff(args, runner):
                              'on something outside GOOD and BAD')
         return found
 
-    runner.source = '\n'.join(source)  # what a message may quote from the input: the changed files, or values
+    runner.source = Source('\n'.join(source))  # what a message may quote from the input: the changed files, or values
     target = trust(runner, args, 'BAD', attempt, edits)
     clean = [fp for fp, _ in runner.repeat(attempt, [])]
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))})')

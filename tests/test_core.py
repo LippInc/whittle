@@ -573,7 +573,8 @@ class StrictTest(unittest.TestCase):
 
     def outcome(self, text, source, code=1):
         found = whittle.Outcome(f'exit {code}: {whittle.signature(text)}')
-        found.full = f'exit {code}: {whittle.strict(text, source)}'
+        full = whittle.strict(text, source)
+        found.full = whittle.Whole(f'exit {code}: {full}', full.echoes)
         return found
 
     def test_strict_keeps_what_the_signature_cuts(self):
@@ -626,6 +627,48 @@ class StrictTest(unittest.TestCase):
         self.assertTrue(whittle.same_in_full(target, target))
         self.assertFalse(whittle.same_in_full(target, drifted))
         self.assertIn('original: exit 1: KeyError', whittle.two_errors(target, drifted))
+
+
+    def test_a_copy_of_the_input_must_be_what_is_left_of_the_targets(self):
+        # both keys in the input (case 8 with the other key named once; any diff of code names them): both read <in>,
+        # and an answer failing on the other key was verified, in shrink and in diff
+        key = 'k' * 40
+        source = f'n1=1\nalpha_{key}=1\nsee=beta_{key}\n'
+        target = self.outcome(f"KeyError: 'beta_{key}'\n", source)
+        self.assertEqual(target.full, 'exit 1: KeyError: <in>')
+        self.assertFalse(whittle.same_in_full(target, self.outcome(f"KeyError: 'alpha_{key}'\n", source)))
+        self.assertTrue(whittle.same_in_full(target, self.outcome(f"KeyError: 'beta_{key}'\n", source)))
+        echo = 'a' * 50 + 'BAD' + 'b' * 50  # an echo that shrank with the input still matches, quoted or not
+        quoted = self.outcome(f"ValueError: invalid payload '{echo}'\n", echo)
+        self.assertTrue(whittle.same_in_full(quoted, self.outcome("ValueError: invalid payload 'aBADb'\n", echo)))
+        self.assertFalse(whittle.same_in_full(quoted, self.outcome("ValueError: invalid payload 'DAB'\n", echo)))
+        words = 'one two BAD three'  # unquoted (the signature keeps 120 characters of it; this check, all)
+        self.assertTrue(whittle.whole_alike(whittle.strict(f'ValueError: at {words}; here\n', words),
+                                            whittle.strict('ValueError: at one BAD; here\n', words)))
+        self.assertFalse(whittle.whole_alike(whittle.strict(f'ValueError: at {words}; here\n', words),
+                                             whittle.strict('ValueError: at three one; here\n', words)))
+        code = "try:\n    f()\nexcept (TypeError, ValueError):\n    pass\n"  # an exception's name in the code
+        self.assertFalse(whittle.whole_alike(whittle.strict('TypeError: bad\n', code), whittle.strict('ValueError: bad\n', code)))
+
+    def test_a_big_input_and_a_long_message_stay_quick(self):
+        # each word of a message was searched for in the whole input: 3,000 new words on 20 MB took 60 s per run;
+        # and a cache of every quoted value (up to 64 KB each) held 240 MB after 4,096 runs
+        letters = 'abcdefghijklm'
+        source = whittle.Source(''.join(letters[i * 7 % 13] for i in range(4_000_000)))  # 4 MB, one word
+        new = ' '.join('zq' + ''.join(letters[int(d)] for d in str(i)) for i in range(3000))
+        start = time.perf_counter()
+        for _ in range(2):
+            whittle.strict(f'ValueError: {new}\n', source)
+        self.assertLess(time.perf_counter() - start, 2)
+        echo = source.text[:60000]
+        tracemalloc.start()
+        try:
+            for i in range(200):
+                whittle.strict(f"ValueError: invalid payload '{echo[i:]}'\n", source)
+            held = tracemalloc.get_traced_memory()[0]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(held, 2_000_000)
 
 
 class FingerprintTest(unittest.TestCase):

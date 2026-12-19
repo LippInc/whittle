@@ -565,12 +565,23 @@ class FormatShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn("0 bytes fail as the target by its fingerprint, but with another whole error:\n"
                       f"  original: exit 1: KeyError: 'beta_{'k' * 40}' in <module>\n"
-                      '  answer:   exit 1: KeyError: <in> in <module>\n'
+                      f"  answer:   exit 1: KeyError: 'alpha_{'k' * 40}' in <module>\n"  # as printed (masked, it read <in>)
                       'so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertNotIn('an empty input fails the same way', out)
         self.assertIn(b'alpha_' + b'k' * 40 + b'=', answer)  # it fails on beta only while alpha is there
         self.assertLessEqual(int(re.search(r'in (\d+) runs', out)[1]), 40)  # the second search is inside --max-runs
+
+    def test_an_answer_failing_on_another_key_the_input_names_is_searched_again(self):
+        # as above, with the other key named once in the input: both keys read <in> in the whole error, so the
+        # 0-byte answer (failing on alpha_k...) was verified; an <in> must now be what is left of the target's copy
+        key = 'k' * 40
+        data = ''.join(f'n{i}={i}\n' for i in range(3)) + f'alpha_{key}=1\nsee=beta_{key}\n'
+        code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('0 bytes fail as the target by its fingerprint, but with another whole error', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(f'alpha_{key}='.encode(), answer)
 
     def test_an_unquoted_echo_of_the_input_is_not_searched_again(self):
         # the signature keeps the first 120 characters of a message, here all prose; the strict fingerprint keeps all
@@ -800,6 +811,20 @@ class DiffTest(CliTest):
         self.assertIn('GOOD fails as the target by its fingerprint, but with another whole error', out)
         self.assertIn(f'1 of 2 changes cause it', out)
         self.assertIn(f'    + {alpha}=1\nverified: GOOD + these fails as the target 3/3', out)
+
+    def test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again(self):
+        # BAD drops both dict entries and fails on alpha_k...; GOOD minus beta's entry fails on beta_k...: both keys
+        # are in the code, so both read <in>, and that answer was verified (and BAD minus it "fails that way" too)
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+        lookups = f"d[{alpha!r}]\nd[{beta!r}]\n"
+        good = self.write('good/app.py', f"d = {{\n    {beta!r}: 2,\n    {alpha!r}: 1,\n}}\n" + lookups)
+        bad = self.write('bad/app.py', 'd = {\n}\n' + lookups)
+        code, out = whittle('diff', good, bad, '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('fail as the target by its fingerprint, but with another whole error', out)
+        self.assertIn(f"1 of 2 changes cause it", out)
+        self.assertIn(f"    -     {alpha!r}: 1,\nverified: GOOD + these fails as the target 3/3; BAD - these fails that way "
+                      '0/3\nso reverting just these ends this failure', out)
 
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,

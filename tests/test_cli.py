@@ -512,22 +512,27 @@ class ShrinkTest(CliTest):
     def test_a_child_that_leaves_its_process_group_is_killed_too(self):
         # round 3 (L1): Linux: a run's `setsid x &` and a double-fork daemon are outside its process group, and 26 of
         # 26 outlived the search; Windows: a run's `cmd /c start /b` child outlived its run (taskkill ran only on a
-        # run that hung, and found no tree once the parent had ended)
-        marks = [os.path.join(self.dir, f'mark{i}') for i in range(3)]
-        later = 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).write_text("x")'
-        if os.name == 'nt':
-            commands = [['cmd', '/c', 'start', '/b', PY, '-c', later, mark] for mark in marks[:1]]
-        else:
-            daemon = self.write('daemon.py', 'import os, sys, time\nif os.fork() == 0:\n    os.setsid()\n'
-                                             '    if os.fork() == 0:\n        time.sleep(2)\n        open(sys.argv[1], "w").close()\n'
-                                             '    os._exit(0)\n')
-            commands = [['sh', '-c', f'setsid {shlex.quote(PY)} -c {shlex.quote(later)} {shlex.quote(marks[0])} & exit 0'],
-                        [PY, daemon, marks[1]],
-                        ['sh', '-c', f'env -i setsid {shlex.quote(PY)} -c {shlex.quote(later)} {shlex.quote(marks[2])} & exit 0']]
-        for command in commands:
-            code, out = whittle('check', '--runs', '2', '-j', '1', '--', *command)
+        # run that hung, and found no tree once the parent had ended). The first run starts a child that writes its
+        # mark 1 s later and ends at once; the second run takes 2 s, so a child that outlives its run writes the mark
+        # while whittle still runs (at whittle's end a job is closed anyway)
+        later = 'import pathlib, sys, time; time.sleep(1); pathlib.Path(sys.argv[1]).write_text("x")'
+        starter = self.write('starter.py', (
+            'import os, subprocess, sys, time\ncount = sys.argv[1] + ".n"\n'
+            'n = int(open(count).read()) + 1 if os.path.exists(count) else 1\nopen(count, "w").write(str(n))\n'
+            'if n > 1:\n    time.sleep(2)\n    sys.exit()\n'
+            f'later = [sys.executable, "-c", {later!r}, sys.argv[1]]\n'
+            'if sys.argv[2] == "start":\n    subprocess.Popen(["cmd", "/c", "start", "/b"] + later)\n'
+            'elif sys.argv[2] == "setsid":\n    subprocess.Popen(later, start_new_session=True)\n'
+            'elif sys.argv[2] == "bare":  # its environment emptied: no mark of its run\n'
+            '    subprocess.Popen(later, start_new_session=True, env={})\n'
+            'else:  # a daemon\'s double fork\n    if os.fork() == 0:\n        os.setsid()\n'
+            '        if os.fork() == 0:\n            os.execv(later[0], later)\n        os._exit(0)\n'))
+        hows = ['start'] if os.name == 'nt' else ['setsid', 'daemon', 'bare']
+        marks = [os.path.join(self.dir, f'mark-{how}') for how in hows]
+        for how, mark in zip(hows, marks):
+            code, out = whittle('check', '--runs', '2', '-j', '1', '--', PY, starter, mark, how)
             self.assertEqual(code, 0, out)
-        time.sleep(3.5)
+        time.sleep(1.5)
         self.assertEqual([mark for mark in marks if os.path.exists(mark)], [], 'a process a run left outlived the run')
 
     @unittest.skipIf(os.name == 'nt', 'Windows cannot send SIGTERM or SIGHUP (TerminateProcess is not a signal)')
@@ -983,7 +988,7 @@ class DiffTest(CliTest):
         # BAD adds a file, stopped whittle with "Permission denied" or "Cannot create a file when that file already
         # exists"; and a run that turned sub/ into a link to a folder outside had whittle write sub/x.txt through it
         outside = os.path.join(self.dir, 'outside')
-        os.makedirs(outside)
+        self.write('outside/precious.txt', 'mine\n')  # round 3: whittle now removes what a run made; never through a link
         for side, app in (('good', 'ok\n'), ('bad', 'ok\nBAD\n')):
             self.write(f'{side}/app.txt', app)
             self.write(f'{side}/keep.txt', 'keep\n')
@@ -993,7 +998,7 @@ class DiffTest(CliTest):
                 "capture_output=True)\n" if os.name == 'nt' else 'def link(to, name):\n    os.symlink(to, name)\n')
         script = self.write('swap.py', (
             'import os, shutil, subprocess, sys\n' + link +
-            "os.path.lexists('loop') or link(os.getcwd(), 'loop')  # a link back up: never walked into\n"
+            "sys.argv[1] == 'outside' or os.path.lexists('loop') or link(os.getcwd(), 'loop')  # a link back up\n"
             "assert open('keep.txt').read() == 'keep\\n' and open('sub/x.txt').read() == 'x\\n'\n"
             "bad = 'BAD' in open('app.txt').read()\n"
             "os.remove('keep.txt'); os.makedirs('keep.txt/inside')\n"
@@ -1003,13 +1008,13 @@ class DiffTest(CliTest):
             f"else: link({outside!r}, 'sub')\n"
             "os.path.exists('added.txt') or os.makedirs('added.txt/d')\n"
             "if bad: raise ValueError('bad')\n"))
-        for how in ('file', 'link'):
+        for how in ('file', 'link', 'outside'):  # outside: sub/ a link out and nothing else, so it is the next stage's
             code, out = whittle('diff', '-j', '1', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'), '--',
                                 PY, script, how)
             self.assertEqual(code, 0, out)
             self.assertIn('app.txt:2\n    + BAD', out)
             self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
-            self.assertEqual(os.listdir(outside), [], 'whittle wrote through a link a run made')
+            self.assertEqual(os.listdir(outside), ['precious.txt'], 'whittle wrote or deleted through a link a run made')
         self.assertCleanExit(out)
 
     def test_a_revision_git_cannot_read_says_why(self):

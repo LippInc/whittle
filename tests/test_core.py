@@ -739,11 +739,14 @@ class FormatsTest(unittest.TestCase):
                       '\n\n___________ test_b ___________\n', '\n\nTraceback (most recent call last):\n  File "x"\nKeyError: 1'):
             self.assertNotIn('summary', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
             self.assertNotIn('test_b', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
-        start = time.perf_counter()  # a long output after the blank line costs no time
+        start = time.perf_counter()  # a long output after the blank line costs no time: MESSAGE_TAIL of it is read
         long = PY_TRACE.format(said='ValueError: x\n\n' + 'y 1234 /tmp/a.txt\n' * 20000)
         self.assertTrue(whittle.signature(long).startswith('ValueError: x y N <path> y N <path>'))
         whittle.strict(long, '')
         self.assertLess(time.perf_counter() - start, 1)
+        self.assertLess(sum(len(line) for line in whittle.failure(long)[0]), whittle.MESSAGE_TAIL + 100)
+        for runner in ('\n\nFAILED t.py::test_a - ConfigError: x', '\n\nFAIL: test_a (t.Case)\n'):  # no rule above
+            self.assertNotIn('FAIL', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
         # what the program prints right under the message, with no blank line, is still not part of it (row r6)
         self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job abcdef')),
                          'ValueError: negative amount in validate')
@@ -777,10 +780,15 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(whittle.signature(pytest('ValueError: Invalid configuration\n\nPort: must be positive')),
                          'ValueError: Invalid configuration Port: must be positive test_a.py::test_a')
         pair(php, 'Invalid configuration\n\nport: must be positive', 'Invalid configuration\n\nhost: missing')
-        # a log line above, past a blank line, is not taken for the message of an error named as one
-        self.assertEqual(whittle.signature(NODE.format(said='TypeError: x is not a function').replace(
-            'C:\\app\\ledger.js:8\n    throw new Error("...");\n    ^\n\n', 'Note: loading config\n\n')),
-            'TypeError: x is not a function in validateCsv')
+        # a log line above, past a blank line, is not taken for the message of an error named as one, even when it
+        # names an error itself; nor is Node's copy of the source line above the ^ (the program's text)
+        for log in ('Note: loading config', 'Error: retrying'):
+            self.assertEqual(whittle.signature(NODE.format(said='TypeError: x is not a function').replace(
+                'C:\\app\\ledger.js:8\n    throw new Error("...");\n    ^\n\n', log + '\n\n')),
+                'TypeError: x is not a function in validateCsv')
+        thrown = NODE.format(said='port invalid\n\nsee the docs').replace('throw new Error("...");',
+                                                                             'console.log("TypeError: " + x); throw x;')
+        self.assertEqual(whittle.signature(thrown), 'see the docs in validateCsv')
 
 
 class StrictTest(unittest.TestCase):

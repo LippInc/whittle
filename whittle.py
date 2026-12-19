@@ -557,6 +557,11 @@ def fails_otherwise(target, outcomes):
     return None
 
 
+def differs(target):
+    """How an answer that fails as the target by its fingerprint can still differ, for the NOT verified line."""
+    return 'with another whole error' if target.full is not None else 'not exactly'
+
+
 def two_errors(target, outcome):
     """The original's error and an answer's as printed, one under the other, for a person to compare."""
     def shown(outcome):
@@ -958,10 +963,41 @@ def trust(runner, args, what, attempt, candidate):
     if runner.timeout is None:
         runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
     target = outcomes.pop()
-    if len({getattr(fp, 'full', None) for fp, _ in results}) > 1:
+    if len({in_full(fp) for fp, _ in results}) > 1:
         print('the whole error changes from run to run, so only its fingerprint is compared')
         target.full = None
     return target
+
+
+def steady(runner, attempt, candidate, target):
+    """Before a second search: run the original again, --runs times. Its whole error must still be the one trust()
+    saw, else it changes from run to run after all (a set in a message is printed in an order that changes with each
+    process's string hashes: three runs agree one time in four) and is dropped, as there. False when it is."""
+    again = [fp for fp, _ in runner.repeat(attempt, candidate)]
+    if all(in_full(fp) == in_full(target) for fp in again if fp == target):
+        return True
+    print('the whole error changes from run to run, so only its fingerprint is compared')
+    target.full = None
+    return False
+
+
+def search_again(runner, attempt, original, target, ended, what):
+    """After the check of the first answer (`ended`: its runs), whether to search again comparing whole errors: the
+    first run that fails as the target by its fingerprint but not in full, said with both errors, else None. When the
+    original's whole error proves to change from run to run (steady), whole errors are not compared, fingerprints are,
+    exactly: an answer that matched only through same()'s <str> is searched again too."""
+    other = fails_otherwise(target, ended)
+    if other is None or runner.stopped:
+        return None
+    if steady(runner, attempt, original, target):
+        print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
+              f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
+        return other
+    other = fails_otherwise(target, ended)
+    if other is not None:
+        print(f'{what} fail as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
+              'so whittle searches again from the start, comparing fingerprints exactly')
+    return other
 
 
 def stage(runner, files, seed=None):
@@ -1165,17 +1201,15 @@ def shrink(args, runner):
     target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
     replaced = ' (replacing the file that was there)' if out.exists() else ''
-    alike = same  # the search compares signatures; the check of its answer compares strict fingerprints too
-    while True:
+    alike = same if target.full is not None else same_in_full  # the search compares signatures (exactly when there
+    while True:                                                # is no strict fingerprint); the check, strict ones too
         data = search()
         searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
         ended = [fp for fp, _ in runner.repeat(attempt, data)]
-        other = fails_otherwise(target, ended)
-        if other is None or alike is same_in_full or runner.stopped:
+        if alike is same_in_full or search_again(runner, attempt, original, target, ended, f'{len(data):,} bytes') is None:
             break
-        print(f'{len(data):,} bytes fail as the target by its fingerprint, but with another whole error:\n'
-              f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
+    other = fails_otherwise(target, ended)
     save_error = None
     try:
         write_file(out, data)
@@ -1187,7 +1221,7 @@ def shrink(args, runner):
           f'{searched} runs{where}\n'
           + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target by its fingerprint in {args.runs}/{args.runs} runs, but '
-             f'with another whole error:\n{two_errors(target, other)}' if other is not None else
+             f'{differs(target)}:\n{two_errors(target, other)}' if other is not None else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
              '(`whittle check` shows how often) or depends on something outside the input'))
     if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
@@ -1630,8 +1664,8 @@ def diff(args, runner):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
                             if in_trees and target != 'timeout' else '') + hint(runner, target))
-    alike = same  # the search compares signatures; the check of its answer compares strict fingerprints too
-    if any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
+    alike = same if target.full is not None else same_in_full  # as in shrink
+    if alike is same and any(same(target, fp) for fp in clean):  # only the whole error tells GOOD's failure from BAD's
         print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
               'errors')
         alike = same_in_full
@@ -1639,21 +1673,21 @@ def diff(args, runner):
         found = search()
         searched = len(runner.runs)  # the runs that found it; the check's runs are the N/N below
         ended = [fp for fp, _ in runner.repeat(attempt, found)]
-        other = fails_otherwise(target, ended)
-        if other is None or alike is same_in_full or runner.stopped:
+        if alike is same_in_full or search_again(runner, attempt, edits, target, ended,
+                                                 f'{len(found)} of {len(edits)} changes') is None:
             break
-        print(f'{len(found)} of {len(edits)} changes fail as the target by its fingerprint, but with another whole '
-              f'error:\n{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
+    other = fails_otherwise(target, ended)
     print(f'{len(found)} of {len(edits)} changes cause it ({searched} runs):')
     print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     yes = sum(same_in_full(target, fp) for fp in ended)
-    back = sum(alike(target, fp) for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
+    back = sum(same_in_full(target, fp) for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
     ok = yes == args.runs
     print(f'{"verified" if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
           f'BAD - these fails that way {back}/{args.runs}'
           + (('\nso reverting just these ends this failure' if not back else '\nother changes cause it too') if ok else
-             f'\nits whole error is another than the target\'s:\n{two_errors(target, other)}' if other is not None else
+             f'\nit fails as the target by its fingerprint, but {differs(target)}:\n{two_errors(target, other)}'
+             if other is not None else
              '\nthe failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
              'something outside GOOD and BAD'))
     return 0 if ok else 1

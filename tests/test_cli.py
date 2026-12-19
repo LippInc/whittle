@@ -467,8 +467,21 @@ def needs(*tools):
 DRIFTS = ("import os, sys\ndata = open(sys.argv[1], 'rb').read()\nlog = sys.argv[2]\n"
           "seen = open(log).read().split().count(data.hex()) if os.path.exists(log) else 0\n"
           "open(log, 'a').write(data.hex() + '\\n')\nif b'BAD' in data:\n"
-          "    raise ValueError(repr(('first' if seen < 2 else 'later') + ' of the runs of this input, at length 41+'))\n")
-#   fails on BAD with one message for the first 2 runs of an input and another, as long, for the later ones
+          "    raise ValueError(repr(('first' if seen < 2 or data == b'x\\nBAD\\ny\\n' else 'later')\n"
+          "                          + ' of the runs of this input, at length 41+'))\n")
+#   fails on BAD with one message for the first 2 runs of an input and another, as long, for the later ones; the
+#   original (x BAD y) always with the first: whittle runs it again before a second search, to see that it holds
+
+
+COLUMNS = ("import secrets, sys\nlines = open(sys.argv[1]).read().split()\n"
+           "meta = dict(line.split('=', 1) for line in lines if '=' in line)\nmeta['currency']\n"
+           "raise KeyError(f'the header row has no qty column (request {secrets.token_urlsafe(30)})')\n")
+#   two bugs: no currency line (`KeyError: 'currency'`), else a long message with a random part, which no two runs share
+ORDER = ("import os, sys\ndata = open(sys.argv[1], 'rb').read()\nlog = sys.argv[2]\n"
+         "seen = open(log).read().split().count(data.hex()) if os.path.exists(log) else 0\n"
+         "open(log, 'a').write(data.hex() + '\\n')\nif b'currency=' not in data:\n    raise KeyError('currency')\n"
+         "raise KeyError(('one' if seen < 3 else 'another') + ' order of the columns the header row lacks')\n")
+#   the same two bugs; the long message is the same for the first 3 runs of an input, then another
 
 
 class FormatShrinkTest(CliTest):
@@ -602,6 +615,27 @@ class FormatShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('the whole error changes from run to run, so only its fingerprint is compared', out)
         self.assertEqual(answer, b'BAD')
+
+    def test_a_whole_error_that_changes_between_runs_still_tells_a_key_apart(self):
+        # without the whole error, same()'s <str> took any quoted text: `KeyError: <str>` (a long message holding a
+        # random request id) took the 0-byte answer's `KeyError: 'currency'`, another bug, and said verified
+        script = self.write('cols.py', COLUMNS)
+        code, out, answer = self.shrink('sheet.txt', 'name=shop\ncurrency=EUR\ncols:sku,name\n', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('the whole error changes from run to run, so only its fingerprint is compared', out)
+        self.assertEqual(answer, b'currency=')
+
+    def test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too(self):
+        # three runs can agree by chance (a set's order in a message); whittle runs the original again before its
+        # second search, sees the whole error change, and compares fingerprints exactly instead
+        script, log = self.write('order.py', ORDER), os.path.join(self.dir, 'seen.log')
+        code, out, answer = self.shrink('sheet.txt', 'name=shop\ncurrency=EUR\n', PY, script, '{}', log,
+                                        options=('-j', '1'))
+        self.assertEqual(code, 0, out)
+        self.assertIn("0 bytes fail as the target by its fingerprint, but not exactly:\n  original: exit 1: KeyError: "
+                      "'one order", out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(answer, b'currency=')
 
     def test_an_answer_whose_whole_error_differs_again_is_not_verified(self):
         script, log = self.write('drifts.py', DRIFTS), os.path.join(self.dir, 'seen.log')

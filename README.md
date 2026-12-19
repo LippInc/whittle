@@ -52,12 +52,12 @@ so reverting just these ends this failure
 ## Try it in five minutes
 
 ```
-git clone https://github.com/LippInc/whittle && cd whittle     # Python 3.9+, nothing else
+git clone https://github.com/LippInc/whittle && cd whittle
 python3 -m unittest discover -s tests                            # the test suite
 ```
 
-A price list with one bad price (`"1,50"`) crashes a script that totals it. whittle shrinks it to the smallest list
-that still crashes it in the same place:
+A price list with one bad price (`"1,50"`) crashes a script that totals it; whittle shrinks it to the smallest list
+crashing it the same way:
 
 <!-- run prices -->
 ```
@@ -71,7 +71,7 @@ verified: fails as the target in 3/3 runs
 ```
 <!-- end prices -->
 
-A test that fails only sometimes. `check` runs it and lists every way it ended (exit 1 if more than one):
+A test that fails only sometimes: `check` lists every way it ended (exit 1 if more than one):
 
 <!-- run check -->
 ```
@@ -86,13 +86,13 @@ $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.
 ## Three real failures
 
 **A regression in pytest** (above). `python3 tests/real/run_15412.py` clones pytest, bisects, then runs whittle on
-the pull request, on the commit, and on the commit with `--match` for the message (which ends at the message string
-alone). Output: [docs/runs/pytest.txt](docs/runs/pytest.txt).
+the pull request, the commit, and the commit with `--match` for the message (ending at the message string
+alone): [docs/runs/pytest.txt](docs/runs/pytest.txt).
 
 **A crash in Python's email package**, in a script reading a synthetic mailing-list archive with two real CPython
-bugs planted in it ([gh-159621](https://github.com/python/cpython/issues/159621),
+bugs planted ([gh-159621](https://github.com/python/cpython/issues/159621),
 [gh-151857](https://github.com/python/cpython/issues/151857)). whittle keeps the first; `--any-failure` drifts to an
-empty file, which crashes the script's own statistics:
+empty file, crashing the script's own statistics:
 
 <!-- run mailbox -->
 ```
@@ -118,8 +118,8 @@ an empty input fails the same way, so this failure does not depend on the input
 <!-- end mailbox -->
 
 **A test that passes in the terminal and fails in a git hook**, in a throwaway repository: git exports variables to
-a pre-commit hook, and one points the test's `git add` at the outer commit's index. whittle runs inside the hook and
-compares the two environments:
+a pre-commit hook; one points the test's `git add` at the outer commit's index. whittle, inside the hook, compares
+the two environments:
 
 <!-- run hook -->
 ```
@@ -147,17 +147,18 @@ so reverting just these ends this failure
 whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing Input", 2002), with a thin layer per mode:
 
 1. **Trust the failure first.** The failing case runs `--runs` times (default 3); passing or flaky cases stop here.
-   The slowest run sets the timeout for later runs (three times as long, plus a second).
+   Later runs time out at three times the slowest, plus a second.
 2. **Name the failure.** A fingerprint is how the run ended (exit code, signal or timeout) plus what survives input
    changes: the exception (any name or language), its message (all lines, first 120 characters), its cause,
    innermost function, failed tests (or a compiler's first error and its notes). Paths, numbers (not exit statuses),
    ids, quoted values (not keys or short names), addresses and times are masked.
 3. **Search.** Units (blocks, lines, tokens, changes, variables) split into chunks; each chunk and its complement are
    tried. A candidate with the *same* fingerprint becomes the new set; otherwise chunks halve down to single units (1-minimal).
-4. **Check, strictly.** `verified` means every check run of the answer failed as the target, by fingerprint and by
-   *whole* error (every message line and cause, uncut; only paths, ids, numbers and text copied from the input
-   masked). If only the whole error differs, whittle shows both and searches again comparing whole errors; still
-   different, or flaky: NOT verified, exit 1. A diff is checked backwards too: BAD minus the answer must not fail.
+4. **Check, strictly.** `verified`: every check run of the answer failed as the target, by fingerprint and by
+   *whole* error (all its lines and causes, 2,000 characters each; paths, ids, numbers masked, and input copies if
+   the answer's is what is left of the original's). If only the whole error differs, whittle shows both, searches
+   again by whole errors; still different, or flaky: NOT verified, exit 1. A whole error changing between runs is
+   dropped: fingerprints must be equal. If BAD minus a diff's answer still fails, other changes cause it too.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
@@ -168,15 +169,15 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 
 ## Decisions
 
-- **Same failure, not the same words.** Grep drifts on pytest (above) and any non-zero exit to the easiest bug (the
-  mailbox), so whittle compares fingerprints (step 2), message included: type alone let pytest's broken constructor
+- **Same failure, not the same words.** Grep drifts on pytest (above), any non-zero exit to the easiest bug (the
+  mailbox): whittle compares fingerprints (step 2), message included, as type alone let pytest's broken constructor
   pass for the real `TypeError`.
 - **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket (a lone `{` on
-  the next line too): a JSON object or function goes in one step, still well-formed, with no parser. Diffs too.
-- **Bytes only inside long runs** (over 16 letters, digits or blanks): a whole-file byte round cost runs and
-  removed nothing on the price list.
-- **The answer is `FILE.whittled.EXT`** (replaces an earlier one and says so), not `FILE.min.EXT`, often a
-  real minified file.
+  the next line too): a JSON object or function goes in one step, well-formed, no parser needed. Diffs too.
+- **Bytes only inside long runs** (over 16 letters, digits or blanks): a whole-file byte round removed nothing on the
+  price list.
+- **The answer is `FILE.whittled.EXT`** (an earlier one replaced, and said), not `FILE.min.EXT`, often a real
+  minified file.
 - **No shell.** Words after `--` run as given; `{}` becomes the candidate's path, even inside a word (like
   `find -exec`).
 - **Git revisions come from git's objects**, byte for byte as committed; your checkout is untouched.
@@ -221,8 +222,8 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | a `--timeout` too short for the program to start | `shrink`'s empty answer, or `diff`'s refusal, says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so`, `test_a_timeout_too_short_for_a_diff_says_to_raise_it` |
 | wrong inputs, no `--`, an option set to 0, a negative, `nan`, `inf`, a `--timeout` past 11 days, `--runs` past 100,000, `-j` past 256, an option the mode does not use | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
 | **Huge** | | |
-| a 20 MB file, the culprit inside one long word (of letters only too: 1 MB) or 100 KB of blanks | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself`, `test_a_culprit_inside_one_long_word_of_letters`, `test_a_culprit_inside_a_long_run_of_blanks`, `test_a_word_of_a_megabyte_is_cut_into_pieces_first` |
-| a command that prints megabytes | reads the first and last 64 KB of stdout and of stderr (see Limits) | `test_an_error_after_a_flood_is_seen_in_bounded_time`, `test_an_error_on_stderr_survives_a_flood_on_stdout`, `test_an_error_before_a_long_dump_on_the_same_stream_is_seen`, `test_match_sees_a_needle_before_a_long_log` |
+| a 20 MB file, the culprit inside one long word (of letters only too: 1 MB) or 100 KB of blanks | shrinks to the culprit alone; a long message costs no time | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_big_input_and_a_long_message_stay_quick`, `test_a_culprit_inside_a_long_word_shrinks_to_itself`, `test_a_culprit_inside_one_long_word_of_letters`, `test_a_culprit_inside_a_long_run_of_blanks`, `test_a_word_of_a_megabyte_is_cut_into_pieces_first` |
+| a command that prints megabytes (cut inside a UTF-8 character too), or long runs of blanks | reads the first and last 64 KB of stdout and of stderr (see Limits), in linear time | `test_a_utf8_output_cut_inside_a_character_is_still_utf8`, `test_a_long_run_of_blanks_takes_no_time`, `test_an_error_after_a_flood_is_seen_in_bounded_time`, `test_an_error_on_stderr_survives_a_flood_on_stdout`, `test_an_error_before_a_long_dump_on_the_same_stream_is_seen`, `test_match_sees_a_needle_before_a_long_log` |
 | an exception whose message quotes a long input (`'`, `‘’`, backticks; Windows' code page) | shrinks to the culprit (unquoted: see Limits) | `test_an_exception_that_echoes_a_long_input_still_shrinks`, `test_a_quoted_input_shrinks_to_its_culprit`, `test_same_lets_a_long_quoted_value_shrink`, `test_curly_quotes_and_backticks_are_quoted_values`, `test_output_in_the_windows_code_page_is_read`, `test_an_unquoted_echo_of_the_input_is_not_searched_again` |
 | an input nothing can be removed from | kept whole (100 %); the search's memory stays flat | `test_nothing_to_remove_reads_100_percent`, `test_search_stays_small_when_nothing_can_go` |
 | a tree of many files | fewer runs at a time, as each needs its own copy | `test_a_large_tree_gets_fewer_parallel_runs` |
@@ -238,22 +239,22 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | output holding mask's `<\x00>` tag and quotes | tag kept intact, nothing doubled | `test_mask_keeps_stray_nul_tags_in_the_input` |
 | backslash escapes (`\z`, `\x81`, `\u00e9`, `\N{...}`) | kept intact, not masked as paths | `test_mask_keeps_backslash_escapes_and_masks_real_paths`, `test_backslash_escapes_are_not_masked_as_paths` |
 | compiler or linter output with a trailing count (clang, gcc, mypy, rustc, ESLint) | the first error without its place, with the notes under it; never the count | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary`, `test_what_a_compiler_prints_under_its_error_counts`, `test_a_rustc_error_keeps_what_it_prints_under_it`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_keeps_its_error_not_its_count` |
-| an exception of any name or language (`NegativeBalance`, JavaScript, Java, Node, C#, PHP, Elixir) | named with its message | `test_an_exception_of_any_name_keeps_its_message`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_a_custom_exception_keeps_its_bug`, `test_a_javascript_error_keeps_its_bug`, `test_a_node_assertion_keeps_its_message`, `test_a_java_exception_keeps_its_message` |
+| an exception of any name or language (`NegativeBalance`, JavaScript, Java, Node, C#, PHP, Elixir) | named with its message; not an indented log line (`--- x ---`) or what Python prints after its traceback | `test_an_exception_of_any_name_keeps_its_message`, `test_an_indented_log_line_is_not_a_stack_frame`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_a_custom_exception_keeps_its_bug`, `test_a_javascript_error_keeps_its_bug`, `test_a_node_assertion_keeps_its_message`, `test_a_java_exception_keeps_its_message` |
 | another message (in any of its lines, or its exit status), innermost function, failed test or cause (CRLF too) | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause`, `test_every_line_of_a_message_counts`, `test_a_message_of_several_lines_keeps_its_reason`, `test_a_message_under_a_line_that_ends_in_a_colon_counts`, `test_an_exit_status_in_a_message_is_kept`, `test_an_exit_status_in_a_message_keeps_a_crash_apart`, `test_a_chained_cause_survives_windows_line_ends`, `test_a_shrink_keeps_the_cause_of_a_chained_exception`, `test_check_tells_three_causes_apart` |
-| an answer that fails as the target by fingerprint, not by whole error (0 bytes failing on another long key) | says so, shows both, searches again; still different: NOT verified | `test_an_answer_that_fails_on_another_key_is_searched_again`, `test_an_answer_whose_whole_error_differs_again_is_not_verified`, `test_strict_keeps_what_the_signature_cuts`, `test_strict_masks_text_copied_from_the_input`, `test_the_check_searches_again_only_when_each_run_differs_in_full_alone` |
-| a whole error that changes between runs; GOOD failing like BAD by fingerprint only | that check is dropped, and said; GOOD is compared by whole error | `test_a_whole_error_that_changes_between_runs_is_not_compared`, `test_good_that_fails_alike_only_by_its_summary_is_told_apart` |
+| an answer failing as the target by fingerprint, not by whole error (0 bytes failing on another long key, even one the input names) | says so, shows both, searches again; still different: NOT verified | `test_an_answer_that_fails_on_another_key_is_searched_again`, `test_an_answer_failing_on_another_key_the_input_names_is_searched_again`, `test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again`, `test_a_copy_of_the_input_must_be_what_is_left_of_the_targets`, `test_an_answer_whose_whole_error_differs_again_is_not_verified`, `test_strict_keeps_what_the_signature_cuts`, `test_strict_masks_text_copied_from_the_input`, `test_the_check_searches_again_only_when_each_run_differs_in_full_alone` |
+| a whole error changing between runs (or only later); GOOD failing like BAD by fingerprint only | not compared (said): fingerprints must be equal; GOOD compared by whole error | `test_a_whole_error_that_changes_between_runs_is_not_compared`, `test_a_whole_error_that_changes_between_runs_still_tells_a_key_apart`, `test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too`, `test_good_that_fails_alike_only_by_its_summary_is_told_apart` |
 | C with `{` on its own line; a JSON array of unindented items | the `{` joins the line before it; an item ends at its own closer | `test_a_brace_on_its_own_line_goes_with_its_header`, `test_an_item_ends_at_its_own_closer` |
 | two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart` |
 | a renamed file with one bad line in it | the line, without the rename | `test_a_line_edit_without_the_rename`, `test_diff_trees_with_a_rename` |
 | a binary file moved unchanged | a rename, as git reads it | `test_a_moved_binary_file_is_a_rename` |
-| GOOD that starts failing only once the search has begun | refuses: flaky, or it depends on something outside GOOD and BAD | `test_good_failing_only_during_the_search_is_called_flaky` |
+| GOOD failing only once the search has begun | refuses: flaky, or depends on something outside GOOD and BAD | `test_good_failing_only_during_the_search_is_called_flaky` |
 | a folder whose files all go | the folder goes too, as in git | `test_a_folder_whose_files_all_go_is_gone_too` |
 | **Hostile commands** | | |
 | a command that hangs | the timeout ends it and its whole process tree | `test_timeout_is_a_failure_and_kills_the_whole_tree` |
 | a command that hangs, and no `--timeout` | after 10 s, one line: whittle is waiting, and `--timeout` makes the hang the failure | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_short_runs_one_after_another_are_no_hang`, `test_a_run_under_a_timeout_says_nothing` |
 | Ctrl-C while a run hangs | stops at once, on Windows too: exit 130, every run killed, the work folders gone | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them` |
 | a child left running in the background | killed after each run (Linux, macOS; Windows: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed` |
-| a run that deletes, rewrites or replaces its own files (by a folder or a link) | the next run sees GOOD's files again (by size and time; on Linux and macOS change time too); a link it made is never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
+| a run that deletes, rewrites or replaces its own files (by a folder or a link) | the next run sees GOOD's files again (size, time; on Linux and macOS change time too); a link it made is never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
 | a run that leaves read-only files (a git repository), or makes GOOD's files read-only | the next run still gets GOOD's files; the work folders still go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search` |
 | a script named relative to the start folder, in a folder diff | a hint: the command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | the candidate comes on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
@@ -263,7 +264,7 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | `-j 1` and `-j 8` | the same answer | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
 | any subset of a diff's changes | the same files a separate patcher builds | `test_any_subset_of_edits_matches_a_reference_patch` |
 | blocks at every indentation level | lose no byte | `test_blocks_lose_no_byte_at_any_level` |
-| `--max-runs`, or Ctrl-C in the middle of a round | stops and keeps the best answer so far; the search never runs past it, at any `-j` (the answer's check comes on top) | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs` |
+| `--max-runs`, or Ctrl-C in the middle of a round | stops and keeps the best answer so far; the search never runs past it, at any `-j` (the answer's check on top) | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs` |
 
 Each bad input below ends in one sentence (or the usage), not a traceback:
 
@@ -296,38 +297,35 @@ $ python3 tests/real/hostile_survey.py
 
 ## Limits
 
-- Flaky failures are detected (`check`, trust step), not fixed; `--match` pins one outcome. A 1-in-10 failure
-  usually passes 3 trust runs: raise `--runs`.
+- Flaky failures are detected (`check`, trust step), not fixed. A 1-in-10 failure usually passes 3 trust runs:
+  raise `--runs`.
 - Two bugs with the same exception, masked message and innermost function (`IndexError: list index out of range`
-  twice), or whose messages differ only in text copied from the input, are one failure; `--match` pins one. A message
-  repeating the input unquoted changes as it shrinks: only its first 120 characters count, so the answer stops near
-  that size.
+  twice), or whose messages differ only in text copied from the input (see How it works), are one failure; `--match`
+  pins one. A message echoing only the input's start shrinks less. Unindented Python message lines count only after
+  a colon or above indented ones. A message repeating the input unquoted changes as it shrinks: only its first 120
+  characters count, so the answer stops near that size.
 - Quoted text of 40 characters or fewer is a key and stays (digits included): one changing between runs looks flaky
   (`--match` pins it); an error quoting that much of the input keeps it whole.
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
-  it), both stay in the answer.
+  it), both stay.
 - Binary files change only as a whole.
 - Links: to a file, copied as the file; to a folder (or junction), skipped; in a git revision, skipped, as are
   submodules.
 - whittle reads the first and last 64 KB of each stream only: errors between them are missed. Empty folders are not
   copied.
-- Files are copied without their permissions: on Linux and macOS run a script through its interpreter (`sh run.sh`,
-  not `./run.sh`).
+- Files are copied without permissions: run a script through its interpreter (`sh run.sh`, not `./run.sh`).
 - Files a run *creates* stay in the next run (changed files are rewritten). On Windows, a same-size rewrite
   restoring its old mtime is not seen.
-- `shrink` copies the file alone into a temp folder, so files needing neighbours (imported modules) fail
-  differently; `target:` shows this first.
-- A git revision is read as the folder whittle runs in: run it from the repository's top to diff all of it.
+- `shrink` copies the file alone, so one needing neighbours (imported modules) fails differently; `target:` shows it.
+- A git revision is read as the folder whittle runs in: run from the repository's top.
 - Each indentation level is a round; files nested hundreds of levels deep cost a run or more per level.
-- An input that will not shrink (a minified line, a checksummed file) costs about four runs per token in the last
-  round; `--max-runs` caps it.
-- On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs, and a work
-  folder it holds open stays.
+- An input that will not shrink (a checksummed file) costs about four runs per token in the last round;
+  `--max-runs` caps it.
+- On Windows a background process a run leaves (`start /b`) is killed only if the run hangs; a folder it holds stays.
 - Under `--max-runs`, `-j` changes how far the search gets: a round's parallel runs all count.
-- A `KEY=VALUE` dump breaks a value at its newlines; dump such an environment with `env -0`.
-- `{}` is replaced inside every word after `--`: a `python3 -c` script holding `{}` breaks (whittle names the word);
-  put it in a file.
-- A second search (whole errors differ) can cost as many runs as the first.
+- A `KEY=VALUE` dump breaks a value at its newlines; use `env -0`.
+- `{}` is replaced inside every word after `--`: a `python3 -c` script holding `{}` breaks (whittle says so).
+- A second search (whole errors differ) can double the runs.
 
 ## How AI tools were used
 
@@ -335,8 +333,8 @@ TODO before submission: written by the team at the code walk-through (rule R7).
 
 ## Tests
 
-`tests/real/` needs git and network; `tests/fixtures/` holds the small broken programs the tests run, not tests.
-`python3 tests/real/readme_runs.py` regenerates every output here from the current code, and fails if a number in
+`tests/real/` needs git and network; `tests/fixtures/` holds the broken programs tests run.
+`python3 tests/real/readme_runs.py` regenerates every output here, and fails if a number in
 the text was printed by no run, or a run broke.
 
 <!-- run tests -->

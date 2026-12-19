@@ -2824,9 +2824,18 @@ class Port7Test(unittest.TestCase):
         # both ways: a frame of the program's own code is still compared
         moved = frames.format('run', 1175).replace('TestContext.<anonymous>', 'total')
         self.assertNotEqual(lines.new([moved]), '')
-        own = '  File "/home/u/shop/cart.py", line {}, in {}\n'
-        self.assertNotEqual(Lines([own.format(58, 'total')], Source(''), self.scope())
-                            .new([own.format(634, 'run')]), '')
+        # and the source line Python prints under a runner's frame goes with it
+        self.assertEqual(Lines([python.format(58, 'testPartExecutor') + '    yield\n'], Source(''),
+                               self.scope()).new([python.format(634, 'run')
+                                                  + '    self._callTestMethod(testMethod)\n']), '')
+        own = '  File "/home/u/shop/cart.py", line {}, in {}\n    {}\n'
+        self.assertNotEqual(Lines([own.format(58, 'total', 'yield')], Source(''), self.scope())
+                            .new([own.format(634, 'run', 'yield')]), '')
+        self.assertNotEqual(Lines([own.format(58, 'total', 'yield')], Source(''), self.scope())
+                            .new([own.format(58, 'total', 'return 0')]), '')
+        mine = '  File "/home/u/shop/unittest/{}.py", line 3, in check\n'  # a folder of the program's
+        self.assertNotEqual(Lines([mine.format('cart')], Source(''), self.scope())
+                            .new([mine.format('stock')]), '')
 
     def test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling(self):
         # tester E t01: pytest's test ids carried the run folder, which differs per worker

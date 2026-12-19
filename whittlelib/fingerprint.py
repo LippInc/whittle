@@ -25,8 +25,14 @@ PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5})'
 PROGRESS = re.compile(
     r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\])|^[EF]+$)(?!\S)'
 )
-# Node's own test-runner harness frames change between 1-test (Test.start) and N-test (Test.run)
-NODE_TEST_FRAME = re.compile(r'^\s*at\s+.*\((?:node:internal/test_runner/|node:async_hooks:)')
+# a stack frame in a test runner's own code, which changes with how many tests run (node --test's
+# `at Test.run (node:internal/test_runner/...)` is `at Test.start (...)` with one test left;
+# Python's `File ".../unittest/case.py", line 58, in testPartExecutor` is `line 634, in run`)
+RUNNER_FRAME = re.compile(r'\s*(?:at\s|File ")[^\n]*?(?:node:internal/test_runner/|node:async_hooks:'
+                          r'|[\\/](?:_pytest|pluggy|jest-circus|jest-runner|vitest|mocha)[\\/]'
+                          r'|[\\/]unittest[\\/](?:case|suite|main|runner|loader|async_case)\.py"'
+                          r'|\borg\.junit\.|\borg\.testng\.)')
+PY_RUNNER_FRAME = re.compile(r'\s*File "')  # Python's: the lines indented under it are its source and marks
 # Passing-test lines (node --test, bun test, TAP, go test, pytest -v, dotnet test, cargo test):
 # a shrunk input that drops a second failing test may let it pass; a passing test is no new failure
 PASS_LINE = re.compile(
@@ -108,7 +114,13 @@ class Lines:
             text = self.names.sub('<input>', text)
         out, places, marks_input, warned = [], set(), False, False
         raw_lines = text.split('\n')
+        under = None  # the indent of a runner's Python frame whose source lines are left out with it
         for idx, line in enumerate(raw_lines):
+            if under is not None:
+                if line.strip() and len(line) - len(line.lstrip()) > under \
+                        and not PY_RUNNER_FRAME.match(line):
+                    continue
+                under = None
             plain = ' '.join(line.split())
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
@@ -119,9 +131,12 @@ class Lines:
                                      or bool(SOURCE_LINE.match(line))
                                      or (idx + 1 < len(raw_lines)
                                          and bool(MARKS.fullmatch(raw_lines[idx + 1])))))
+            if RUNNER_FRAME.match(line):
+                if PY_RUNNER_FRAME.match(line):
+                    under = len(line) - len(line.lstrip())
+                continue
             if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) \
-                    or SUMMARY.search(plain) or is_log_noise(line) \
-                    or NODE_TEST_FRAME.match(line) or PASS_LINE.match(line) \
+                    or SUMMARY.search(plain) or is_log_noise(line) or PASS_LINE.match(line) \
                     or EXPLAIN_FOOTER.match(line) or WARN_SUMMARY.match(line) \
                     or MARKS.fullmatch(line) and marks_input:
                 continue

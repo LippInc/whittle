@@ -309,6 +309,16 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
         self.assertEqual(whittle.mask("KeyError: 'first  name' 'x 1' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
 
+    def test_mask_keeps_stray_nul_tags_in_the_input(self):
+        # mask() hides kept quoted words behind '<\x00>' while masking paths and numbers; when the input already holds
+        # that tag (or a longer one), it picks a longer tag so nothing in the input is lost or doubled
+        plain = "before  KeyError: 'price' and 'bad value 123' after  'col1' in /tmp/a line 42"
+        tagged = "before <\x00> KeyError: 'price' and 'bad value 123' after <\x00\x00> 'col1' in /tmp/a line 42"
+        self.assertEqual(whittle.mask(plain), "before  KeyError: 'price' and <str> after  'col1' in <path> line N")
+        self.assertEqual(whittle.mask(tagged),
+                         "before <\x00> KeyError: 'price' and <str> after <\x00\x00> 'col1' in <path> line N")
+        self.assertEqual(whittle.mask(tagged).replace('<\x00\x00>', '').replace('<\x00>', ''), whittle.mask(plain))
+
     def test_compiler_diagnostic_takes_the_first_error_without_location(self):
         # held-out attack: clang printed the real error first and `1 error generated.` last; picking the last error
         # line made two different errors read alike and shrank repro.c to 0 bytes
@@ -552,6 +562,18 @@ class InputTest(unittest.TestCase):
         for evil in evil_names:
             with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({evil: b'bad'})):
                 with self.assertRaises(SystemExit) as refused:
+                    whittle.load('v1.0')
+            self.assertIn('paths outside its own tree', str(refused.exception))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows resolves NUL to \\\\.\\NUL, on another drive')
+    def test_a_device_path_on_another_drive_is_refused_on_windows(self):
+        # NUL has no drive part of its own, so it passes splitdrive(); Windows's abspath() resolves it to \\.\NUL,
+        # which makes commonpath() raise ValueError across drives; escapes() must still refuse it
+        for name in ('NUL', 'sub/NUL'):
+            self.assertFalse(any(os.path.splitdrive(p)[0] for p in name.split('/')), name)
+            self.assertTrue(whittle.escapes(name), name)
+            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({name: b'bad'})):
+                with self.assertRaises(SystemExit, msg=name) as refused:
                     whittle.load('v1.0')
             self.assertIn('paths outside its own tree', str(refused.exception))
 

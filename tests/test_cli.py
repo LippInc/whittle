@@ -836,6 +836,45 @@ class DiffTest(CliTest):
         self.assertEqual(subprocess.run(['git', '-C', repo, 'status', '--porcelain'], capture_output=True,
                                         text=True).stdout, '', 'whittle must never touch the checkout')
 
+    def test_a_revision_skips_links_and_submodules(self):
+        # a git tree can hold symlinks (mode 120000) and submodules (mode 160000, kind commit); revision() skips both
+        # so neither is ever written into a run's folder
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(repo)
+
+        def git(*args, **kw):
+            return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *args],
+                                  check=True, capture_output=True, **kw)
+        git('init', '-q')
+        self.write('repo/v.txt', '1\n')
+        self.write('repo/check.py',
+                   'import os\n'
+                   'assert not os.path.lexists("link") and not os.path.lexists("sub"), "skipped entry written"\n'
+                   'if open("v.txt").read() == "2\\n":\n    raise ValueError("v changed")\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'base')
+        base = git('rev-parse', 'HEAD').stdout.decode().strip()
+        blob1 = git('hash-object', '-w', '--stdin', input=b'v.txt').stdout.decode().strip()
+        git('update-index', '--add', '--cacheinfo', f'120000,{blob1},link')
+        git('update-index', '--add', '--cacheinfo', f'160000,{base},sub')
+        git('commit', '-q', '-m', 'v1')
+        v1 = git('rev-parse', 'HEAD').stdout.decode().strip()
+        self.write('repo/v.txt', '2\n')
+        git('add', 'v.txt')
+        blob2 = git('hash-object', '-w', '--stdin', input=b'other.txt').stdout.decode().strip()
+        git('update-index', '--add', '--cacheinfo', f'120000,{blob2},link')
+        git('update-index', '--add', '--cacheinfo', f'160000,{v1},sub')
+        git('commit', '-q', '-m', 'v2')
+        code, out = whittle('diff', 'HEAD~1', 'HEAD', '--', PY, 'check.py', cwd=repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: ValueError: v changed', out)
+        self.assertIn('1 of 1 changes cause it', out)
+        self.assertIn('v.txt:1\n    - 1\n    + 2', out)
+        self.assertNotIn('link', out)
+        self.assertNotIn('sub', out)
+
 
 class CheckTest(CliTest):
     def test_check_lists_every_outcome(self):
@@ -1099,6 +1138,33 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', os.path.join(self.dir, 'nope.json'), '--', PY, '-c', 'pass')
         self.assertEqual(code, 1)
         self.assertIn('nope.json', out)
+        self.assertCleanExit(out)
+
+    def test_an_unreadable_subfolder_is_one_sentence(self):
+        # walk() raises on an unreadable subfolder instead of silently leaving a gap; whittle ends cleanly, exit 1
+        self.write('good/a.txt', 'ok\n')
+        self.write('bad/a.txt', 'BOOM\n')
+        self.write('bad/locked/secret.txt', 'x\n')
+        locked = os.path.join(self.dir, 'bad', 'locked')
+        if os.name == 'nt':
+            user = os.environ['USERNAME']
+            self.addCleanup(lambda: subprocess.run(['icacls', locked, '/remove:d', user], capture_output=True))
+            subprocess.run(['icacls', locked, '/deny', f'{user}:(RD)'], check=True, capture_output=True)
+        else:
+            self.addCleanup(os.chmod, locked, stat.S_IRWXU)
+            os.chmod(locked, 0)
+        try:
+            os.listdir(locked)
+        except PermissionError:
+            pass
+        else:
+            self.skipTest('folder permissions are not enforced here (root or sandbox)')
+        code, out = whittle('diff', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'), '--', PY, '-c',
+                            'import sys; sys.exit("BOOM" in open("a.txt").read())')
+        self.assertEqual(code, 1, out)
+        self.assertIn('whittle:', out)
+        self.assertIn('locked', out)
+        self.assertNotIn('target:', out)
         self.assertCleanExit(out)
 
     def test_flaky_input_is_refused(self):

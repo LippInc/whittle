@@ -175,15 +175,15 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
   YAML, C and logs alike. Diffs use the same blocks.
 - **Bytes only inside long runs** (over 16 letters, digits or blanks): a whole-file byte round cost runs and
   removed nothing on the price list.
-- **The answer is `FILE.whittled.EXT`** (an earlier one is replaced, and says so), not `FILE.min.EXT`, often a
+- **The answer is `FILE.whittled.EXT`** (replaces an earlier one and says so), not `FILE.min.EXT`, often a
   real minified file.
-- **No shell.** The words after `--` run as given; `{}` becomes the candidate's path, inside a word too (as in
+- **No shell.** Words after `--` run as given; `{}` becomes the candidate's path, even inside a word (like
   `find -exec`).
-- **A git revision is read from git's objects**, byte for byte as committed: your checkout is never touched.
+- **Git revisions come from git's objects**, byte for byte as committed; your checkout is untouched.
 
 ## Edge cases, and the test behind each
 
-`tests/test_readme.py` fails if a test named here does not exist, so a claim cannot outlive its test.
+`tests/test_readme.py` fails if any named test is missing, so claims cannot outlive their tests.
 
 | Input | What whittle does | Test |
 |---|---|---|
@@ -206,10 +206,13 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | a file in GOOD that is a folder in BAD, or the other way | both changes named; a tree that would need both never runs | `test_a_file_that_becomes_a_folder_and_back` |
 | names that differ only in case (`notes.txt`, `NOTES.txt`) | where names ignore case (Windows, macOS), never both in one run; a revision holding both is refused there | `test_names_that_differ_only_in_case`, `test_a_revision_holding_two_names_that_differ_only_in_case` |
 | a git revision with paths holding `..`, `/`, `\`, a drive, or a name git refuses on Windows (`a:b`, `CON`, `x.`, `.GIT`, `GIT~1`) | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows`, `test_names_windows_cannot_write_are_refused`, `test_git_dir_names_are_refused_on_windows`, `test_a_revision_holding_dot_git_or_short_name_is_refused_on_windows` |
+| a git revision holding a file named `NUL`, on Windows | refused: Windows resolves it outside the tree | `test_a_device_path_on_another_drive_is_refused_on_windows` |
 | a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
 | a git revision where git is not installed, or that git cannot read | one sentence, with what git said | `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why` |
 | a git revision with export-ignore or export-subst files | read byte for byte as committed | `test_a_revision_is_read_as_committed` |
+| a git revision with a symlink or submodule | both skipped, never written | `test_a_revision_skips_links_and_submodules` |
 | a folder holding a link back to itself (a symlink, or a junction on Windows) | the link is not entered | `test_a_link_to_a_folder_is_not_entered` |
+| a folder with an unreadable subfolder | one sentence, exit 1 | `test_an_unreadable_subfolder_is_one_sentence` |
 | a bad, empty or too big `--match` pattern (`a{5000000000}`) | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
 | a `--match` pattern that backtracks without end (`(a+)+b`) | one sentence after 10 s; Ctrl-C works meanwhile; a killed whittle leaves no search behind | `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind` |
 | `--match` with `^`/`$` on CRLF output, or a pattern that misses | normalizes CRLF to LF per line; says the pattern was not found | `test_match_handles_crlf_and_multiline_anchors`, `test_match_anchors_work_with_crlf_and_no_match_says_so` |
@@ -232,6 +235,7 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
 | one exception for two keys (`KeyError: 'name'`, `'col1'`, `'first name'`, `'žanr'`) | two failures: a quoted key stays, digits and spaces included | `test_a_different_key_is_a_different_failure`, `test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too`, `test_keys_differing_only_in_digits_are_different_failures`, `test_keys_with_spaces_are_different_failures`, `test_mask_keeps_keys_in_any_script` |
 | paths, numbers, ids or times that change between runs; colour codes | the same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure`, `test_colour_codes_are_not_part_of_it` |
+| output holding mask's `<\x00>` tag and quotes | tag kept intact, nothing doubled | `test_mask_keeps_stray_nul_tags_in_the_input` |
 | backslash escapes (`\z`, `\x81`, `\u00e9`, `\N{...}`) | kept intact, not masked as paths | `test_mask_keeps_backslash_escapes_and_masks_real_paths`, `test_backslash_escapes_are_not_masked_as_paths` |
 | compiler output with a trailing summary (clang, gcc, mypy, rustc) | takes the first diagnostic without file, line or column | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary` |
 | another message, innermost function, failed test or exception it was raised from | another failure | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause` |
@@ -276,9 +280,8 @@ git says: fatal: Not a valid object name v0.1
 ```
 <!-- end bad -->
 
-**Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle (SURVIVED,
-CRASHED, HUNG or WRONG). It is our own list, not a stand-in for yours; full run in
-[docs/runs/survey.txt](docs/runs/survey.txt):
+**Break it yourself.** `python3 tests/real/hostile_survey.py` runs a catalog of hostile inputs (SURVIVED,
+CRASHED, HUNG or WRONG); it is our own list, no stand-in for yours. Full run: [docs/runs/survey.txt](docs/runs/survey.txt):
 
 <!-- run survey -->
 ```
@@ -302,17 +305,17 @@ $ python3 tests/real/hostile_survey.py
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole.
 - In a folder a link to a file is copied as the file and a link to a folder (a junction too) is skipped; a git
-  revision's links are skipped.
+  revision's links and submodules are skipped.
 - whittle reads only the first and last 64 KB of each stream: errors between them are missed, by `--match` too. Empty
   folders are not copied (nor kept by git).
 - Files are copied without their permissions: on Linux and macOS run a script through its interpreter (`sh run.sh`,
   not `./run.sh`).
-- Files a run *creates* stay for the next run in the same folder (files it changes are written again). On Windows
-  a run that rewrites a file to the same size and sets its old time back is not seen.
-- `shrink` copies the file alone into a temp folder, so a file that needs its neighbours (a module it imports) fails
-  differently there; the `target:` line shows that before the search starts.
+- Files a run *creates* stay in the next run (changed files are rewritten). On Windows, a same-size rewrite
+  restoring its old mtime is not seen.
+- `shrink` copies the file alone into a temp folder, so files needing neighbours (imported modules) fail
+  differently; `target:` shows this first.
 - A git revision is read as the folder whittle runs in: run it from the repository's top to diff all of it.
-- Each indentation level is a round, so a file nested hundreds of levels deep costs a run or more per level.
+- Each indentation level is a round; files nested hundreds of levels deep cost a run or more per level.
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
   token in the last round; `--max-runs` caps it.
 - On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs, and a work
@@ -321,8 +324,8 @@ $ python3 tests/real/hostile_survey.py
   one already won.
 - In a `KEY=VALUE` dump a value that spans lines breaks at the newline (a later line with `=` reads as a variable);
   dump such an environment with `env -0`.
-- `{}` is replaced inside every word after `--`, so a `python3 -c` script that has a `{}` of its own (an empty dict)
-  breaks; put such a script in a file.
+- `{}` is replaced inside every word after `--`, so a `python3 -c` script containing `{}` (an empty dict)
+  breaks; put it in a file.
 
 ## How AI tools were used
 

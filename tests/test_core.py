@@ -9,6 +9,7 @@ import io
 import json
 import locale
 import os
+import pathlib
 import re
 import subprocess
 import tarfile
@@ -1946,9 +1947,9 @@ class WaitTest(unittest.TestCase):
             proc = subprocess.Popen([sys.executable, '-c', tree], **whittle.NEW_GROUP)
             try:
                 deadline = time.monotonic() + 20
-                while not (os.path.exists(pid) and open(pid).read()) and time.monotonic() < deadline:
+                while not (os.path.exists(pid) and pathlib.Path(pid).read_text()) and time.monotonic() < deadline:
                     time.sleep(0.05)
-                child = int(open(pid).read())
+                child = int(pathlib.Path(pid).read_text())
                 whittle.kill_tree(proc)
                 time.sleep(0.5)
                 if os.name == 'nt':

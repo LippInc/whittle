@@ -1872,7 +1872,9 @@ class HostileTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('an empty input fails the same way', out)
         self.assertNotIn('--timeout', out)
-        code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
+        # too short to start: a command that sleeps, so no run can end before its timeout on a busy machine (with
+        # `pass`, a run that ended before whittle's timer thread woke read as a pass on loaded Linux: pass | timeout)
+        code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
         self.assertIn('an empty input fails the same way', out)
         self.assertIn('raise --timeout', out)
 

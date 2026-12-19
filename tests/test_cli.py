@@ -855,8 +855,10 @@ class FormatShrinkTest(CliTest):
 class Round4CliTest(CliTest):
     """End-to-end CLI tests for all 6 Round 4 classes."""
 
-    def test_test_runner_shrink_keeps_every_failing_test_and_its_error(self):
-        # 1. unittest multi-test (t09 class): removing "items" changes test_row_1 from ValueError to KeyError
+    def test_test_runner_shrink_keeps_the_first_failing_test_and_its_error(self):
+        # 1. unittest multi-test (t09 class): removing "items" changes test_row_1 from ValueError
+        # to KeyError; round 5 (class 11): the first failing test is the target, test_row_2's
+        # AssertionError may go
         rows = [{'items': [1], 'expect': 1}, {'items': ['abc'], 'expect': 0}, {'items': [5], 'expect': 1}]
         path = self.write('rows.json', json.dumps(rows))
         ut = self.write('test_ut.py',
@@ -876,7 +878,9 @@ class Round4CliTest(CliTest):
         run_ans = subprocess.run([PY, ut, ans], capture_output=True, text=True)
         self.assertIn('ValueError:', run_ans.stderr, out + '\n' + run_ans.stderr)
         self.assertNotIn('KeyError:', run_ans.stderr, out + '\n' + run_ans.stderr)
-        self.assertIn('AssertionError:', run_ans.stderr, out + '\n' + run_ans.stderr)
+        self.assertNotIn('AssertionError:', run_ans.stderr, out + '\n' + run_ans.stderr)
+        self.assertIn('verified', out)
+        self.assertNotIn('NOT verified', out)
 
         # 2. cargo test-like output with random thread ID + summary line (t19 class)
         cargo_sim = self.write('cargo_sim.py',

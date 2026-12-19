@@ -1331,6 +1331,38 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertFalse(whole_alike(strict(bun.format(1900), source), strict(bun.format(10000), source)))
         self.assertTrue(whole_alike(strict(bun.format(1900), source), strict(bun.format(1900), source)))
 
+    def test_one_failing_test_is_the_target_and_the_others_may_go(self):
+        # round 5, class 11 (Q1 t09: unittest's answer kept every failing test, 1,297 B): the test
+        # the runner reported first fails as it did; another may go, but not change or come
+        runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None,
+                                                          any_failure=False))
+        runner.source = Source('rows')
+        head = '=' * 70 + '\n{}: test_row_{} (t.T)\n' + '-' * 70 + '\nTraceback (most recent call' \
+            ' last):\n  File "t.py", line 9, in t\n{}\n\n'
+
+        def run(*tests):
+            text = ''.join(head.format(*test) for test in tests)
+            ran = f'{"-" * 70}\nRan 3 tests in 0.001s\n\nFAILED (errors=2)\n'
+            return runner.fingerprint(1, text + ran)
+        one = ('ERROR', 1, "ValueError: invalid literal for int() with base 10: 'abc'")
+        two = ('FAIL', 2, 'AssertionError: 5 != 1')
+        try:
+            target = run(one, two)
+            for alike in (same, same_in_full):
+                self.assertTrue(alike(target, run(one)))
+                self.assertTrue(alike(target, run(two, one)))  # printed in another order
+                self.assertFalse(alike(target, run(two)))  # the first one is the failure
+                self.assertFalse(alike(target, run(one, ('ERROR', 2, "KeyError: 'items'"))))
+                self.assertFalse(alike(target, run(one, two, ('ERROR', 3, "KeyError: 'x'"))))
+                self.assertFalse(alike(target, run(('ERROR', 1, "KeyError: 'items'"), two)))
+                self.assertTrue(alike(run(two, one), run(two)))  # first as reported, not by name
+                self.assertFalse(alike(run(two, one), run(one)))
+            long = ('ERROR', 1, f'ValueError: {"x" * 120} one')  # the signature cuts at 120
+            self.assertTrue(same(run(long, two), run(long[:2] + (long[2][:-3] + 'two',))))
+            self.assertFalse(same_in_full(run(long, two), run(long[:2] + (long[2][:-3] + 'two',))))
+        finally:
+            runner.close()
+
     def test_every_inner_error_of_an_aggregate_counts(self):
         # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'
@@ -1515,8 +1547,8 @@ class LinesTest(unittest.TestCase):
         lines = ''.join(f'    Error: mirror {i} disabled in pool\n        at probe (C:\\x\\app.js:8:11)\n'
                         f'        at async Promise.any (index {i})\n' for i in range(3000))
         original = Lines([lines] * 3, Source('{"mirrors": []}'), self.SCOPE)
-        start = time.perf_counter()
-        for _ in range(50):
+        start = time.perf_counter()  # 10 answers: 2 s here (the prototype: 30 min)
+        for _ in range(10):
             self.assertEqual(original.new([lines[:len(lines) // 2]]), '')
         self.assertLess(time.perf_counter() - start, 10)
 

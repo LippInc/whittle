@@ -210,6 +210,7 @@ class Outcome(str):
     printed = None
     basis = None
     text = None  # the run's output, once shrink or diff has given the runner its input (for Lines)
+    tests = None  # a test runner's: (how it ended, failing_tests())
     lines = None  # the target's: every line the original printed (Lines)
 
 
@@ -230,7 +231,7 @@ def failure(text, inputs=None):
         each_test = [(name, single_failure('\n'.join(body), inputs) if any(line.strip() for line in body) else None)
                      for name, body in tests]
         each_test.sort(key=lambda item: (item[0], render(item[1]) if item[1] else ''))
-        return Failure(each_test, [], [], [], 'tests')
+        return Failure(each_test, [], [], [tests[0][0]], 'tests')
     return single_failure(text, inputs)
 
 
@@ -345,6 +346,38 @@ def render_in_full(parsed, source):
                           + [f'(from {masked_in_full(cause)})' for cause in causes] + tests), echoes)
 
 
+def failing_tests(parsed, source=None):
+    """A test runner's failure test by test, for kept_tests(): (the first test it reported, every
+    test), each as (signature() of it, render_in_full() of it, or None without `source`). None for
+    any other failure."""
+    said, _, _, tests, form = parsed
+    if form != 'tests':
+        return None
+
+    def test(name, sub):
+        full = sub and render_in_full(sub, source) if source is not None else None
+        return (f'{name}: {render(sub)}' if sub else name,
+                None if source is None else Whole(f'{name}: {full}' if sub else name,
+                                                   full.echoes if sub else ()))
+    each = [test(name, sub) for name, sub in said]
+    return each[[name for name, _ in said].index(tests[0])], each
+
+
+def kept_tests(target, outcome, full=False):
+    """Does a test runner's answer fail as the target with fewer tests? Each test it fails, it fails
+    as the original did, and the test the original reported first is one of them: that one is the
+    failure, as a compiler's first error is; the others may go (an answer that kept every failing
+    test was big and slow). Order is no matter (parallel runners). `full`: in full too."""
+    if not getattr(target, 'tests', None) or not getattr(outcome, 'tests', None):
+        return False
+    (how, (first, each)), (its_how, (_, kept)) = target.tests, outcome.tests
+
+    def alike(test, answers):
+        return test[0] == answers[0] and (not full or whole_alike(test[1], answers[1]))
+    return how == its_how and any(alike(first, test) for test in kept) \
+        and all(any(alike(test, answers) for test in each) for answers in kept)
+
+
 def as_printed(parsed):
     """What failure() read (`parsed`) as the program printed it, on one line, cut to 300 characters: for a person
     comparing two errors, which masked could read the same (`KeyError: <in>` for each of two keys)."""
@@ -386,7 +419,8 @@ def same(target, outcome):
     """Does a run end as the target did, by its signature? Where the target reads <str> (quoted text too long to be a
     key), any quoted text will do: a message that quotes its input shrinks with it (an input quoted in 40 characters
     read as a key, and the answer stopped at 41 bytes around the 3 that mattered)."""
-    return outcome == target or ('<str>' in target and with_any_quote(target).fullmatch(outcome) is not None)
+    return (outcome == target or kept_tests(target, outcome)
+            or '<str>' in target and with_any_quote(target).fullmatch(outcome) is not None)
 
 
 def same_in_full(target, outcome):
@@ -395,7 +429,8 @@ def same_in_full(target, outcome):
     check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
     if target.full is None:
         return outcome == target
-    return same(target, outcome) and whole_alike(target.full, outcome.full)
+    return same(target, outcome) and whole_alike(target.full, outcome.full) \
+        or kept_tests(target, outcome, full=True)
 
 
 def in_full(outcome):

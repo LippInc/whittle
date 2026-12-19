@@ -145,8 +145,9 @@ class Failure(NamedTuple):
     """What a run's output says went wrong, as raw lines. `form` says how it was read: 'exception' (`said`, the
     statement lines of the error; `causes`, those of the errors it was raised from, outermost first; `frames`, its
     innermost function and where it was; `tests`, the FAILED/ERROR lines of a test summary), 'diagnostic' (a
-    compiler's first error and its notes), 'tests' (`said` is [(test name, its own Failure or None)]), or for output
-    with neither: 'line' (the line that looks most like an error), 'summary' (only a count or a bare error line),
+    compiler's first error and its notes), 'tests' (`said` is [(test name, its Failure or None)];
+    `tests`, the name of the test the runner reported first), or for output with neither: 'line'
+    (the line that looks most like an error), 'summary' (only a count or a bare error line),
     'last' (no line looked like an error: the last one), 'code' (no output at all)."""
     said: list
     causes: list

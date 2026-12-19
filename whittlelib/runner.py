@@ -19,7 +19,7 @@ import uuid
 from typing import NamedTuple
 
 from .masking import Whole
-from .fingerprint import Outcome, as_printed, failure, render, render_in_full
+from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
@@ -211,6 +211,8 @@ class Runner:
         how = f"{'exit' if code > 0 else 'signal'} {abs(code)}: "  # a negative code: the signal that ended it (POSIX)
         parsed = failure(text, self.inputs)
         outcome = Outcome(how + render(parsed))
+        tests = failing_tests(parsed, self.source)
+        outcome.tests = tests and (how, tests)
         kind = 'exit code' if code > 0 else 'signal'
         outcome.basis = {'code': f'{kind} only', 'summary': f'{kind} and summary line only',
                          'last': f'{kind} and last line only'}.get(parsed.form)

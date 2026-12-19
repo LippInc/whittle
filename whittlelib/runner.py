@@ -131,8 +131,9 @@ class Runner:
         # the runs a search may reach, under --max-runs: one with every line in its check
         self.limit = None
 
-    def run(self, arg=None, cwd=None, env=None):
-        """Run the command once: a Ran."""
+    def run(self, arg=None, cwd=None, env=None, alias=None):
+        """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the
+        first is read as the second in the output (a candidate beside the original, named apart)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
         # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays
@@ -164,7 +165,10 @@ class Runner:
                 kill_tree(proc)                                                # run: taskkill per run would be slow
             self.alive.discard(proc)
             self.reap()
-            return Ran(self.fingerprint(code, head_and_tail(out) + '\n' + head_and_tail(err)), time.monotonic() - start)
+            text = head_and_tail(out) + '\n' + head_and_tail(err)
+            if alias:
+                text = text.replace(*alias)
+            return Ran(self.fingerprint(code, text), time.monotonic() - start)
 
     def reap(self, every=False):
         """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left

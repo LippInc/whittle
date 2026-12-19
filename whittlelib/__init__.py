@@ -10,6 +10,8 @@ searching and checking are shared. The modules, from the bottom up (each imports
     fingerprint  names a failure from those: the signature the search compares, the strict one the check compares
     processes    starts and ends whole process trees: Windows Job Objects, Linux's subreaper, POSIX groups
     files        deletes, writes and tests files and folders where Windows and POSIX differ
+    places       where the input lives: the start folder watched, candidates beside the input or in
+                 its place, all put back at the end or at the next start after a kill
     workspace    the run folders: each run sees its candidate's files and nothing an earlier run left
     runner       runs the user's command and fingerprints each run; the progress line; --match's helper
     rounds       how the units are grouped from coarse to fine: indentation blocks, brackets, single units

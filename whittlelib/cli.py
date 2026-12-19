@@ -7,6 +7,7 @@ import signal
 import sys
 import threading
 
+from .places import recover
 from .runner import Runner
 from .shrink import shrink
 from .diff import diff
@@ -95,6 +96,8 @@ def main(argv=None, as_program=False):
     """Run whittle with these arguments; the exit code. `as_program`: whittle.py was run, not imported (see
     Runner.reap)."""
     args, cmd = parse(sys.argv[1:] if argv is None else argv)
+    for line in recover():  # first, what a whittle killed earlier left (an input as a candidate)
+        print(line, file=sys.stderr)
     runner = Runner(cmd, args, as_program)
     modes = {'shrink': shrink, 'diff': diff, 'check': check}
     handled = on_signals(runner)
@@ -116,6 +119,8 @@ def main(argv=None, as_program=False):
         finally:
             for number, before in handled.items():
                 signal.signal(number, before)
+            for line in runner.workspace.said:  # what could not be put back in the user's folders
+                print(line, file=sys.stderr)
     return 128 + runner.signalled if runner.signalled else code
 
 

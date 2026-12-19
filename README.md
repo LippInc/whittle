@@ -147,8 +147,8 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
    short names or missing keys of any length), addresses and times are masked. Weak fallbacks (exit code, summary or
    last line only) say so on `target:` and `verified:`.
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
-   tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
-   the new set, else chunks halve to single units (1-minimal).
+   tokens, changes, variables) split into chunks; chunks and complements are tried, halving down to single units
+   (1-minimal).
 4. **Check, strictly** (`checking.py`). `verified`: every check run of the saved answer failed as the target, by fingerprint and
    *whole* error (all lines and causes, 2,000 characters each; paths, ids, numbers masked, plus input copies if what
    remains of the original's); and, read by no parser, every line it printed is one the original printed (masked
@@ -174,7 +174,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 
 ## Edge cases, and the test behind each
 
-`tests/test_readme.py` fails if any named test is missing, so claims cannot outlive their tests.
+`tests/test_readme.py` fails if a named test is missing.
 
 | Input | What whittle does | Test |
 |---|---|---|
@@ -247,10 +247,11 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | a command that hangs, no `--timeout` | after 10 s, one line: whittle waits; `--timeout` helps | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_short_runs_one_after_another_are_no_hang`, `test_a_run_under_a_timeout_says_nothing` |
 | Ctrl-C (or SIGTERM, SIGHUP) while a run hangs (before or during search) | stops at once, Windows too: exit 130 (signal: its own code), runs killed, folders gone; mid-search keeps the best so far, unchecked | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c` |
 | a child left in background (`setsid`, daemon, `start /b`) | killed after each run (macOS: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed`, `test_a_child_that_leaves_its_process_group_is_killed_too` |
-| a run that deletes, rewrites (even within a clock tick), replaces (by folder or link) or adds files | next run gets GOOD's files alone (by size, time, mode, Linux/macOS ctime, else bytes); links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
+| a run that deletes, rewrites (even within a clock tick), replaces (by folder or link) or adds files | next run gets GOOD's files alone; links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
 | a run leaving read-only files (git repo), or making GOOD's files or folders read-only | next run gets writable files; work folders go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back`, `test_folders_a_run_made_read_only_or_unreadable_still_go`, `test_a_run_that_locks_its_own_folder_gets_a_new_one`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search`, `test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back` |
 | a script named relative to start folder, in a folder diff | hint: command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | candidate on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
+| an input needing its neighbours (import, `conftest.py`) or a command writing its folder | run where it is, files put back | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back` |
 | **The search itself** (generated cases) | | |
 | any failure on up to 10 units | 1-minimal: brute force agrees | `test_answer_is_one_minimal_by_brute_force` |
 | same search, one run at a time | runs exactly what textbook ddmin runs | `test_runs_exactly_what_a_sequential_ddmin_runs` |
@@ -297,8 +298,8 @@ $ python3 tests/real/hostile_survey.py
 - Links: to a file, copied as the file; to a folder (or junction), skipped; in a git revision, skipped with submodules.
 - First and last 64 KB per stream, plus error-looking lines between. Empty folders are not copied.
 - Files copy without permissions: run scripts by interpreter (`sh run.sh`).
-- What a run makes goes before the next run; on Windows a same-size rewrite restoring an old mtime is unseen.
-- `shrink` copies the file alone: one needing neighbours fails differently (`target:` shows it).
+- On Windows a run's same-size rewrite restoring an old mtime is unseen.
+- Inputs needing neighbours, or commands writing their folder, may run one at a time.
 - Git revisions read the current folder: run from the repository top.
 - Each indentation level is a round: a run or more per level of nesting.
 - An unshrinkable input (checksummed) costs about four runs per token; `--max-runs` caps it.

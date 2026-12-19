@@ -1206,6 +1206,28 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertEqual(signature(rel_py.format(line=10), scope_tree),
                              signature(rel_py.format(line=25), scope_tree))
 
+    def test_a_rust_panic_keeps_its_program_place_in_every_form(self):
+        # round 5, tester B t19 (a named thread, its id, a Windows drive: the place was masked) and t04
+        # (RUST_BACKTRACE=1: frame `8: core::hint::black_box` was read as the error, at panicking.rs)
+        with tempfile.TemporaryDirectory() as tmp:
+            scope = InputScope(tmp, paths=[os.path.join(tmp, 'ledger.dat')], names=['ledger.dat'])
+            note = 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+            for head in ("thread 'csv-worker-2' (95936)", "thread 'main' (209780)", "thread 'main'", "thread '<unnamed>'"):
+                panic = head + ' panicked at C:\\prog\\t19\\app.rs:{}:28:\nindex out of bounds: the len is 2 but the index is 3\n'
+                self.assertIn('at app.rs:19', signature(panic.format(19) + note, scope))
+                self.assertNotEqual(signature(panic.format(19) + note, scope), signature(panic.format(7) + note, scope))
+            trace = ("thread 'main' (209780) panicked at C:\\prog\\t04\\app.rs:{}:41:\ncalled `Option::unwrap()` on a "
+                     "`None` value\nstack backtrace:\n   0: std::panicking::begin_panic_handler\n             at "
+                     "/rustc/4a4e/library\\std\\src\\panicking.rs:689\n   5: app::{}\n             at "
+                     "C:\\prog\\t04\\app.rs:{}\n   8: core::hint::black_box\n             at "
+                     "/rustc/4a4e/library\\core\\src\\hint.rs:482\nnote: Some details are omitted\n")
+            settle, header = trace.format(30, 'settle_transaction', 30), trace.format(7, 'parse_header', 7)
+            self.assertNotIn('black_box', signature(settle, scope))
+            self.assertIn('called <str> on a `None` value at app.rs:30', signature(settle, scope))
+            self.assertNotEqual(signature(settle, scope), signature(header, scope))
+            in_std = settle.replace('C:\\prog\\t04\\app.rs:30:41', '/rustc/4a4e/library\\core\\src\\option.rs:2015:5')
+            self.assertIn('app.rs:30', signature(in_std, scope))  # in Rust's library: the program's own frame
+
     def test_honesty_net_tags_weak_evidence(self):
         args = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False)
         runner = Runner([sys.executable], args)
@@ -1349,6 +1371,9 @@ class LinesTest(unittest.TestCase):
         self.assertIn('get_cell', self.new([grind], '==61== Invalid read of size 4\n==61==    at 0x5: sum_row '
                                                     '(prog.c:28)\n==61==    by 0x2: main (prog.c:52)\n'))
         self.assertEqual(self.new([grind], grind.replace('==58==', '==61==')), '')
+        perl = ('Global symbol "$total" requires explicit package name at /in/prog.rs line 21.\n'  # tester A t12
+                'syntax error at /in/prog.rs line 26, near "@x"\n/in/prog.rs had compilation errors.\n')
+        self.assertIn('Global symbol', self.new([perl], perl.split('\n', 1)[1]))
 
     def test_a_long_output_is_read_quickly(self):
         # tester B t02: node's AggregateError of 116 errors, each with its frames; the prototype took 30 minutes

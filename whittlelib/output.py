@@ -35,7 +35,11 @@ EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A
 EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
 RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
 GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
-RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at ([^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
+RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at ((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)"
+                            r"(?::\d+)?:", re.M)  # a named thread or not, with its id or not, a drive or not
+RUST_BACKTRACE = re.compile(r'^stack backtrace:\s*$', re.M)  # RUST_BACKTRACE=1: numbered frames, not errors
+RUST_FRAME = re.compile(r'^\s*\d+: (\S.*)\n\s+at ((?:[A-Za-z]:)?[^\n:]+):(\d+)', re.M)  # `5: app::f` `at x.rs:30`
+RUST_RUNTIME = re.compile(r'^(?:<|enum2\$<|)(?:std|core|alloc|panic_\w+)::|^__rust|^rust_|[/\\](?:rustc|\.cargo)[/\\]')
 PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
 FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
 #   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
@@ -224,6 +228,10 @@ def pytest_e_block(lines):
 
 def single_failure(text, inputs=None):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    panic = RUST_PANIC_LOC.search(text)
+    trace = panic and RUST_BACKTRACE.search(text, panic.end())
+    if trace:  # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
+        text, trace = text[:trace.start()], text[trace.end():]
     lines = text.split('\n')
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
@@ -242,20 +250,28 @@ def single_failure(text, inputs=None):
             else:
                 chain = [exc]
     said, causes = chain[0], chain[1:]
+    place = panic_place(text, trace, inputs) if panic and inputs is not None else []  # where a Rust panic happened
     if said or frames or tests:
-        return Failure(said, causes, frames, tests, 'exception')
+        return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
         if diag and not SUMMARY.search(line):
             kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
             return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')
     said, form = error_lines(lines)
-    frames = []
-    if inputs is not None:  # a Rust panic names where it happened: in the program, that place counts
-        panics = RUST_PANIC_LOC.findall(text)
-        if panics and not inputs.is_input(panics[-1][0]):
-            frames = [f'{base_of(panics[-1][0])}:{panics[-1][1]}']
-    return Failure(said, [], frames, [], form)
+    return Failure(said, [], place, [], form)
+
+
+def panic_place(text, trace, inputs):
+    """Where a Rust panic happened, when that is in the program (not the input): [`file:line`], else []. The
+    panic's own place, unless it is in Rust's library (std, core, a crate under .cargo): then the program's
+    innermost frame of its backtrace (`trace`), if it was printed."""
+    panics = RUST_PANIC_LOC.findall(text)
+    places = [(path, line) for path, line in panics[-1:] if not RUST_RUNTIME.search(path)]
+    if not places and trace:
+        places = [(path, line) for func, path, line in RUST_FRAME.findall(trace)
+                  if not RUST_RUNTIME.search(func) and not RUST_RUNTIME.search(path)][:1]
+    return [f'{base_of(path)}:{line}' for path, line in places if not inputs.is_input(path)]
 
 
 def said_lines(text, lines, first, said):

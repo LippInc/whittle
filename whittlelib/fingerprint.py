@@ -25,6 +25,8 @@ PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')  # a word's plural -s: `1 error` and `3
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow|segmentation'
                          r'|undefined|not in scope|denied|no such', re.I)  # a line that may begin an error
 #   (valgrind's `Invalid read of size 4`, ghc's `Variable not in scope`) for the first error an answer must keep
+INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')  # so may one that names a place in the input
+#   (perl's `Global symbol "$total" requires explicit package name ... at x.pl line 21.`)
 
 
 class Lines:
@@ -155,7 +157,7 @@ def first_error(lines):
     and the lines under it up to a blank one or the next that looks like an error, 4 lines at most."""
     keys = []
     for plain, key in lines:
-        erring = bool(key) and bool(ERROR_START.search(plain))
+        erring = bool(key) and bool(ERROR_START.search(plain) or INPUT_PLACE.search(plain))
         if keys and (not key or erring or len(keys) == 4):
             break
         if keys or erring:

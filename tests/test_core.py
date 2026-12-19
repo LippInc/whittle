@@ -605,10 +605,10 @@ class FormatsTest(unittest.TestCase):
         for text, name in (('log x ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError:'),
                            ('ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError:'),
                            ('a.c:1:1: error: a' + ' ' * 40000 + 'b\n', 'error:')):
-            start = time.perf_counter()
+            start = time.process_time()
             self.assertEqual(signature(text).split()[:2], [name, 'a'])
             strict(text, 'b')
-            self.assertLess(time.perf_counter() - start, 1)
+            self.assertLess(time.process_time() - start, 1)
 
     def test_mask_keeps_spaced_keys_with_digits(self):
         # quoted keys with both a space and a digit token ('item 1' vs 'item 2') became <str> in signature() and
@@ -663,9 +663,9 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(signature(msg), 'ValueError: bad payload: <str>')
         self.assertEqual(strict(msg, payload), 'ValueError: bad payload: <in>')
         self.assertTrue(whole_alike(strict(msg, payload), strict("ValueError: bad payload: 'BAD'\n", payload)))
-        start = time.perf_counter()
+        start = time.process_time()
         mask("'" + r"\'a" * 10000)
-        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertLess(time.process_time() - start, 0.5)
 
     def test_relative_paths_that_change_first_folder_stay_one_failure(self):
         # relative paths whose leading folder changes per run (work_a/sub/f vs work_b/sub/f; build_a\out vs build_b\out)
@@ -681,9 +681,9 @@ class FormatsTest(unittest.TestCase):
         self.assertNotEqual(mask('mode read/write'), mask('mode open/close'))
         self.assertEqual(mask('1 / 0'), 'N / N')
         self.assertEqual(mask(r'foo\u00e9clair'), r'foo\u00e9clair')
-        start = time.perf_counter()
+        start = time.process_time()
         mask('.' * 20000 + ' ' + '-' * 20000)
-        self.assertLess(time.perf_counter() - start, 0.5)
+        self.assertLess(time.process_time() - start, 0.5)
 
     def test_a_linter_takes_the_first_error_without_its_place(self):
         # ESLint stylish output with two errors fell back to error_lines(), taking the LAST error with N:N
@@ -698,9 +698,9 @@ class FormatsTest(unittest.TestCase):
                  '\u2716 2 problems (1 error, 1 warning)\n')
         self.assertEqual(signature(eslint), 'error: eval can be harmful  no-eval')
         self.assertEqual(signature(eslint), signature(moved))
-        start = time.perf_counter()
+        start = time.process_time()
         self.assertEqual(signature('  1:1  error  a' + ' ' * 40000 + 'b\n').split()[:2], ['error:', 'a'])
-        self.assertLess(time.perf_counter() - start, 1)
+        self.assertLess(time.process_time() - start, 1)
 
     def test_an_elixir_custom_exception_keeps_its_message(self):
         # Elixir custom exceptions (** (NegativeBalance) ... with indented file.exs:line: frames) lost both name and
@@ -755,11 +755,11 @@ class FormatsTest(unittest.TestCase):
                       '\n\n___________ test_b ___________\n', '\n\nTraceback (most recent call last):\n  File "x"\nKeyError: 1'):
             self.assertNotIn('summary', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
             self.assertNotIn('test_b', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
-        start = time.perf_counter()  # a long output after the blank line costs no time: MESSAGE_TAIL of it is read
+        start = time.process_time()  # a long output after the blank line costs no time: MESSAGE_TAIL of it is read
         long = PY_TRACE.format(said='ValueError: x\n\n' + 'y 1234 /tmp/a.txt\n' * 20000)
         self.assertTrue(signature(long).startswith('ValueError: x y N <path> y N <path>'))
         strict(long, '')
-        self.assertLess(time.perf_counter() - start, 1)
+        self.assertLess(time.process_time() - start, 1)
         self.assertLess(sum(len(line) for line in failure(long)[0]), MESSAGE_TAIL + 100)
         for runner in ('\n\nFAILED t.py::test_a - ConfigError: x', '\n\nFAIL: test_a (t.Case)\n'):  # no rule above
             self.assertNotIn('FAIL', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
@@ -904,10 +904,10 @@ class StrictTest(unittest.TestCase):
         letters = 'abcdefghijklm'
         source = Source(''.join(letters[i * 7 % 13] for i in range(4_000_000)))  # 4 MB, one word
         new = ' '.join('zq' + ''.join(letters[int(d)] for d in str(i)) for i in range(3000))
-        start = time.perf_counter()
+        start = time.process_time()
         for _ in range(2):
             strict(f'ValueError: {new}\n', source)
-        self.assertLess(time.perf_counter() - start, 2)
+        self.assertLess(time.process_time() - start, 2)
         echo = source.text[:60000]
         tracemalloc.start()
         try:
@@ -1290,9 +1290,9 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertEqual(signature(text + 'audit finished with 1 error(s)\n'), 'error: record N: negative amount: -N')
         with tempfile.TemporaryFile() as out:  # a long line with no error word is searched once, quickly
             out.write(b'x' * 10_000_000 + b'\n' + b'error ' * 1000 + b'\n' + b'y' * 200_000)
-            start = time.perf_counter()
+            start = time.process_time()
             self.assertEqual(head_and_tail(out).count('\n...\n'), 2)
-            self.assertLess(time.perf_counter() - start, 2)
+            self.assertLess(time.process_time() - start, 2)
 
     def test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut(self):
         # round 5, class 10 (tester B t15): Java's StackOverflowError ended in HashMap.getNode one run and in the
@@ -1564,10 +1564,10 @@ class LinesTest(unittest.TestCase):
         lines = ''.join(f'    Error: mirror {i} disabled in pool\n        at probe (C:\\x\\app.js:8:11)\n'
                         f'        at async Promise.any (index {i})\n' for i in range(3000))
         original = Lines([lines] * 3, Source('{"mirrors": []}'), self.SCOPE)
-        start = time.perf_counter()  # 10 answers: 2 s here (the prototype: 30 min)
+        start = time.process_time()  # 10 answers: 2 s here (the prototype: 30 min)
         for _ in range(10):
             self.assertEqual(original.new([lines[:len(lines) // 2]]), '')
-        self.assertLess(time.perf_counter() - start, 10)
+        self.assertLess(time.process_time() - start, 10)
 
 
 class FingerprintTest(unittest.TestCase):

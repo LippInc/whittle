@@ -336,9 +336,12 @@ class SignatureTest(unittest.TestCase):
         rustc = ('error[E0308]: mismatched types\n  --> src/main.rs:3:14\n'
                  'error: aborting due to 1 previous error\n')
         self.assertEqual(whittle.signature(rustc), 'error[E0308]: mismatched types')
-        # a plain `error:` line with no location and no code uses the old last-error-line fallback
+        # a plain `error:` line with no location and no code uses the last-error-line fallback, which passes over a
+        # count of errors (it read the same for every error, so a shrink drifted to the easiest one)
         self.assertEqual(whittle.signature('error: first plain\nerror: aborting due to 1 previous error\n'),
-                         'error: aborting due to N previous error')
+                         'error: first plain')
+        self.assertEqual(whittle.signature('error: aborting due to 1 previous error\n'),
+                         'error: aborting due to N previous error')  # a count alone is still something
         # a Python exception still takes precedence over a compiler-style diagnostic
         mixed = 'repro.c:1:1: error: bad\nRuntimeError: wrapper failed\n'
         self.assertEqual(whittle.signature(mixed), 'RuntimeError: wrapper failed')

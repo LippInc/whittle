@@ -1207,7 +1207,7 @@ class InputTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for name, text, extra, want in (
                 ('short.txt', 'a\nb\nBOOM\nc\n', [], 'BOOM'),
-                ('long.txt', 'x' * 500 + '\nBOOM\n', ['--max-runs', '1'], 'x' * 500 + '\nBOOM\n'),
+                ('long.txt', 'x' * 500 + '\nBOOM\n', ['--max-runs', '6'], 'x' * 500 + '\nBOOM\n'),
             ):
                 path = os.path.join(folder, name)
                 answer = os.path.join(folder, name.replace('.txt', '.whittled.txt'))

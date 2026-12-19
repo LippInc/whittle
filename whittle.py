@@ -1166,6 +1166,19 @@ def clear(folder, path):
             return
 
 
+CHECKS = {'shrink': 1, 'diff': 3}  # an answer's check, in --runs: shrink runs it; diff runs it, BAD without it, GOOD
+
+
+def search_cap(runner):
+    """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
+    every run, the first runs and the answer's check included, so the search stops where the check still fits.
+    Before, the check, and a second search's run of the original, ran on top: --max-runs 8 made 15 runs."""
+    args = runner.args
+    if not args.max_runs:
+        return None
+    return args.max_runs - CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0)
+
+
 def ddmin(units, fails, runner, on_better):
     """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
 
@@ -1199,9 +1212,10 @@ def ddmin(units, fails, runner, on_better):
                     return candidate
             if not ahead:
                 return None
-            if runner.args.max_runs and len(runner.runs) >= runner.args.max_runs:
+            cap = search_cap(runner)
+            if cap is not None and len(runner.runs) >= cap:
                 raise Stop
-            room = runner.args.jobs if not runner.args.max_runs else runner.args.max_runs - len(runner.runs)
+            room = runner.args.jobs if cap is None else cap - len(runner.runs)
             batch = {}
             for k, candidate in ahead:
                 if k not in cache and len(batch) < min(room, runner.args.jobs):  # -j never runs past --max-runs
@@ -1328,7 +1342,8 @@ def search_again(runner, attempt, original, target, ended, what):
     original's whole error proves to change from run to run (steady), whole errors are not compared, fingerprints are,
     exactly: an answer that matched only through same()'s <str> is searched again too."""
     other = fails_otherwise(target, ended)
-    if other is None or runner.stopped or runner.args.max_runs and len(runner.runs) + runner.args.runs >= runner.args.max_runs:
+    cap = search_cap(runner)  # the original's runs again and one search run must fit under it
+    if other is None or runner.stopped or cap is not None and len(runner.runs) + runner.args.runs + 1 > cap:
         return None
     if steady(runner, attempt, original, target):
         print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
@@ -2145,7 +2160,7 @@ def diff(args, runner):
         found = reduce(runner, rounds, edits, lambda chosen: alike(target, attempt(chosen)[0]), lambda chosen: None)
         if not found:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()
-        if not runner.stopped and (not args.max_runs or len(runner.runs) < args.max_runs):
+        if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):
             if alike(target, attempt([])[0]):
                 good_failed()
         return found
@@ -2217,8 +2232,9 @@ def parse(argv):
     p.add_argument('-j', '--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2), help='parallel runs')
     p.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     p.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
-    p.add_argument('--max-runs', type=int, default=0, help='stop the search after N runs (first runs count; at least --runs for shrink, 2*--runs for diff) and report the best so far; checking '
-                   'that answer runs on top (0: no limit)')
+    p.add_argument('--max-runs', type=int, default=0, help='at most N runs in all, the first runs and the check of the '
+                   'answer included (shrink: 2x --runs or more, diff: 5x); the search stops where the check still fits '
+                   'and reports the best so far (0: no limit)')
     p.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     cut = argv.index('--') if '--' in argv else len(argv)
     args = p.parse_intermixed_args(argv[:cut])
@@ -2237,6 +2253,10 @@ def parse(argv):
         p.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
     if args.max_runs < 0:
         p.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
+    least = {'shrink': 2, 'diff': 5}.get(args.mode, 0) * args.runs  # the first runs and the answer's check
+    if 0 < args.max_runs < least:
+        p.error(f'--max-runs counts every run: {args.mode} needs {least} for its first runs and the check of its answer '
+                f'(--runs {args.runs}), so give at least {least}, or fewer --runs')
     if args.timeout is not None and not 0 < args.timeout <= MAX_TIMEOUT:  # also nan and inf
         p.error(f'--timeout must be a number of seconds above 0 and at most {MAX_TIMEOUT:,}, not {args.timeout}')
     if args.match is not None:  # compiled here, so a bad pattern is one sentence before any run, not a traceback

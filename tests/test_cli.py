@@ -437,8 +437,9 @@ class ShrinkTest(CliTest):
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
 
     def test_a_long_answer_is_saved_not_printed(self):
-        lines = ''.join(f'line {i}\n' for i in range(100)) + 'BOOM\n'  # --max-runs 1 stops before anything goes
-        code, out = whittle('shrink', self.write('big.txt', lines), '--max-runs', '1', '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        lines = ''.join(f'line {i}\n' for i in range(100)) + 'BOOM\n'  # --max-runs 6: the first runs and the check,
+        code, out = whittle('shrink', self.write('big.txt', lines), '--max-runs', '6', '--', PY,  # none for the search
+                            fixture('contains.py'), '{}', 'BOOM')
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), lines.encode())
         self.assertNotIn('---', out)  # an answer over 400 bytes is in the file, not on the screen
@@ -1217,24 +1218,53 @@ class DiffTest(CliTest):
         self.assertEqual(os.listdir(temp), [], out)
 
     def test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search(self):
-        # after the initial trust runs (2 * --runs in diff), the search never passes --max-runs at any -j, and a
-        # second search never starts once --max-runs is already spent
+        # the search never passes --max-runs at any -j: it stops where the check of its answer still fits, and a
+        # second search never starts when its runs would not fit either
         good = self.write('g.toml', ''.join(f'k{i} = {i}\n' for i in range(12)))
         bad = self.write('b.toml', ''.join(f'k{i} = {-7 if i == 7 else (0 if i == 0 else i * 10)}\n' for i in range(12)))
         runs = tempfile.mkdtemp(dir=self.dir)
         script = self.write('cnt.py', 'import os, sys, uuid\nopen(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
                                       'd = dict(l.split(" = ", 1) for l in open(sys.argv[1]).read().splitlines() if " = " in l)\n'
                                       'assert int(d.get("k7", 0)) >= 0, "k7 negative"\n')
-        code, out = whittle('diff', good, bad, '--max-runs', '8', '-j', '4', '--', PY, script, '{}', runs)
+        code, out = whittle('diff', good, bad, '--max-runs', '17', '-j', '4', '--', PY, script, '{}', runs)
         self.assertEqual(code, 0, out)
         self.assertIn('stopped early', out)
-        self.assertEqual(int(re.search(r'\((\d+) runs\):', out)[1]), 8, out)
-        # second search skipped once --max-runs is already spent (first search + check reached the cap)
+        self.assertEqual(int(re.search(r'\((\d+) runs\):', out)[1]), 8, out)  # 17 less the check's 9
+        self.assertLessEqual(len(os.listdir(runs)), 17, out)
+        # second search skipped when its runs do not fit
         data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
         code, out = whittle('shrink', self.write('k.txt', data), '--max-runs', '9', '-j', '1', '--', PY, fixture('keys.py'), '{}')
-        self.assertEqual(code, 1, out)
         self.assertNotIn('searches again from the start', out)
-        self.assertIn('NOT verified:', out)
+        self.assertCleanExit(out)
+
+    def test_max_runs_counts_every_run_the_check_too(self):
+        # round 3 (R-B9): the answer's check and a second search's runs of the original ran on top of --max-runs
+        # (--max-runs 8 made 15 runs), and diff --env --max-runs 5 made 6 runs before its search began
+        counted = ('import os, sys, uuid\nopen(os.path.join(sys.argv[-1], uuid.uuid4().hex), "w").close()\n'
+                   'text = open(sys.argv[1]).read() if len(sys.argv) > 2 else ""\n')
+        keys = self.write('keys.py', counted + 'd = dict(l.split("=", 1) for l in text.split() if "=" in l)\n'
+                                               f"d['alpha_{'k' * 40}']\nd['beta_{'k' * 40}']\n")
+        plain = self.write('plain.py', counted + 'if "BOOM" in text: raise ValueError("boom")\n')
+        env = self.write('env.py', counted + 'if os.environ.get("V7") == "1": raise ValueError("v7 bad")\n')
+        cases = [(['shrink', self.write('keys.txt', f'n0=0\nn1=1\nalpha_{"k" * 40}=1\n'), '--max-runs', '8', '-j', '8',
+                   '--', PY, keys, '{}'], 8),
+                 (['shrink', self.write('normal.txt', ''.join(f'line_{i}\n' for i in range(40)) + 'BOOM\n'),
+                   '--max-runs', '15', '-j', '8', '--', PY, plain, '{}'], 15),
+                 (['diff', '--env', self.write('g.env', ''.join(f'V{i}=0\n' for i in range(10))),
+                   self.write('b.env', ''.join(f'V{i}=1\n' for i in range(10))), '--max-runs', '16', '-j', '4', '--', PY, env], 16)]
+        for argv, cap in cases:
+            runs = tempfile.mkdtemp(dir=self.dir)
+            code, out = whittle(*argv, runs)
+            self.assertCleanExit(out)
+            self.assertIn(code, (0, 1), out)
+            self.assertLessEqual(len(os.listdir(runs)), cap, out)
+        for argv, least in ((['shrink', self.write('x.txt', 'BOOM'), '--max-runs', '5'], 6),
+                            (['diff', '--env', self.dir + '/g.env', self.dir + '/b.env', '--max-runs', '5'], 15),
+                            (['diff', '--env', self.dir + '/g.env', self.dir + '/b.env', '--max-runs', '9', '--runs', '2'], 10)):
+            code, out = whittle(*argv, '--', PY, plain, '{}')
+            self.assertEqual(code, 2, out)
+            self.assertIn(f'--max-runs counts every run', out)
+            self.assertIn(f'give at least {least}', out)
 
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
@@ -1486,7 +1516,7 @@ class HostileTest(CliTest):
                             'if "BOOM" in open(sys.argv[1]).read() or n >= 11:\n    raise ValueError("boom")\n')
         good = self.write('g.txt', 'a=1\nb=2\nc=3\nd=4\n')
         bad = self.write('b.txt', 'a=10\nb=20\nc=30\nBOOM\n')
-        for extra in ([], ['--max-runs', '12']):
+        for extra in ([], ['--max-runs', '18']):
             counter = self.write(f'runs_{len(extra)}.txt', '0')
             code, out = whittle('diff', good, bad, '-j', '1', *extra, '--', PY, script, '{}', counter)
             self.assertEqual(code, 1, (extra, out))

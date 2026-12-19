@@ -83,6 +83,12 @@ MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies
 
 
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
+RUNTIME_PATH = re.compile(  # a frame in a language's runtime, standard library or installed packages
+    r'(?:^node:|^internal/|[/\\](?:node_modules|site-packages|dist-packages|lib[/\\]python[\d.]*|lib[/\\]ruby|gems)[/\\]'
+    r'|[/\\]Lib[/\\]|<frozen )',
+    re.I,
+)
+RUNTIME_FUNC = re.compile(r'^(?:java\.|javax\.|sun\.|jdk\.|System\.|Microsoft\.)')
 
 
 class Failure(NamedTuple):
@@ -137,13 +143,6 @@ class InputScope:
         if base in self.names and (not is_abs or (norm and norm in self.paths)):
             return True
         return False
-
-
-RUNTIME_PATH = re.compile(
-    r'(?:^node:|^internal/|[/\\](?:node_modules|site-packages|dist-packages|lib[/\\]python[\d.]*|lib[/\\]ruby|gems)[/\\]|[/\\]Lib[/\\]|<frozen )',
-    re.I,
-)
-RUNTIME_FUNC = re.compile(r'^(?:java\.|javax\.|sun\.|jdk\.|System\.|Microsoft\.)')
 
 
 def base_of(file_path):

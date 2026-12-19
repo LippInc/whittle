@@ -69,9 +69,9 @@ class Runner:
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
     `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which at most the first and the
-    last 64 KB of each are read (`head_and_tail`): a run that floods the terminal cannot fill memory, nor hide an error by
-    printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads
-    need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
+    last 64 KB of each are read (`head_and_tail`): a run that floods the terminal cannot fill memory, nor hide an
+    error by printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads need no
+    lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
     killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux what left
     the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
     """
@@ -140,7 +140,8 @@ class Runner:
             return
         with self.spawning:
             for _ in range(100):
-                own = self.own | {worker.pid for worker in getattr(self.matcher, '_pool', None) or ()}  # --match's
+                # --match's helper: multiprocessing.Pool lists its worker processes only in its private `_pool`
+                own = self.own | {worker.pid for worker in getattr(self.matcher, '_pool', None) or ()}
                 stray = children() - own - {proc.pid for proc in self.alive}
                 marks = {proc.mark.encode() for proc in self.alive}
                 killed = False

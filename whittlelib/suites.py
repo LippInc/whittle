@@ -203,15 +203,15 @@ def pytest_failures(lines):
         summary = PYTEST_SUMMARY.match(line)
         if summary and not SUMMARY.search(line):
             summaries.append((summary[1], (summary[2] or '').strip()))
-    found = []
+    blocks = []
     for head, i, end in sections(lines, PYTEST_SECTION, stop_at(PYTEST_SECTION, PYTEST_SECTIONS_END)):
         body = lines[i + 1:end]
         if any(line.strip() for line in body):
-            found.append((head[1].strip(), body))
-    if found and (has_banner or len(found) >= 2):
+            blocks.append((head[1].strip(), body))
+    if blocks and (has_banner or len(blocks) >= 2):
         # Match short section headings (`test_fib[fib-20]`, `TestA.test_x`) to full nodeids from summary lines
         used, out = set(), []
-        for heading, body in found:
+        for heading, body in blocks:
             full_name = heading
             dotted = heading.replace('.', '::')
             for idx, (nodeid, _) in enumerate(summaries):
@@ -268,10 +268,10 @@ def mocha_failures(lines):
 
 def go_test_failures(lines):
     """Go `go test`: `--- FAIL: TestName (0.00s)` blocks; empty parent tests above failing subtests are skipped."""
-    found = [(len(head[1]), head[2], lines[i + 1:end]) for head, i, end in sections(lines, GO_HEAD, stop_at(GO_END))]
+    blocks = [(len(head[1]), head[2], lines[i + 1:end]) for head, i, end in sections(lines, GO_HEAD, stop_at(GO_END))]
     out = []
-    for idx, (depth, name, body) in enumerate(found):
-        has_child = idx + 1 < len(found) and found[idx + 1][0] > depth and found[idx + 1][1].startswith(name + '/')
+    for idx, (depth, name, body) in enumerate(blocks):
+        has_child = idx + 1 < len(blocks) and blocks[idx + 1][0] > depth and blocks[idx + 1][1].startswith(name + '/')
         if has_child and not any(line.strip() for line in body):
             continue
         out.append((name, body))

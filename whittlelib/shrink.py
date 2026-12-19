@@ -80,20 +80,14 @@ def shrink(args, runner):
         """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here). An answer that
         fails as the target only under the original's name (javac, rustc) is saved under it instead; one that fails
         by its signature but not on every run of the saved file is run once more as a candidate."""
-        try:
-            saved.write(data)
-        except OSError as error:
-            saved.error = error
+        if not saved.save(data):
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
         ended = saved.run(runner, data)
         if sum(same_in_full(target, outcome) for outcome in ended) == args.runs:
             return ended, True
         probe = attempt(data)[0]
         if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
-            try:
-                saved.move_to_original_name(data)
-            except OSError as error:
-                saved.error = error
+            if not saved.move_to_original_name(data):
                 return ended, True
             runner.inputs.add_path(saved.path)
             return saved.run(runner, data), True
@@ -110,10 +104,7 @@ def shrink(args, runner):
                                lambda data: f'{len(data):,} bytes')  # strict from the start: --match, a timeout
     data = checked.answer
     if checked.interrupted:
-        try:
-            saved.write(data)
-        except OSError as error:
-            saved.error = error
+        saved.save(data)
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
     if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
@@ -122,7 +113,9 @@ def shrink(args, runner):
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
     if saved.error:
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
-    return 130 if checked.interrupted else 0 if checked.verified and not saved.error else 1
+    if checked.interrupted:
+        return 130
+    return 0 if checked.verified and not saved.error else 1
 
 
 def verdict(checked, runner):
@@ -188,8 +181,14 @@ class AnswerFile:
         """Note whether a file is there already, to say that the answer replaces it."""
         self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''
 
-    def write(self, data):
-        write_file(self.path, data)
+    def save(self, data):
+        """Write the answer; False, with the reason kept in `error`, when it cannot be written."""
+        try:
+            write_file(self.path, data)
+        except OSError as error:
+            self.error = error
+            return False
+        return True
 
     def checkpoint(self, data):
         """Save a smaller failing case found during the search."""
@@ -208,7 +207,8 @@ class AnswerFile:
 
     def move_to_original_name(self, data):
         """Save the answer as STEM.whittled/FILE instead (STEM.whittled.d/FILE when a file has that folder's name),
-        and remove FILE.whittled.EXT unless a file was there before whittle."""
+        and remove FILE.whittled.EXT unless a file was there before whittle. False, with the reason kept in `error`,
+        when it cannot be written there."""
         if not self.replaced:
             with contextlib.suppress(OSError):
                 self.path.unlink()
@@ -217,9 +217,14 @@ class AnswerFile:
             folder = pathlib.Path(f'{self.stem}.whittled.d')
         path = folder / self.name
         replaced = ' (replacing the file that was there)' if path.exists() else ''
-        folder.mkdir(parents=True, exist_ok=True)
-        write_file(path, data)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            write_file(path, data)
+        except OSError as error:
+            self.error = error
+            return False
         self.path, self.replaced, self.kept_name = path, replaced, True
+        return True
 
     def where(self):
         """Where the answer went, for the report."""

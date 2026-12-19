@@ -32,10 +32,10 @@ def load(spec, name=None, skipped=None):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
         paths = []
-        for top, folders, names in walk(spec, skipped):
-            for name in names:
-                if name != '.git':
-                    (paths if os.path.isfile(os.path.join(top, name)) else skipped).append(pathlib.Path(top, name))
+        for top, _, entries in walk(spec, skipped):
+            for entry in entries:
+                if entry != '.git':
+                    (paths if os.path.isfile(os.path.join(top, entry)) else skipped).append(pathlib.Path(top, entry))
         paths.sort()
         skipped[:] = [pathlib.Path(path).relative_to(spec).as_posix() for path in skipped]
         with concurrent.futures.ThreadPoolExecutor(READERS) as readers:

@@ -6,20 +6,6 @@ from .text import cut
 from .fingerprint import differs, fails_otherwise, in_full, same, same_in_full, two_errors
 from .search import search_cap
 
-
-def hint(runner, target):
-    """For a failure that does not depend on the input, what may cause it in how whittle was called, else '': a
-    --timeout too short for the program, or a `{}` inside a word (code such as `d={}`) taken for the input's place."""
-    text = ''
-    if target == 'timeout':
-        text += f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
-    inside = [word for word in runner.cmd if '{}' in word and word != '{}']
-    if inside:
-        text += (f"\n`{{}}` inside {cut(inside[0], 40)!r} was replaced by the input's path too: if that is code, "
-                 'not a path, put the code in a file')
-    return text
-
-
 def trust(runner, args, what, attempt, candidate):
     """Run the failing case --runs times and return its fingerprint; refuse to start on a flaky or passing case.
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
@@ -43,41 +29,27 @@ def trust(runner, args, what, attempt, candidate):
     return target
 
 
-def steady(runner, attempt, candidate, target):
-    """Before a second search: run the original again, --runs times. Its whole error must still be the one trust()
-    saw, else it changes from run to run after all (a set in a message is printed in an order that changes with each
-    process's string hashes: three runs agree one time in four) and is dropped, as there. False when it is."""
-    again = [outcome for outcome, _ in runner.repeat(attempt, candidate)]
-    if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):
-        return True
-    print('the whole error changes from run to run, so only its fingerprint is compared')
-    target.full = None
-    return False
+def search_and_check(runner, target, strict, search, check, attempt, original, what):
+    """The steps after trust() that shrink and diff share: search, check the answer, and when each check run failed
+    as the target by its signature but one not in full, search once more from the start, comparing whole errors.
 
-
-def search_again(runner, attempt, original, target, ended, what):
-    """After the check of the first answer (`ended`: its runs), whether to search again comparing whole errors: the
-    first run that fails as the target by its fingerprint but not in full, said with both errors, else None. When the
-    original's whole error proves to change from run to run (steady), whole errors are not compared, fingerprints are,
-    exactly: an answer that matched only through same()'s <str> is searched again too."""
-    other = fails_otherwise(target, ended)
-    cap = search_cap(runner)  # the original's runs again and one search run must fit under it
-    if other is None or runner.stopped or cap is not None and len(runner.runs) + runner.args.runs + 1 > cap:
-        return None
-    if steady(runner, attempt, original, target):
-        print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
-              f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
-        return other
-    other = fails_otherwise(target, ended)
-    if other is not None:
-        print(f'{what} fail as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
-              'so whittle searches again from the start, comparing fingerprints exactly')
-    return other
-
-
-def compared_by(target):
-    """For the `target:` line: what was compared, when whittle read no specific error message, else ''."""
-    return f'; compared by {target.basis}' if target.basis else ''
+    `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
+    same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
+    count when alike(target, outcome); `check(answer, alike)`: the outcomes of the answer's check runs, and whether
+    the mode is done with it (no second search); `attempt`, `original`: to run the original again (see steady);
+    `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
+    alike = same_in_full if strict else same
+    while True:
+        answer = search(alike)
+        searched = len(runner.runs)
+        if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
+            return Checked(answer, searched, [], target, runner)
+        ended, done = check(answer, alike)
+        if done or alike is same_in_full:
+            return Checked(answer, searched, ended, target, runner)
+        if search_again(runner, attempt, original, target, ended, what(answer)) is None:
+            return Checked(answer, searched, ended, target, runner)
+        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
 
 
 class Checked:
@@ -108,24 +80,51 @@ class Checked:
         return f'{differs(self.target)}:\n{two_errors(self.target, self.other)}'
 
 
-def search_and_check(runner, target, strict, search, check, attempt, original, what):
-    """The steps after trust() that shrink and diff share: search, check the answer, and when each check run failed
-    as the target by its signature but one not in full, search once more from the start, comparing whole errors.
+def search_again(runner, attempt, original, target, ended, what):
+    """After the check of the first answer (`ended`: its runs), whether to search again comparing whole errors: the
+    first run that fails as the target by its fingerprint but not in full, said with both errors, else None. When the
+    original's whole error proves to change from run to run (steady), whole errors are not compared, fingerprints are,
+    exactly: an answer that matched only through same()'s <str> is searched again too."""
+    other = fails_otherwise(target, ended)
+    cap = search_cap(runner)  # the original's runs again and one search run must fit under it
+    if other is None or runner.stopped or (cap is not None and len(runner.runs) + runner.args.runs + 1 > cap):
+        return None
+    if steady(runner, attempt, original, target):
+        print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
+              f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
+        return other
+    other = fails_otherwise(target, ended)
+    if other is not None:
+        print(f'{what} fail as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
+              'so whittle searches again from the start, comparing fingerprints exactly')
+    return other
 
-    `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
-    same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
-    count when alike(target, outcome); `check(answer, alike)`: the outcomes of the answer's check runs, and whether
-    the mode is done with it (no second search); `attempt`, `original`: to run the original again (see steady);
-    `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
-    alike = same_in_full if strict else same
-    while True:
-        answer = search(alike)
-        searched = len(runner.runs)
-        if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
-            return Checked(answer, searched, [], target, runner)
-        ended, done = check(answer, alike)
-        if done or alike is same_in_full:
-            return Checked(answer, searched, ended, target, runner)
-        if search_again(runner, attempt, original, target, ended, what(answer)) is None:
-            return Checked(answer, searched, ended, target, runner)
-        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
+
+def steady(runner, attempt, candidate, target):
+    """Before a second search: run the original again, --runs times. Its whole error must still be the one trust()
+    saw, else it changes from run to run after all (a set in a message is printed in an order that changes with each
+    process's string hashes: three runs agree one time in four) and is dropped, as there. False when it is."""
+    again = [outcome for outcome, _ in runner.repeat(attempt, candidate)]
+    if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):
+        return True
+    print('the whole error changes from run to run, so only its fingerprint is compared')
+    target.full = None
+    return False
+
+
+def compared_by(target):
+    """For the `target:` line: what was compared, when whittle read no specific error message, else ''."""
+    return f'; compared by {target.basis}' if target.basis else ''
+
+
+def hint(runner, target):
+    """For a failure that does not depend on the input, what may cause it in how whittle was called, else '': a
+    --timeout too short for the program, or a `{}` inside a word (code such as `d={}`) taken for the input's place."""
+    text = ''
+    if target == 'timeout':
+        text += f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
+    inside = [word for word in runner.cmd if '{}' in word and word != '{}']
+    if inside:
+        text += (f"\n`{{}}` inside {cut(inside[0], 40)!r} was replaced by the input's path too: if that is code, "
+                 'not a path, put the code in a file')
+    return text

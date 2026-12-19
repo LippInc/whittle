@@ -1212,7 +1212,7 @@ class DiffTest(CliTest):
         temp, env = self.temp_env()
         code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, 'run.py', cwd=self.dir, env=env)
         self.assertEqual(code, 0, out)
-        self.assertIn('target: exit 1: ValueError: bad token BOOM  (BAD fails this way 3/3; GOOD: pass)', out)
+        self.assertIn('target: exit 1: ValueError: bad token BOOM in <module>  (BAD fails this way 3/3; GOOD: pass)', out)
         self.assertIn('+ BOOM here', out)
         self.assertEqual(os.listdir(temp), [], out)
 

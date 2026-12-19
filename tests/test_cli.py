@@ -2167,5 +2167,348 @@ class EveryLineTest(CliTest):
         self.assertNotIn('flaky', out)
 
 
+class Round6CliTest(CliTest):
+    """End-to-end CLI tests for Round 6 classes."""
+
+    def test_saved_module_stem_verifies_and_new_module_fails(self):
+        # class 1 (C t03/t19 pylint `************* Module prog.whittled`)
+        linter = self.write(
+            'pylint_sim.py',
+            'import os, sys\n'
+            'p = sys.argv[1]\n'
+            'stem = os.path.splitext(os.path.basename(p))[0]\n'
+            'text = open(p, encoding="utf-8").read()\n'
+            'if "unit" in text:\n'
+            '    print(f"************* Module {stem}")\n'
+            '    print(f"{p}:1:0: E0602: Undefined variable \'unit\' (undefined-variable)")\n'
+            '    sys.exit(2)\n',
+        )
+        path = self.write('prog.py', 'a = 1\nb = 2\nreturn text + unit\nc = 3\n')
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--', PY, linter, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'prog.whittled.py')), b'unit')
+
+    def test_interleaved_info_logs_shrink_deterministically(self):
+        # class 2 (C t08 java.util.logging + ExecutorService)
+        prog = self.write(
+            'logged.py',
+            'import random, sys\n'
+            'rows = open(sys.argv[1], encoding="utf-8").read().splitlines()\n'
+            'order = list(enumerate(rows, 1))\n'
+            'random.shuffle(order)\n'
+            'for i, r in order:\n'
+            '    sys.stderr.write("Dec 19, 2026 8:00:01 PM ConfigLoader handle\\n")\n'
+            '    sys.stderr.write(f"INFO: row {i} tid={random.randint(10,99)} {r}\\n")\n'
+            'if any("port=eighty" in r for r in rows):\n'
+            '    sys.stderr.write(\n'
+            '        "Exception in thread \\"main\\" java.lang.IllegalStateException: bad port\\n"\n'
+            '        "\\tat ConfigLoader.main(ConfigLoader.java:62)\\n"\n'
+            '        "Caused by: java.lang.NumberFormatException: For input string: \\"eighty\\"\\n"\n'
+            '        "\\tat ConfigLoader.validate(ConfigLoader.java:34)\\n")\n'
+            '    sys.exit(1)\n',
+        )
+        path = self.write('cfg.ini', 'host=10.0.0.1\nmode=prod\nport=eighty\nretries=3\n')
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '3', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'cfg.whittled.ini')).strip(), b'port=eighty')
+
+    def test_first_error_holds_for_banner_and_webpack_shapes(self):
+        # class 3: two error-report shapes the base gets wrong (Elm banner and webpack ERROR in)
+        elm_sim = self.write(
+            'elm_sim.py',
+            'import sys\n'
+            'src = open(sys.argv[1], encoding="utf-8").read()\n'
+            'errs = []\n'
+            'if "BAD_ONE" in src:\n'
+            '    errs.append("-- TYPE MISMATCH ------------- src/Main.elm\\n\\n"\n'
+            '                "The 1st argument to `add` is wrong.\\n")\n'
+            'if "BAD_TWO" in src:\n'
+            '    errs.append("-- NAMING ERROR -------------- src/Main.elm\\n\\n"\n'
+            '                "I cannot find a `missing` variable.\\n")\n'
+            'if errs:\n'
+            '    sys.stderr.write("\\n".join(errs))\n'
+            '    sys.exit(1)\n',
+        )
+        p1 = self.write('Main.elm', 'ok = 1\nBAD_ONE\nmore = 2\nBAD_TWO\n')
+        code, out = whittle('shrink', p1, '-j', '4', '--runs', '2', '--', PY, elm_sim, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('TYPE MISMATCH', out)
+        self.assertEqual(read(os.path.join(self.dir, 'Main.whittled.elm')).strip(), b'BAD_ONE')
+
+        wp_sim = self.write(
+            'wp_sim.py',
+            'import sys\n'
+            'src = open(sys.argv[1], encoding="utf-8").read()\n'
+            'errs = []\n'
+            'if "FIRST_IMP" in src:\n'
+            '    errs.append("ERROR in ./src/a.js\\nModule not found: Error: Can\'t resolve \'./first\'\\n")\n'
+            'if "SECOND_IMP" in src:\n'
+            '    errs.append("ERROR in ./src/b.js\\nModule not found: Error: Can\'t resolve \'./second\'\\n")\n'
+            'if errs:\n'
+            '    sys.stderr.write("\\n".join(errs) + f"\\nwebpack compiled with {len(errs)} errors\\n")\n'
+            '    sys.exit(1)\n',
+        )
+        p2 = self.write('app.js', 'const a = 1;\nFIRST_IMP\nconst b = 2;\nSECOND_IMP\n')
+        code, out = whittle('shrink', p2, '-j', '4', '--runs', '2', '--', PY, wp_sim, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'app.whittled.js')).strip(), b'FIRST_IMP')
+
+    def test_javac_detail_lines_keep_the_real_missing_symbol(self):
+        # class 4 (J T08): import java.util.Lsit; must not shrink to import java.util;
+        javac_sim = self.write(
+            'javac_detail.py',
+            'import sys\n'
+            'src = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if "import java.util.Lsit;" in src:\n'
+            '    line = next(l for l in src.splitlines() if "Lsit" in l)\n'
+            '    sys.stderr.write(f"{sys.argv[1]}:2: error: cannot find symbol\\n{line}\\n"\n'
+            '                     "                ^\\n  symbol:   class Lsit\\n"\n'
+            '                     "  location: package java.util\\n1 error\\n")\n'
+            '    sys.exit(1)\n'
+            'if "import java.util;" in src:\n'
+            '    line = next(l for l in src.splitlines() if "java.util;" in l)\n'
+            '    sys.stderr.write(f"{sys.argv[1]}:1: error: cannot find symbol\\n{line}\\n"\n'
+            '                     "           ^\\n  symbol:   class util\\n"\n'
+            '                     "  location: package java\\n1 error\\n")\n'
+            '    sys.exit(1)\n',
+        )
+        src = 'import java.util.List;\nimport java.util.Lsit; // bug A: no such package\n' \
+              'public class Prog {\n  int x = 1;\n}\n'
+        path = self.write('Prog.java', src)
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--', PY, javac_sim, '{}')
+        self.assertEqual(code, 0, out)
+        ans = read(os.path.join(self.dir, 'Prog.whittled.java')).decode()
+        self.assertIn('import java.util.Lsit;', ans, out)
+
+    def test_second_search_running_out_of_budget_says_what_happened(self):
+        # class 4b (J T04): when --max-runs expires in the second search before shrinking,
+        # never hand back the original as verified; explain what was set aside and why
+        prog = self.write(
+            'two_phase.py',
+            'import sys\n'
+            't = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if len(t) < 400:\n'
+            '    print("extra unexpected diagnostic line")\n'
+            '    print("ERROR: failed")\n'
+            '    sys.exit(1)\n'
+            'if "KEEP" in t:\n'
+            '    print("normal header line")\n'
+            '    print("ERROR: failed")\n'
+            '    sys.exit(1)\n',
+        )
+        data = ''.join(f'row_{i:02d}=ok\n' for i in range(40)) + 'KEEP\n'
+        path = self.write('big.txt', data)
+        # enough runs for search 1 to reach 0 bytes (hits new line), then search 2 runs out fast
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--max-runs', '16',
+                            '--', PY, prog, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertNotIn('\nverified:', out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('set aside', out)
+
+    def test_test_file_with_run_folder_in_nodeids_shrinks_and_verifies(self):
+        # class 4d (E t01/t17/t20): runner prints staged path in test ids
+        runner_sim = self.write(
+            'pytest_path_sim.py',
+            'import os, sys\n'
+            'p = sys.argv[1]\n'
+            'rel = os.path.relpath(p)\n'
+            'src = open(p, encoding="utf-8").read()\n'
+            'fails = []\n'
+            'if "BUG_A" in src:\n'
+            '    fails.append((f"{rel}::test_a", "KeyError: \'IT\'"))\n'
+            'if "BUG_B" in src:\n'
+            '    fails.append((f"{rel}::test_b", "ZeroDivisionError: division by zero"))\n'
+            'if fails:\n'
+            '    for nid, msg in fails:\n'
+            '        print(f"FAILED {nid} - {msg}")\n'
+            '    print(f"{len(fails)} failed in 0.01s")\n'
+            '    sys.exit(1)\n',
+        )
+        path = self.write('tests/test_invoice.py', 'x = 1\n# BUG_A\ny = 2\n# BUG_B\n')
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '3', '--', PY, runner_sim, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        ans = read(os.path.join(self.dir, 'tests', 'test_invoice.whittled.py'))
+        self.assertIn(b'BUG_A', ans)
+        self.assertNotIn(b'BUG_B', ans)
+
+    def test_work_folder_failure_is_refused_before_searching(self):
+        # class 4e (E t11/t16): another whittle's vanished folder never becomes target
+        prog = self.write(
+            'vanished.py',
+            'import sys\n'
+            'print("=========================== ERRORS ===========================")\n'
+            'print("________________ ERROR collecting test session _________________")\n'
+            'print("E   FileNotFoundError: [WinError 2] The system cannot find the file "'
+            '"specified: \'C:\\\\Temp\\\\whittle-7epfwsnw\'")\n'
+            'print("ERROR ..\\\\.. - FileNotFoundError: ...")\n'
+            'sys.exit(2)\n',
+        )
+        path = self.write('test_x.py', 'def test_one(): assert False\n')
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('whittle-7epfwsnw', out)
+        self.assertNotIn('verified', out)
+        self.assertNotIn('an empty input fails the same way', out)
+
+    def test_diff_reports_other_revert_failure_and_prefers_clean_revert(self):
+        # class 4f (E t04): (1) unequal JSON replace hunk finds the 2-line port change and prints
+        # what BAD - these failed with; (2) when a broken-revert subset competes with a clean one,
+        # prefer the clean revert without dragging in an unrelated second bug
+        app = self.write(
+            'app.py',
+            'import json, sys\n'
+            'cfg = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
+            's = cfg["server"]\n'
+            'if not (1024 <= s["port"] <= 65535):\n'
+            '    raise ValueError(f"port {s[\'port\']} is out of range")\n'
+            'if s.get("debug"):\n'
+            '    raise RuntimeError("debug must be off in production")\n',
+        )
+        good = self.write(
+            'config/good.json',
+            '{\n  "server": {\n    "port": 8080,\n    "hosts": ["10.0.0.1", "10.0.0.2"],\n'
+            '    "debug": false\n  },\n  "db": {\n    "pool": 5\n  }\n}\n',
+        )
+        bad = self.write(
+            'config/bad.json',
+            '{\n  "server": {\n    "port": 80,\n    "hosts": ["10.0.0.1", "10.0.0.2", "10.0.0.9"],\n'
+            '    "debug": true,\n    "timeout": 30\n  },\n  "db": {\n    "pool": 10\n  }\n}\n',
+        )
+        code, out = whittle('diff', good, bad, '-j', '4', '--runs', '2', '--', PY, app, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 5 changes cause it', out)
+        self.assertIn('-     "port": 8080,\n    +     "port": 80,', out)
+        self.assertIn('RuntimeError: debug must be off in production', out)
+        self.assertNotIn('JSONDecodeError', out)
+        # (2) coupled revert break (GOOD + {B=2} passes, BAD - {A=2} breaks syntax, BAD - {A=2,B=2} passes)
+        pref = self.write(
+            'pref.py',
+            'import sys\n'
+            't = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if "A=2" in t:\n'
+            '    raise ValueError("target boom")\n'
+            'if "A=1" in t and "B=2" in t and "C=2" in t:\n'
+            '    raise SyntaxError("broken revert")\n',
+        )
+        g3 = self.write('g3.cfg', 'A=1\nB=1\nC=1\n')
+        b3 = self.write('b3.cfg', 'A=2\nB=2\nC=2\n')
+        code, out = whittle('diff', g3, b3, '-j', '1', '--runs', '2', '--', PY, pref, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 3 changes cause it', out)
+        self.assertIn('so reverting just these ends this failure\n', out)
+        self.assertNotIn('broken revert', out)
+
+    def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
+        # class 5a (message with random token + long echoed input shrinks to minimal input)
+        prog_a = self.write(
+            'rand_echo.py',
+            'import secrets, sys\n'
+            't = open(sys.argv[1], encoding="utf-8").read()\n'
+            'tok = "tok_" + secrets.token_hex(4) + "z"\n'
+            'if "BOOM" in t:\n'
+            '    raise ValueError(f"bad payload {t!r} at {tok}")\n',
+        )
+        p_a = self.write('echo.txt', 'a' * 30 + 'BOOM' + 'b' * 30)
+        code, out = whittle('shrink', p_a, '-j', '2', '--runs', '3', '--', PY, prog_a, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'echo.whittled.txt')), b'BOOM')
+        # long >120-char error with random tail token + echoed field triggers steady()+2nd search
+        prog_long = self.write(
+            'rand_long.py',
+            'import json, secrets, sys\n'
+            'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
+            'if d.get("bad"):\n'
+            '    tok = "req_" + secrets.token_hex(4)\n'
+            '    sku = d.get("sku", "undefined")\n'
+            '    raise ValueError(f"Payload rejected by strict tenant ingestion policy for '
+            'organization workspace during async validation check: bad value on field for '
+            'sku {sku!r} [span={tok}]")\n',
+        )
+        p_long = self.write('long.json', json.dumps({'pad': 'x' * 60, 'sku': 'ITEM-1', 'bad': 1}))
+        code, out = whittle('shrink', p_long, '-j', '2', '--runs', '2', '--', PY, prog_long, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long.whittled.json')))
+        # class 5e (set printed in random order across processes)
+        prog_e = self.write(
+            'set_order.py',
+            'import random, sys\n'
+            't = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if "BAD" in t:\n'
+            '    items = ["alpha", "beta", "gamma", "delta"]\n'
+            '    random.shuffle(items)\n'
+            '    s = "{" + ", ".join(repr(x) for x in items) + "}"\n'
+            '    raise ValueError(f"missing required keys {s} in config")\n',
+        )
+        p_e = self.write('set.txt', 'ok1\nok2\nBAD\nok3\n')
+        code, out = whittle('shrink', p_e, '-j', '2', '--runs', '3', '--', PY, prog_e, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'set.whittled.txt')).strip(), b'BAD')
+
+    def test_json_trailing_commas_shrink_even_when_strings_hold_commas(self):
+        # class 6: a JSON file with `[,]` inside a string still drops trailing commas outside strings
+        prog = self.write(
+            'jcheck.py',
+            'import json, sys\n'
+            'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
+            'for row in d["items"]:\n'
+            '    float(row["price"])\n',
+        )
+        data = json.dumps({
+            'note': 'uses [,] syntax',
+            'items': [{'sku': 'A', 'price': '1,50'}, {'sku': 'B', 'price': 2.0}],
+        }, indent=2)
+        path = self.write('p.json', data)
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        ans = read(os.path.join(self.dir, 'p.whittled.json'))
+        self.assertEqual(ans, b'{"items":[{"price":""}]}', out)
+
+    def test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields(self):
+        # class 5c (asyncio Task-N: 12 tasks shrink to 1) & class 6 (single-line JSON drops fields)
+        async_prog = self.write(
+            'async_app.py',
+            'import asyncio, gc, json, sys\n'
+            'rows = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
+            'async def work(r):\n'
+            '    if r.get("bad"):\n'
+            '        raise ValueError("bad row")\n'
+            'async def main():\n'
+            '    tasks = [asyncio.create_task(work(r)) for r in rows]\n'
+            '    await asyncio.sleep(0.02)\n'
+            '    del tasks\n'
+            '    gc.collect()\n'
+            '    if any(r.get("bad") for r in rows):\n'
+            '        sys.exit(1)\n'
+            'asyncio.run(main())\n',
+        )
+        rows = [{'id': i, 'name': f'item_{i}'} for i in range(12)] + [{'id': 99, 'bad': True}]
+        ap = self.write('tasks.json', json.dumps(rows, indent=2))
+        code, out = whittle('shrink', ap, '-j', '4', '--runs', '2', '--', PY, async_prog, '{}')
+        self.assertEqual(code, 0, out)
+        ans = json.loads(read(os.path.join(self.dir, 'tasks.whittled.json')))
+        self.assertEqual(len(ans), 1, out)
+        self.assertTrue(ans[0].get('bad'), ans)
+        # single-line JSON: no `"":400` or `"":{}` remnants left behind
+        jprog = self.write(
+            'jone.py',
+            'import json, sys\n'
+            'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
+            'if d.get("code") == 1 and d.get("msg") == "boom":\n'
+            '    raise ValueError("disk full")\n',
+        )
+        jp = self.write('one.json',
+                        '{"id":1,"code":1,"meta":{"a":"x","b":"y"},"msg":"boom","status":400}')
+        code, out = whittle('shrink', jp, '-j', '4', '--runs', '2', '--', PY, jprog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'one.whittled.json')),
+                         b'{"code":1,"msg":"boom"}', out)
+
+
 if __name__ == '__main__':
     unittest.main()

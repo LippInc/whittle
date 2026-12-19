@@ -2,14 +2,17 @@
 search compares; the strict fingerprint, the whole error, is what the final check compares too, so
 an answer that fails with another message is not called verified; and under both, read by no parser,
 every line the original printed (Lines), which an answer's lines must be among."""
+import collections
 import difflib
 import functools
 import re
 import threading
 
 from .text import cut
-from .masking import MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
-from .output import COLOUR, ERRORISH, GUTTER, NAMED, SOURCE_LINE, SUMMARY, Failure, single_failure
+from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
+from .output import (BANNER_DIAG, CMAKE_ERR, COLOUR, ERRORISH, ESBUILD_ERR, GUTTER, LINT_DIAG,
+                     NAMED, SOURCE_LINE, SUMMARY, TOOL_ERROR, WEBPACK_ERR, Failure, is_log_noise,
+                     single_failure)
 from .suites import test_failures
 
 
@@ -17,9 +20,28 @@ from .suites import test_failures
 # dotted name is read whole (`prog.whittled.rs` is the input's)
 PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5})'
                    r'(?::(?:line )?|", line |\((?=\d+(?:,\d+)?\)\s*:))(\d+)')
-# a runner's progress (`.....E..F`, pytest's `..F [ 50%]`): one mark per test run, so it shrinks
-# with the tests
-PROGRESS = re.compile(r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\]))(?!\S)')
+# a runner's progress (`.....E..F`, pytest's `..F [ 50%]`, or unittest's dotless `E` / `FF` alone
+# on a line): one mark per test run, so it shrinks with the tests
+PROGRESS = re.compile(
+    r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\])|^[EF]+$)(?!\S)'
+)
+# Node's own test-runner harness frames change between 1-test (Test.start) and N-test (Test.run)
+NODE_TEST_FRAME = re.compile(r'^\s*at\s+.*\((?:node:internal/test_runner/|node:async_hooks:)')
+# Passing-test lines (node --test, bun test, TAP, go test, pytest -v, dotnet test, cargo test):
+# a shrunk input that drops a second failing test may let it pass; a passing test is no new failure
+PASS_LINE = re.compile(
+    r'^\s*(?:[\u2714\u2713]\s|ok\s+\d+\s+-|---\s+PASS:|(?:PASSED|Passed)\s+\S'
+    r'|PASS\s+\S+\.(?:[jt]sx?|mjs|cjs)\b|test\s+\S+\s+\.\.\.\s+ok\s*$|\(pass\)\s)'
+)
+# Compiler explain/help footers (rustc switches `an error ... E0308` -> `this error ... E0425`
+# when a second error is removed; the actual error lines themselves stay compared)
+EXPLAIN_FOOTER = re.compile(
+    r'^\s*(?:Some errors have detailed explanations:'
+    r'|For more information about (?:an|this) error, try\b)'
+)
+WARN_SUMMARY = re.compile(r'^\s*\d+\s+warnings?\s*$', re.I)
+PYTEST_SRC = re.compile(r'^(?:    |>   )')
+PYTEST_LOCALS = re.compile(r'^[A-Za-z_]\w*\s*=\s*.+(?:,\s+[A-Za-z_]\w*\s*=|\s*$)')
 # what closes or opens around a line (node's lone `]`, its `,` after an item that is not the last,
 # its ` {` before an error's properties): an object's layout, not what it says
 ENDS = re.compile(r'^[\s}\])]+|[\s,;{\[(]+$')
@@ -31,7 +53,8 @@ MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')
 # where `Received: 10000` was verified for tester B t06)
 ASSERTED = re.compile(r'\s*(?:Expected|Received|Actual)(?: value)?:\s')
 # a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's,
-# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no failure
+# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no
+# failure
 WARNING = re.compile(r'(?:\S+:\d+(?::\d+)?:\s*)?(?:warning\b|\w*Warning:)', re.I)
 # a word's plural -s: `1 error` and `3 errors` are one line
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
@@ -76,20 +99,42 @@ class Lines:
         the input. A key keeps a blank between words, for wildcards(); keys are compared without any
         (compact)."""
         text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+        if self.inputs is not None:
+            text = self.inputs.normalize(text)
         if self.names:
             text = self.names.sub('<input>', text)
         out, places, marks_input, warned = [], set(), False, False
-        for line in text.split('\n'):
+        raw_lines = text.split('\n')
+        for idx, line in enumerate(raw_lines):
             plain = ' '.join(line.split())
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
                 warned = False
                 continue
-            warned = bool(WARNING.match(line)) or warned and not line[:1].strip() \
-                or warned and bool(SOURCE_LINE.match(line))  # its lines go on indented
-            if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or SUMMARY.search(plain) \
+            warned = (bool(WARNING.match(line))
+                      or warned and (not line[:1].strip()
+                                     or bool(SOURCE_LINE.match(line))
+                                     or (idx + 1 < len(raw_lines)
+                                         and bool(MARKS.fullmatch(raw_lines[idx + 1])))))
+            if warned or SOURCE_LINE.match(line) or GUTTER.fullmatch(line) \
+                    or SUMMARY.search(plain) or is_log_noise(line) \
+                    or NODE_TEST_FRAME.match(line) or PASS_LINE.match(line) \
+                    or EXPLAIN_FOOTER.match(line) or WARN_SUMMARY.match(line) \
                     or MARKS.fullmatch(line) and marks_input:
                 continue
+            # bare copied input source line (above ^/~ carets, or pytest echoed input body/locals)
+            if not NAMED.search(plain) and not BANNER_DIAG.match(line) \
+                    and not plain.startswith(('E ', 'ERROR', 'FAIL', 'error:', 'Error:')) and (
+                (idx + 1 < len(raw_lines) and MARKS.fullmatch(raw_lines[idx + 1]))
+                or PYTEST_SRC.match(line)
+                or (idx > 0 and PYTEST_LOCALS.match(line)
+                    and raw_lines[idx - 1].strip() == ''
+                    and any(raw_lines[k].startswith('_ _ _') for k in range(max(0, idx - 3), idx)))
+            ):
+                words = INPUT_WORD.findall(line)
+                if words and all(w in self.source.words for w in words):
+                    marks_input = True
+                    continue
             key = self.key(plain, keep)
             marks_input = '<in>' in key
             for path, number in PLACE.findall(plain):
@@ -124,7 +169,17 @@ class Lines:
                             if key and compact(key) not in seen)
             self.places = set().union(*(places for _, places in runs))
             keys = [{key for _, key in lines if key} for lines, _ in runs]
-            self.wild = wildcards(set().union(*keys) - set.intersection(*keys)) if keys else []
+            varying = set().union(*keys) - set.intersection(*keys) if keys else set()
+            self.wild = wildcards(varying) if varying else []
+            bags = collections.defaultdict(set)
+            canons = collections.defaultdict(set)
+            for key in varying:
+                bags[token_bag(key)].add(key)
+                ck = canon_sets(key)
+                if ck != key:
+                    canons[ck].add(key)
+            self.anagrams = {bag for bag, ks in bags.items() if len(ks) >= 2 and len(bag) >= 3}
+            self.canon_seen = {ck for ck, ks in canons.items() if len(ks) >= 2}
             firsts = [first_error(lines) for lines, _ in runs]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
@@ -141,7 +196,9 @@ class Lines:
             keys = {compact(key) for _, key in lines}
             for plain, key in lines:
                 if key and compact(key) not in self.seen \
-                        and not any(wild.fullmatch(key) for wild in self.wild):
+                        and not any(wild.fullmatch(key) for wild in self.wild) \
+                        and token_bag(key) not in self.anagrams \
+                        and canon_sets(key) not in self.canon_seen:
                     return f'prints a line the original never did:\n' \
                            f'  answer:   {cut(plain, 200)}\n' \
                            f'  original: {cut(self.nearest(key), 200)} (its nearest line)'
@@ -168,6 +225,64 @@ def compact(key):
     return key.replace(' ', '')
 
 
+SET_LITERAL = re.compile(r'\{([^{}\[\]()\n]{3,400})\}')
+
+
+def canon_sets(text):
+    """Sort the items inside flat `{a, b, c}` set/dict literals so hash-randomized element order
+    does not split one deterministic failure across runs."""
+    def sort_items(m):
+        parts = [p.strip() for p in m.group(1).split(',')]
+        if len(parts) < 2 or any(not p for p in parts):
+            return m.group(0)
+        return '{' + ', '.join(sorted(parts)) + '}'
+    return SET_LITERAL.sub(sort_items, text)
+
+
+def token_bag(key):
+    """Sorted word multiset of `key`: two lines with the same bag differ only in element order."""
+    return tuple(sorted(INPUT_WORD.findall(key)))
+
+
+def volatile_pattern(strings, allow_str=True):
+    """Compare distinct failure strings from runs of the same original input. Returns:
+    - `('unordered', None)` when all strings agree once flat `{...}` set/dict literals are sorted
+      (class 5e: Python set / Go map printed in random order);
+    - `('pattern', loose_re, exact_re)` when all strings share the same framing (exit/exception
+      plus at least 2 fixed message words) and differ in at most 2 volatile token positions (class
+      5a: random request token in a fixed message, never bare `KeyError: '<random>'`);
+    - `None` otherwise."""
+    if len(strings) < 2:
+        return None
+    if len({canon_sets(s) for s in strings}) == 1:
+        return ('unordered', None, None)
+    split = [s.split(' ') for s in strings]
+    if len({len(words) for words in split}) != 1:
+        return None
+    n = len(split[0])
+    apart = [i for i in range(n) if len({words[i] for words in split}) > 1]
+    # require >= 2 fixed words inside the message (before ` in <frame>`), not in the stack frame
+    frame_at = next((i for i in range(3, n) if split[0][i] == 'in'), n)
+    fixed_msg = [i for i in range(3, frame_at) if i not in apart and split[0][i] != '<str>']
+    if not apart or len(apart) > min(2, n - len(apart)) or len(fixed_msg) < 2:
+        return None
+    if any(i < 3 for i in apart):  # exit code or exception name itself varied
+        return None
+    exact_parts, loose_parts = [], []
+    for i, word in enumerate(split[0]):
+        if i in apart:
+            exact_parts.append(r'\S+')
+            loose_parts.append(r'\S+')
+        elif allow_str and '<str>' in word:
+            esc = rf'(?:<str>|{QUOTED.pattern})'.join(re.escape(p) for p in word.split('<str>'))
+            exact_parts.append(re.escape(word))
+            loose_parts.append(esc)
+        else:
+            exact_parts.append(re.escape(word))
+            loose_parts.append(re.escape(word))
+    return ('pattern', re.compile(' '.join(loose_parts)), re.compile(' '.join(exact_parts)))
+
+
 def wildcards(varying):
     """Patterns for keys that differ between the original's own runs: where two of the same shape
     differ in at most 3 words (a random id, a time), and in no more words than they share, any word
@@ -179,6 +294,8 @@ def wildcards(varying):
     for group in shapes.values():
         for i, one in enumerate(group[:200]):
             for other in group[i + 1:200]:
+                if token_bag(' '.join(one)) == token_bag(' '.join(other)):
+                    continue  # permutations match by anagrams, never free \S+ wildcards
                 apart = [n for n, (a, b) in enumerate(zip(one, other)) if a != b]
                 if len(apart) <= min(3, len(one) - len(apart)):
                     patterns.add(' '.join(r'\S+' if n in apart else re.escape(word)
@@ -186,17 +303,35 @@ def wildcards(varying):
     return [re.compile(pattern) for pattern in patterns]
 
 
+def _is_error_start(plain):
+    """Does `plain` begin an error block (in any compiler/linter/tool error-report shape)?"""
+    if plain.startswith('-->'):  # rustc span line under its error header is part of the same block
+        return False
+    return bool(ERROR_START.search(plain) or INPUT_PLACE.search(plain)
+                or BANNER_DIAG.match(plain) or WEBPACK_ERR.match(plain)
+                or ESBUILD_ERR.match(plain) or CMAKE_ERR.match(plain)
+                or LINT_DIAG.match(plain) or TOOL_ERROR.match(plain))
+
+
 def first_error(lines):
     """The keys of an output's first error, compact, in order: its first line that looks like one
-    (not a count), and the lines under it up to a blank one or the next that looks like an error, 4
-    lines at most."""
-    keys = []
+    (not a count), and the lines under it up to a blank one (after a banner/CMake header, one blank
+    line is crossed so the body is kept) or the next that looks like an error, 4 lines at most."""
+    keys, cross_blank = [], False
     for plain, key in lines:
-        erring = bool(key) and bool(ERROR_START.search(plain) or INPUT_PLACE.search(plain))
-        if keys and (not key or erring or len(keys) == 4):
+        erring = bool(key) and _is_error_start(plain)
+        if keys and not key:
+            if cross_blank and len(keys) == 1:
+                cross_blank = False
+                continue
+            break
+        if keys and (erring or len(keys) == 4):
             break
         if keys or erring:
-            keys.append(compact(key))
+            if not keys:
+                cross_blank = bool(BANNER_DIAG.match(plain) or CMAKE_ERR.match(plain))
+            if not plain.startswith('-->'):
+                keys.append(compact(key))
     return keys
 
 
@@ -212,6 +347,11 @@ class Outcome(str):
     text = None  # the run's output, once shrink or diff has given the runner its input (for Lines)
     tests = None  # a test runner's: (how it ended, failing_tests())
     lines = None  # the target's: every line the original printed (Lines)
+    own_folder = None  # whittle work folder named by a failure that is whittle's doing
+    sig_re = None  # wildcard signature pattern when 1-2 tokens vary in a fixed message
+    sig_exact_re = None  # same without <str> quote expansion (when full is None)
+    full_re = None  # wildcard strict pattern keeping <in> echoes intact
+    unordered = False  # True when flat `{...}` set/dict order varies between runs
 
 
 def failure(text, inputs=None):
@@ -225,6 +365,8 @@ def failure(text, inputs=None):
     the line that looks most like an error (`'line'`), or a weak fallback (`'code'`, `'summary'`, `'last'`).
     """
     text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+    if inputs is not None:
+        text = inputs.normalize(text)
     lines = text.split('\n')
     tests = test_failures(lines)
     if tests:
@@ -391,13 +533,17 @@ def as_printed(parsed):
                         + tests), 300)
 
 
-def whole_alike(target, whole):
+def whole_alike(target, whole, pattern=None, unordered=False):
     """Does a strict fingerprint match the target's? The same text, and at each <in> the answer's copy of the input is
     the target's, or what is left of it once the input shrank: its characters in order, some left out ('BAD' of
     'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD'). A value found anywhere in the input would not do: when the input names
     both keys, an answer failing on the other key would read as verified, and in a diff of code, which names every
     key it looks up, always."""
-    if whole is None or whole != target:
+    if whole is None:
+        return False
+    text_ok = (whole == target or (unordered and canon_sets(whole) == canon_sets(target))
+               or (pattern is not None and pattern.fullmatch(whole) is not None))
+    if not text_ok:
         return False
     return len(whole.echoes) == len(target.echoes) and all(
         remains_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
@@ -420,6 +566,9 @@ def same(target, outcome):
     key), any quoted text will do: a message that quotes its input shrinks with it (an input quoted in 40 characters
     read as a key, and the answer stopped at 41 bytes around the 3 that mattered)."""
     return (outcome == target or kept_tests(target, outcome)
+            or (getattr(target, 'unordered', False) and canon_sets(outcome) == canon_sets(target))
+            or (getattr(target, 'sig_re', None) is not None
+                and target.sig_re.fullmatch(outcome) is not None)
             or '<str>' in target and with_any_quote(target).fullmatch(outcome) is not None)
 
 
@@ -428,9 +577,14 @@ def same_in_full(target, outcome):
     whole error changed from run to run), the very same fingerprint: same()'s wildcard is safe only with the strict
     check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
     if target.full is None:
+        if getattr(target, 'unordered', False):
+            return canon_sets(outcome) == canon_sets(target)
+        if getattr(target, 'sig_exact_re', None) is not None:
+            return target.sig_exact_re.fullmatch(outcome) is not None
         return outcome == target
-    return same(target, outcome) and whole_alike(target.full, outcome.full) \
-        or kept_tests(target, outcome, full=True)
+    return same(target, outcome) and whole_alike(
+        target.full, outcome.full, getattr(target, 'full_re', None),
+        getattr(target, 'unordered', False)) or kept_tests(target, outcome, full=True)
 
 
 def in_full(outcome):

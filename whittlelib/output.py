@@ -72,18 +72,42 @@ SUMMARY = re.compile(
     re.I,
 )  # a count of errors (`1 error generated.`, `Found 2 errors`) or runner summary (`error: test failed`), not a place (`21:1  error  eval ...`)
 DIAGNOSTIC = re.compile(
-    r'^(?:(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error(?:\[[\w-]+\])?)'
+    r'^(?:\s*(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+'
+    r'((?:fatal )?error(?:\[[\w-]+\])?)'
     r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(error(?:\s+[\w-]+)?)'
     r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+((?:fatal )?error(?:\s+[\w-]+)?)'
     r'|((?:fatal )?error(?:\[[\w-]+\])?)):'
     r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy, javac (`file:line[:col]: [fatal ]error: msg`), tsc (`file:line:col - error TS...: msg`, `file(l,c): error TS...: msg`),
-#    csc/MSBuild (`file(l,c): error CS...: msg`), rustc/cargo (`error[E0308]: msg`, plain `error: msg`), ESLint (`  2:1  error  msg`).
+)  # gcc, clang, mypy, javac, tsc, csc/MSBuild, rustc/cargo, ESLint diagnostics
 #    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
 # ghc's `x.hs:18:27: error:` with its message on the indented lines under it
 HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:'
                     r'\s+((?:fatal )?error):\s*$')
+# Elm/Roc-style banner error (`-- TYPE MISMATCH ------ src/Main.elm`)
+BANNER_DIAG = re.compile(r'^\s*--\s+([A-Z][A-Z0-9 _/-]{2,40}?)\s+-{3,}(?:\s+\S.*)?$')
+# webpack `ERROR in ./src/x.js`, esbuild `✘ [ERROR] msg`, CMake `CMake Error at ...:`
+WEBPACK_ERR = re.compile(r'^\s*ERROR in (\S.*)\s*$')
+ESBUILD_ERR = re.compile(r'^\s*(?:[\u2718X]\s+)?\[ERROR\]\s+(\S(?:.*\S)?)$')
+CMAKE_ERR = re.compile(r'^\s*CMake Error\b[^:\r\n]*:\s*(.*)$')
+# tool-prefixed errors (`jq: error (at <stdin>:4): disk full`, `cc1: fatal error: ...`)
+TOOL_ERROR = re.compile(
+    r'^\s*(?!error\b)[\w.-]+:\s+((?:fatal\s+)?error)(?:\s*\([^)]*\))?:\s+(\S(?:.*\S)?)$', re.I
+)
+DIAG_ERR = re.compile(r'^\s*(?:fatal\s+)?error(?:\[[\w-]+\])?:\s+\S')
+ASSERT_LINE = re.compile(r'^\s*(?:Expected|Received|Actual)(?: value)?:\s')
+# linter coded errors without the word `error` (flake8 `F821`, pylint `E0602:`, ruff `E402`)
+LINT_DIAG = re.compile(
+    r'^\s*(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+([EF]\d{3,4}):?\s+(\S(?:.*\S)?)$'
+)
+# compiler detail note/help line (`prog.cpp:3:6: note: ...`, `app.py:10: note: ...`, `= note: ...`)
+NOTE_LINE = re.compile(
+    r'^\s*(?:(?:[A-Za-z]:[\\/])?(?P<file>[^\s:\r\n][^:\r\n]*):(?P<line>\d+)(?::\d+)?:\s+)?'
+    r'(?P<kind>=\s*(?:note|help)|note|help):\s+(?P<msg>\S(?:.*\S)?)$',
+    re.I,
+)
+CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo
+SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?::\d+)?\s*$')
 # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c,
 # `failed to ...`)
 WRAPPER = re.compile(
@@ -156,21 +180,177 @@ class Failure(NamedTuple):
     form: str
 
 
+# whittle temp work folder (`whittle-` + 8 chars, or test harness's `whittle-test-`)
+WHITTLE_DIR = re.compile(r'(?<![\w.-])whittle-(?:test-)?[a-z0-9_]{8}(?![\w.-])', re.I)
+# path tail that ends right at a work folder or its run subfolder (not a candidate file inside it)
+WORK_DIR_END = re.compile(r'(?:[/\\]+[^/\\:\s"\'<>|()\[\]{}]+)?[/\\]*(?:$|\s|["\'\)\],;:])')
+# lines in raw output that report an error or exception (not benign logs or normal stack frames)
+WORK_ERR_LINE = re.compile(
+    r'(?:^E\s+|^ERROR\s+|FileNotFoundError|PermissionError|NotADirectoryError|IsADirectoryError'
+    r'|OSError|No such file|cannot find the (?:file|path)|Access is denied)',
+    re.I,
+)
+
+
+def _match_case(sample, replacement):
+    """Apply `sample`'s letter case (lower / upper / as-is) to `replacement`."""
+    if sample.islower():
+        return replacement.lower()
+    if sample.isupper():
+        return replacement.upper()
+    return replacement
+
+
 class InputScope:
     """Which file paths belong to the input being changed during a search (their line numbers move as the input
     shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
-    their line numbers."""
+    their line numbers. Also normalizes whittle's work/run folder paths and saved answer names in
+    every output whittle compares."""
 
     def __init__(self, temp, paths=(), names=(), relative_is_input=False):
         self.temp = os.path.normcase(os.path.abspath(temp))
+        self.real_temp = os.path.normcase(os.path.realpath(temp))
+        self.root_name = os.path.basename(self.temp.rstrip('\\/'))
         self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
         self.names = {os.path.normcase(n) for n in names if n}
+        self.raw_names = [n for n in names if n]
         self.relative_is_input = relative_is_input
+        self.kept_dirs = set()
+        self.run_roots = set()
+        self.ancestors = set()
+        self._add_ancestors(os.getcwd())
+        for p in paths:
+            if p:
+                self._add_ancestors(p)
+        self._build_normalizers()
+
+    def _add_ancestors(self, path):
+        parts = os.path.abspath(path).replace('\\', '/').split('/')
+        for part in parts:
+            if part:
+                self.ancestors.add(part.lower())
 
     def add_path(self, path):
         if path:
             self.paths.add(os.path.normcase(os.path.abspath(path)))
-            self.names.add(os.path.normcase(os.path.basename(path)))
+            base = os.path.basename(path)
+            self.names.add(os.path.normcase(base))
+            if base not in self.raw_names:
+                self.raw_names.append(base)
+            parent = os.path.basename(os.path.dirname(os.path.abspath(path)))
+            if '.whittled' in parent.lower():
+                self.kept_dirs.add(parent)
+            self._add_ancestors(path)
+            self._build_normalizers()
+
+    def add_run_root(self, folder):
+        """Record an additional staging folder root if staging ever runs outside `temp`."""
+        if not folder:
+            return
+        norm = os.path.normcase(os.path.abspath(folder))
+        if norm != self.temp and norm not in self.run_roots:
+            try:
+                if os.path.commonpath([self.temp, norm]) == self.temp:
+                    return
+            except ValueError:
+                pass
+            self.run_roots.add(norm)
+            self._build_normalizers()
+
+    def _build_normalizers(self):
+        """Compile regexes that strip this whittle's work/run folder prefixes (in absolute,
+        relative, slash, backslash, and dotted module spellings) and map saved answer name
+        spellings back to the original input's name."""
+        roots = []
+        for root in [self.temp, self.real_temp] + sorted(self.run_roots):
+            if root and root not in roots:
+                roots.append(root)
+        # 1. Exact absolute temp root (may hold spaces in user profile path), + optional run subdir
+        abs_pats = []
+        seg = r'[^/\\:\s"\'<>|()\[\]{}]+'
+        kept = (r'(?:(?:' + '|'.join(re.escape(d) for d in sorted(self.kept_dirs, key=len,
+                reverse=True)) + r')[/\\]+)?') if self.kept_dirs else ''
+        for root in roots:
+            parts = [re.escape(p) for p in re.split(r'[\\/]+', root.rstrip('\\/')) if p]
+            if not parts:
+                continue
+            lead = r'[/\\]+' if root.startswith(('/', '\\')) else ''
+            esc = lead + r'[/\\]+'.join(parts)
+            abs_pats.append(rf'{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
+        self._abs_re = re.compile('|'.join(abs_pats), re.I) if abs_pats else None
+        # 2. Relative or short/aliased path containing our work root basename + run subdir
+        rnames = sorted({os.path.basename(r.rstrip('\\/')) for r in roots if r}, key=len,
+                        reverse=True)
+        rnames = [r for r in rnames if r]
+        rel_pats, dot_pats = [], []
+        for rn in rnames:
+            ern = re.escape(rn)
+            rel_pats.append(
+                rf'(?:[A-Za-z]:[/\\]+|file://+|[/\\]+|(?:\.\.?[/\\]+)+|'
+                rf'(?:[^\s:"\'<>|()\[\]{{}}]+[/\\]+))?{ern}[/\\]+{seg}[/\\]+{kept}'
+            )
+            r_alts = {ern, re.escape(rn.replace('-', '_'))}
+            kept_dot = (r'(?:(?:' + '|'.join(re.escape(d) for d in sorted(self.kept_dirs, key=len,
+                        reverse=True)) + r')\.)?') if self.kept_dirs else ''
+            for alt in sorted(r_alts, key=len, reverse=True):
+                dot_pats.append(
+                    rf'(?:[^\s:"\'<>|()\[\]{{}}/\\]*\.)?{alt}\.[^.\s:"\'<>|()\[\]{{}}/\\]+\.'
+                    rf'{kept_dot}'
+                )
+        self._rel_re = re.compile('|'.join(rel_pats), re.I) if rel_pats else None
+        self._dot_re = re.compile('|'.join(dot_pats), re.I) if dot_pats else None
+        # 3. Saved answer name spellings -> original input name (Class 1)
+        origs = [n for n in self.raw_names if '.whittled' not in n.lower()]
+        saveds = [n for n in self.raw_names if '.whittled' in n.lower()]
+        pairs = []  # (pattern_str, replacement, is_stem)
+        for saved in saveds:
+            guess = re.sub(r'\.whittled(?=\.[^.]+$|$)', '', saved, flags=re.I)
+            orig = next((o for o in origs if o.lower() == guess.lower()),
+                        origs[0] if origs else guess)
+            if saved.lower() == orig.lower():
+                continue
+            pairs.append((saved, orig, False))
+            s_stem, s_ext = os.path.splitext(saved)
+            o_stem, _ = os.path.splitext(orig)
+            if o_stem and s_stem and s_stem.lower() != o_stem.lower():
+                # kept-name dotted module `prog.whittled.prog` -> `prog`
+                pairs.append((f'{s_stem}.{o_stem}', o_stem, True))
+                pairs.append((s_stem, o_stem, True))
+                if '.whittled' in s_stem.lower():
+                    under = re.sub(r'\.whittled', '_whittled', s_stem, flags=re.I)
+                    pairs.append((under, o_stem, True))
+        # Longest patterns first so `prog.whittled.py` matches before `prog.whittled`
+        seen_pat = set()
+        self._saved_subs = []
+        for d in sorted(self.kept_dirs, key=len, reverse=True):
+            for o in origs:
+                pat = re.compile(rf'(?<![\w-]){re.escape(d)}[/\\]+(?={re.escape(o)}(?![\w.-]))',
+                                 re.I)
+                self._saved_subs.append((pat, ''))
+        for pat, repl, is_stem in sorted(pairs, key=lambda x: len(x[0]), reverse=True):
+            key = pat.lower()
+            if key in seen_pat:
+                continue
+            seen_pat.add(key)
+            right = r'(?![\w.-]|[\\/])' if is_stem else r'(?![\w.-])'
+            self._saved_subs.append((re.compile(rf'(?<![\w-]){re.escape(pat)}{right}', re.I),
+                                     repl))
+
+    def normalize(self, text):
+        """Rewrite whittle's own work/run folder paths to the input's place and saved answer
+        spellings (with/without extension, dotted, quoted, class stem, lower-cased) to the
+        original name, without touching real folders or genuinely different module/file names."""
+        if not text:
+            return text
+        if self._abs_re is not None:
+            text = self._abs_re.sub('', text)
+        if self._rel_re is not None:
+            text = self._rel_re.sub('', text)
+        if self._dot_re is not None:
+            text = self._dot_re.sub('', text)
+        for pattern, repl in self._saved_subs:
+            text = pattern.sub(lambda m, r=repl: _match_case(m.group(0), r), text)
+        return text
 
     def is_input(self, file_path):
         if not file_path:
@@ -178,6 +358,10 @@ class InputScope:
         path = file_path.strip()
         if not path or path.startswith('<') or path in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
             return True
+        if self.root_name:
+            parts = path.replace('\\', '/').split('/')
+            if any(p.lower() == self.root_name.lower() for p in parts):
+                return True
         is_abs = os.path.isabs(path) or bool(ABSOLUTE.match(path))
         if self.relative_is_input and not is_abs:
             return True
@@ -194,6 +378,75 @@ class InputScope:
         if base in self.names and (not is_abs or (norm and norm in self.paths)):
             return True
         return False
+
+
+# non-error log lines (Python logging, java.util.logging, log4j/logback, Go log, Rust env_logger/
+# tracing, Node JSON loggers): never ERROR/FATAL/SEVERE/CRITICAL
+LOG_NOISE_LEVEL = re.compile(
+    r'^\s*(?:\[(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\]'
+    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
+)
+LOG_TS_LEVEL = re.compile(
+    r'^\s*\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?'
+    r'|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+(?:\[[^\]]+\]\s+|-\s+\S+\s+-\s+)?'
+    r'(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\b'
+)
+LOG_THREAD_LEVEL = re.compile(r'^\s*\[[^\]]+\]\s+(?:INFO|DEBUG|TRACE|WARN|WARNING)\s')
+LOG_KV_LEVEL = re.compile(r'\blevel=(?:INFO|DEBUG|TRACE|WARN|WARNING)\b', re.I)
+JUL_HEAD = re.compile(
+    r'^\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}\s+'
+    r'\d{1,2}:\d{2}:\d{2}\s+(?:AM|PM)\s+\S+'
+)
+GO_LOG = re.compile(r'^\s*\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+')
+BLOCKING_LOCK = re.compile(r'^\s*Blocking waiting for file lock\b')
+JSON_LOG_NOISE = re.compile(
+    r'"level"\s*:\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40))\b', re.I
+)
+
+
+def is_log_noise(line):
+    """Is `line` a logger's non-error status line (INFO/DEBUG/TRACE/WARN/FINE/CONFIG, JUL date
+    header, Go timestamp log without an error word, Cargo file-lock chatter, or JSON logger entry
+    with level <= warn), whose order or count can change run to run? Never ERROR/FATAL/SEVERE."""
+    s = line.strip()
+    if not s:
+        return False
+    if s.startswith('{') and s.endswith('}'):
+        return bool(JSON_LOG_NOISE.search(s))
+    if (LOG_NOISE_LEVEL.match(s) or LOG_TS_LEVEL.match(s) or LOG_THREAD_LEVEL.match(s)
+            or LOG_KV_LEVEL.search(s) or JUL_HEAD.match(s) or BLOCKING_LOCK.match(s)):
+        return True
+    if GO_LOG.match(s) and not ERRORISH.search(s):
+        return True
+    return False
+
+
+def work_folder_error(text, inputs=None):
+    """If `text` reports a failure about a whittle work folder (another whittle's vanished folder,
+    or this whittle's own work/run folder itself — never a normal candidate file inside it or an
+    ancestor folder of the user's input), return that folder's name; else None."""
+    if not text:
+        return None
+    clean = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+    own = (inputs.root_name or '').lower() if inputs is not None else ''
+    ancestors = inputs.ancestors if inputs is not None else set()
+    extra = re.compile(rf'(?<![\w.-]){re.escape(own)}(?![\w.-])', re.I) \
+        if own and not WHITTLE_DIR.fullmatch(own) else None
+    for line in clean.split('\n'):
+        if not WORK_ERR_LINE.search(line):
+            continue
+        for pat in (WHITTLE_DIR, extra):
+            if pat is None:
+                continue
+            for m in pat.finditer(line):
+                name = m.group(0)
+                low = name.lower()
+                if low != own:
+                    if low not in ancestors:
+                        return name
+                elif WORK_DIR_END.match(line[m.end():]):
+                    return name
+    return None
 
 
 def base_of(file_path):
@@ -320,13 +573,41 @@ def single_failure(text, inputs=None):
         return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        if diag and not SUMMARY.search(line):
+        if diag and not SUMMARY.search(line) and not WRAPPER.search(line):
             kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
-            return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')
+            return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:], inputs),
+                           [], [], [], 'diagnostic')
         header = HEADER.match(line)
-        if header and notes(lines[i + 1:]):  # the first error, though its message is under it
-            said = [f'{header[1]}: ' + ' '.join(notes(lines[i + 1:]))]
+        if header and notes(lines[i + 1:], inputs):  # first error, message under header
+            said = [f'{header[1]}: ' + ' '.join(notes(lines[i + 1:], inputs))]
             return Failure(said, [], [], [], 'diagnostic')
+        banner = BANNER_DIAG.match(line)
+        if banner:
+            body = block_body(lines[i + 1:], allow_blank=True, limit=4)
+            head = f'{banner[1].strip()}: ' + ' '.join(body) if body else banner[1].strip()
+            return Failure([head], [], [], [], 'diagnostic')
+        wp = WEBPACK_ERR.match(line)
+        if wp:
+            body = block_body(lines[i + 1:], allow_blank=False, limit=3)
+            head = 'ERROR: ' + ' '.join(body) if body else f'ERROR in {wp[1].strip()}'
+            return Failure([head], [], [], [], 'diagnostic')
+        esb = ESBUILD_ERR.match(line)
+        if esb:
+            return Failure([f'ERROR: {esb[1]}'] + notes(lines[i + 1:], inputs),
+                           [], [], [], 'diagnostic')
+        cm = CMAKE_ERR.match(line)
+        if cm:
+            body = block_body(lines[i + 1:], allow_blank=True, limit=4)
+            head_msg = ([cm[1].strip()] if cm[1].strip() else []) + body
+            return Failure(['CMake Error: ' + ' '.join(head_msg) if head_msg else 'CMake Error'],
+                           [], [], [], 'diagnostic')
+        te = TOOL_ERROR.match(line)
+        if te and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
+            return Failure([f'{te[1]}: {te[2]}'] + notes(lines[i + 1:], inputs),
+                           [], [], [], 'diagnostic')
+        ld = LINT_DIAG.match(line)
+        if ld and not SUMMARY.search(line):
+            return Failure([f'{ld[1]}: {ld[2]}'], [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
 
@@ -454,10 +735,11 @@ def python_chain(lines):
                 break
             else:
                 break
+        block = [l for l in lines[start:i] if not is_log_noise(l)] or lines[start:i]
         if linked and chains:
-            chains[-1].insert(0, lines[start:i])
+            chains[-1].insert(0, block)
         else:
-            chains.append([lines[start:i]])
+            chains.append([block])
             hooked.append(hook)
         linked = False
     if not chains:
@@ -488,18 +770,29 @@ def stacked_chain(lines):
             start = i
             while start and lines[start - 1].strip() and not stack[start - 1]:
                 start -= 1
-            statement = lines[start:i]
+            for k in range(i - 1, start - 1, -1):
+                if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
+                    start = k + 1
+                    break
+            statement = [l for l in lines[start:i] if not is_log_noise(l)]
+            err_at = [n for n, line in enumerate(statement)
+                      if names_error(line) or DIAG_ERR.match(line)]
             named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
-            first = named_at[0] if named_at else 0
-            if not (named_at and names_error(statement[first])):  # the message may begin above a blank line
+            first = err_at[0] if err_at else (named_at[0] if named_at else 0)
+            if not err_at:  # the message may begin above a blank line
                 above = head_above(lines, stack, start)
                 if above is not None:
                     head, names_an_error = above
                     if names_an_error or not named_at:
-                        statement, first = lines[head:i], 0
+                        statement = [l for l in lines[head:i] if not is_log_noise(l)]
+                        first = 0
             if statement:
                 statements.append(statement[first:])
     errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]
+    if errors and all((DIAG_ERR.match(statements[n][0]) or NOTE_LINE.match(statements[n][0]))
+                      and not any(ASSERT_LINE.match(l) for l in statements[n])
+                      for n in errors):
+        return []  # compiler `error:`/`note:` blocks (bun build): let DIAGNOSTIC pick first error
     return statements[errors[-1]:] if errors else []
 
 
@@ -529,28 +822,89 @@ def head_above(lines, stack, start):
             start -= 1
         if start and stack[start - 1]:  # the end of an earlier stack
             break
-        for n in range(start, end):
-            if names_error(lines[n]):
+        lo = start
+        for k in range(end - 1, start - 1, -1):
+            if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
+                lo = k + 1
+                break
+        for n in range(lo, end):
+            if is_log_noise(lines[n]):
+                continue
+            if names_error(lines[n]) or DIAG_ERR.match(lines[n]):
                 return n, True
             if nearest is None and NAMED.search(lines[n]):
                 nearest = n, False
+        if lo > start:  # hit echoed source / caret marker inside this paragraph: never scan past it
+            break
     return nearest
 
 
-def notes(lines):
-    """What a compiler prints under its error to say more (rustc's `^^^^ expected i32, found ...`, `= note: ...`), up to
-    the first line at the margin or the next diagnostic/linter entry. The source line it copies and its `-->` location
-    change as the input shrinks, so they are left out."""
-    said = []
+def block_body(lines, allow_blank=False, limit=4):
+    """Collect the non-source, non-marker detail lines under a banner/webpack/CMake error header."""
+    body, seen_blank = [], False
     for line in lines:
-        if not (line[:1].isspace() or SOURCE_LINE.match(line)) or DIAGNOSTIC.match(line) or LINT_LINE.match(line):
+        s = line.strip()
+        if not s:
+            if not allow_blank or (body and seen_blank):
+                break
+            seen_blank = True
+            continue
+        if BANNER_DIAG.match(line) or WEBPACK_ERR.match(line) or CMAKE_ERR.match(line) \
+                or SUMMARY.search(line):
             break
-        if SOURCE_LINE.match(line) or line.lstrip().startswith('-->'):
+        if SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or CARET_LINE.match(line):
+            continue
+        body.append(s)
+        if len(body) >= limit:
+            break
+    return body
+
+
+def notes(lines, inputs=None):
+    """What a compiler prints under its error to say more (javac `symbol:`/`location:`, rustc's
+    `^^^^ expected i32, found ...`, gcc/clang/mypy/rustc `note:` / `help:`, external `-->` spans),
+    up to the first unrelated line at the margin or the next diagnostic/linter entry. Copied source
+    lines (numbered `12 | ...` or bare lines right above a `^`/`~` caret line) and input `-->`
+    locations change as the input shrinks, so they are skipped."""
+    said, idx, n = [], 0, len(lines)
+    while idx < n:
+        line = lines[idx]
+        if DIAGNOSTIC.match(line) or LINT_LINE.match(line) or BANNER_DIAG.match(line) \
+                or LINT_DIAG.match(line):
+            break
+        # javac / older gcc/clang bare copied source line followed by a caret/tilde marker line
+        if idx + 1 < n and line.strip() and not NOTE_LINE.match(line) \
+                and not SOURCE_LINE.match(line) and CARET_LINE.match(lines[idx + 1]):
+            idx += 2
+            continue
+        note = NOTE_LINE.match(line)
+        if note:
+            if note['file'] and inputs is not None and not inputs.is_input(note['file']):
+                place = f"{base_of(note['file'])}:{note['line']}"
+                said.append(f"{place}: {note['kind']}: {note['msg']}")
+            else:
+                said.append(f"{note['kind']}: {note['msg']}")
+            idx += 1
+            continue
+        if not (line[:1].isspace() or SOURCE_LINE.match(line)):
+            break
+        if SOURCE_LINE.match(line):
+            idx += 1
+            continue
+        arrow = SPAN_ARROW.match(line)
+        if arrow:
+            if inputs is not None and not inputs.is_input(arrow[1]):
+                said.append(f'at {base_of(arrow[1])}:{arrow[2]}')
+            idx += 1
+            continue
+        if line.lstrip().startswith('-->'):
+            idx += 1
             continue
         gutter = GUTTER.match(line)
-        note = line[gutter.end():] if gutter else line
-        if note.strip():
-            said.append(note.strip())
+        text = line[gutter.end():] if gutter else line
+        if text.strip():
+            said.append(text.strip())
+        idx += 1
     return said
 
 
@@ -565,14 +919,15 @@ def error_lines(lines):
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
+    quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling
     # a driver's line over the errors is none: the first of them is the error (perl -c: `Global
     # symbol ... at x.pl line 21.`)
-    real = [i for i in telling if not WRAPPER.search(lines[i])]
-    if len(real) < len(telling):
+    real = [i for i in quiet_telling if not WRAPPER.search(lines[i])]
+    if len(real) < len(quiet_telling):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
         real = sorted(real + perl)[:1]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
-    at = (real or telling or erring or located or written)[-1]
+    at = (real or quiet_telling or erring or located or written)[-1]
     kind = 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')

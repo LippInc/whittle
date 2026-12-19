@@ -2,7 +2,8 @@
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
 from .text import cut
-from .fingerprint import Lines, differs, fails_otherwise, in_full, same, same_in_full, two_errors
+from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
+                          two_errors, volatile_pattern)
 from .search import search_cap
 
 
@@ -15,23 +16,56 @@ def trust(runner, args, what, attempt, candidate):
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
     that changes from run to run (a random value in a message) cannot judge an answer: it is dropped, and said so."""
     results = runner.repeat(attempt, candidate)
+    own = next((o for o, _ in results if getattr(o, 'own_folder', None)), None)
+    if own is not None:
+        raise SystemExit(
+            f'whittle: {what} failed on a whittle work folder ({own.own_folder}), not your program '
+            f'({cut(own.printed or own, 160)})\n'
+            'that failure is whittle\'s doing (for example a tool walking the temp folder while '
+            'another whittle runs), so whittle will not search for it'
+        )
     outcomes = {outcome for outcome, _ in results}
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
         raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
                          f'{args.runs} runs, so there is nothing to find')
     if outcomes == {'pass'}:
         raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find')
+    target = None
     if len(outcomes) > 1:
-        raise SystemExit(f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
-                         'see `whittle check` for how often each happens, or use --match or --any-failure')
+        pat = (volatile_pattern(sorted(outcomes))
+               if not ({'pass', 'timeout', 'no match'} & outcomes) else None)
+        if pat is None:
+            raise SystemExit(
+                f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
+                'see `whittle check` for how often each happens, or use --match or --any-failure'
+            )
+        target = results[0][0]
+        if pat[0] == 'unordered':
+            target.unordered = True
+        else:
+            target.sig_re, target.sig_exact_re = pat[1], pat[2]
+    else:
+        target = outcomes.pop()
     if runner.timeout is None:
         runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
-    target = outcomes.pop()
     if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
         target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:
-        print('the whole error changes from run to run, so only its fingerprint is compared')
-        target.full = None
+        fulls = [o.full for o, _ in results if o.full is not None]
+        same_echoes = len({o.echoes for o in fulls}) == 1 if fulls else False
+        fpat = (volatile_pattern(fulls, allow_str=False)
+                if len(fulls) == len(results) and same_echoes else None)
+        if target.unordered and fulls and same_echoes \
+                and len({canon_sets(f) for f in fulls}) == 1:
+            pass
+        elif fpat is not None and fpat[0] == 'unordered':
+            target.unordered = True
+        elif fpat is not None and fpat[0] == 'pattern' \
+                and (target.full.echoes or target.sig_re is not None):
+            target.full_re = fpat[1]
+        else:
+            print('the whole error changes from run to run, so only its fingerprint is compared')
+            target.full = None
     return target
 
 
@@ -48,7 +82,7 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
     the outcomes of the answer's check runs, and whether the mode is done with it (no second search
     on whole errors); `attempt`, `original`: to run the original again (see steady); `what(answer)`:
     the answer's size, as search_again says it. Returns a Checked."""
-    lined, start, first = False, len(runner.runs), None
+    lined, start, first, set_aside = False, len(runner.runs), None, None
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = search(alike)
@@ -56,22 +90,26 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
         first = searched - start if first is None else first  # the first search's runs
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
+        if set_aside is not None and runner.stopped and answer == original:
+            return Checked(answer, searched, [], target, runner, budget_exhausted=set_aside)
         ended, done = check(answer, strict)
         checked = Checked(answer, searched, ended, target, runner)
         if checked.confirmed == runner.args.runs:
             if lined or not checked.new \
                     or not search_lined(runner, attempt, original, target, checked, what(answer)):
                 return checked
+            set_aside = (what(answer), checked.how_it_differs())
             # a search with every line in its check takes at most twice the first's runs
             # (LINED_RUNS at least): where each run prints a line the original never did, it
             # tries every candidate
             lined = True
             runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS)
-            continue                                                     
+            continue
         if done or strict:
             return checked
         if search_again(runner, attempt, original, target, ended, what(answer)) is None:
             return checked
+        set_aside = (what(answer), checked.how_it_differs())
         strict = True  # once: a second answer that fails otherwise is NOT verified
         runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS) if lined else None
 
@@ -107,21 +145,24 @@ class Checked:
     when every run failed as the target in full, what one printed that the original never did
     (Lines.new), else ''."""
 
-    def __init__(self, answer, searched, ended, target, runner):
+    def __init__(self, answer, searched, ended, target, runner, budget_exhausted=None):
         self.answer, self.searched, self.ended, self.target = answer, searched, ended, target
         self.interrupted = runner.interrupted
+        self.budget_exhausted = budget_exhausted
         self.verified_runs = runner.args.runs
-        self.other = None if self.interrupted else fails_otherwise(target, ended)
+        self.other = (None if (self.interrupted or budget_exhausted)
+                      else fails_otherwise(target, ended))
         self.confirmed = sum(same_in_full(target, outcome) for outcome in ended)
         self.new = ''
-        if self.confirmed == self.verified_runs and target.lines is not None:
+        if not budget_exhausted and self.confirmed == self.verified_runs \
+                and target.lines is not None:
             self.new = target.lines.new([outcome.text for outcome in ended])
 
     @property
     def verified(self):
         """Did every run of the check fail as the target, in full, printing nothing the original
         never did?"""
-        return self.confirmed == self.verified_runs and not self.new
+        return not self.budget_exhausted and self.confirmed == self.verified_runs and not self.new
 
     @property
     def label(self):
@@ -163,7 +204,17 @@ def steady(runner, attempt, candidate, target):
     again = [outcome for outcome, _ in runner.repeat(attempt, candidate)]
     if target.lines is not None:
         target.lines.add([outcome.text for outcome in again if outcome.text is not None])
-    if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):
+    matching = [o for o in again if same(target, o)]
+    if all(in_full(outcome) == in_full(target) for outcome in matching):
+        return True
+    if getattr(target, 'full_re', None) is not None and target.full is not None and all(
+            o.full is not None and o.full.echoes == target.full.echoes
+            and target.full_re.fullmatch(o.full) is not None for o in matching):
+        return True
+    fulls = [target.full] + [o.full for o in matching if o.full is not None]
+    if target.full is not None and len(fulls) == len(matching) + 1 \
+            and len({f.echoes for f in fulls}) == 1 and len({canon_sets(f) for f in fulls}) == 1:
+        target.unordered = True
         return True
     print('the whole error changes from run to run, so only its fingerprint is compared')
     target.full = None

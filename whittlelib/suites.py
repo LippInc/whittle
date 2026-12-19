@@ -8,7 +8,7 @@ sections() reads those. The rest are laid out otherwise (a head of two lines, a 
 known by its indentation, one line per test, a list inside a section) and read on their own."""
 import re
 
-from .output import FRAME_LINE, SUMMARY
+from .output import FRAME_LINE, PYTEST_E, SUMMARY
 
 
 TEST_DURATION = re.compile(r'\s*(?:\(\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\)|\[<?\s*\d+(?:\.\d+)?\s*(?:ms|s)\])\s*$')
@@ -225,7 +225,8 @@ def pytest_failures(lines):
             if idx not in used:
                 out.append((nodeid, [reason] if reason else []))
         return out
-    if len({nodeid for nodeid, _ in summaries}) >= 2:
+    if len({nodeid for nodeid, _ in summaries}) >= 2 or (
+            len(summaries) == 1 and summaries[0][1] and not any(PYTEST_E.match(l) for l in lines)):
         by_id = {}
         for nodeid, reason in summaries:
             if nodeid not in by_id or (reason and not by_id[nodeid]):

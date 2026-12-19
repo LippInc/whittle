@@ -79,16 +79,76 @@ def plan(good, bad):
     return slots, [edits(number, slot) for number, slot in enumerate(slots)]
 
 
-def refine(edit):
+def _line_similarity(old_line, new_line):
+    """How well two lines in a replacement hunk pair as an in-place edit (0.0 to 1.0): matching
+    config/JSON keys before `:` or `=` score high even when the value changed completely."""
+    a, b = old_line.strip(), new_line.strip()
+    if not a or not b:
+        return 0.0
+    for sep in (b':', b'='):
+        if sep in a and sep in b:
+            ka, kb = a.split(sep, 1)[0].strip(), b.split(sep, 1)[0].strip()
+            if len(ka) >= 2 and ka == kb:
+                return 0.9
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _pair_lines(old_lines, new_lines):
+    """Order-preserving maximum-score pairing [(old_idx, new_idx), ...] of similar lines."""
+    m, n = len(old_lines), len(new_lines)
+    if m * n > 2500:
+        return []
+    dp = [[0.0] * (n + 1) for _ in range(m + 1)]
+    take = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m - 1, -1, -1):
+        for j in range(n - 1, -1, -1):
+            best, act = dp[i + 1][j], 1
+            if dp[i][j + 1] > best:
+                best, act = dp[i][j + 1], 2
+            sim = _line_similarity(old_lines[i], new_lines[j])
+            if sim >= 0.45 and sim + dp[i + 1][j + 1] > best:
+                best, act = sim + dp[i + 1][j + 1], 3
+            dp[i][j], take[i][j] = best, act
+    pairs, i, j = [], 0, 0
+    while i < m and j < n:
+        if take[i][j] == 3:
+            pairs.append((i, j))
+            i += 1
+            j += 1
+        elif take[i][j] == 1:
+            i += 1
+        else:
+            j += 1
+    return pairs
+
+
+def refine(edit, before=None):
     """Split a block edit into single-line edits, so the answer is 1-minimal line by line (the README's pytest
     regression, issue 15412: the 15 lines of one new method, out of 186 one-line changes in its commit). Equal-sized
-    blocks pair old and new line by line; others delete and insert. Each piece keeps its line's place in BAD, for
-    showing the answer."""
+    blocks pair old and new line by line; unequal blocks pair similar lines in order when `before`
+    (GOOD's lines) is given, so adding one line to a JSON object does not turn every earlier line's
+    edit into a delete plus a bottom insert. Each piece keeps its line's place in BAD."""
     slot, kind, start, end, added, at = edit
     if kind != 'lines':  # a rename or a whole-file change cannot be split
         return [edit]
     if len(added) == end - start:  # replaced line by line (a one-line edit comes back as it was)
         return [Edit(slot, kind, start + k, start + k + 1, (line,), at + k) for k, line in enumerate(added)]
+    if before is not None and end > start and added:
+        pairs = _pair_lines(before[start:end], added)
+        if pairs:
+            out, prev_o, prev_n = [], 0, 0
+            for oi, ni in pairs:
+                for k in range(prev_o, oi):
+                    out.append(Edit(slot, kind, start + k, start + k + 1, (), at + prev_n))
+                for m in range(prev_n, ni):
+                    out.append(Edit(slot, kind, start + oi, start + oi, (added[m],), at + m))
+                out.append(Edit(slot, kind, start + oi, start + oi + 1, (added[ni],), at + ni))
+                prev_o, prev_n = oi + 1, ni + 1
+            for k in range(prev_o, end - start):
+                out.append(Edit(slot, kind, start + k, start + k + 1, (), at + prev_n))
+            for m in range(prev_n, len(added)):
+                out.append(Edit(slot, kind, end, end, (added[m],), at + m))
+            return out
     gone = [Edit(slot, kind, j, j + 1, (), at) for j in range(start, end)]
     return gone + [Edit(slot, kind, end, end, (line,), at + k) for k, line in enumerate(added)]
 

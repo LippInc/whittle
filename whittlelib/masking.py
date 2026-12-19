@@ -12,18 +12,30 @@ KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: \w[\w.-]*)*')  # a key or short phra
 STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
                     re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
 #                            sizes, counts or places: it is kept
+# compiler detail lines naming the missing symbol or package/class (javac `symbol:`/`location:`,
+# ghc `not in scope:`): never masked to <in> or <path>
+SYMBOL_DETAIL = re.compile(
+    r'\b(?:symbol:\s+\w+\s+[\w.$<>()\[\], ]{1,80}?(?=\s+location:|\n|$)'
+    r'|location:\s+\w+\s+[\w.$<>]{1,80}'
+    r'|not in scope:\s+[\w.$]{1,80})',
+    re.I,
+)
 WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
 INPUT_WORD = re.compile(r'\w+')  # a word of the input, or of a quoted value looked up in it
 BRACKET = re.compile(r'[()\[\]{}]')  # in a quoted value it reads as code, not as a key
 REPR_ESCAPE = re.compile(r'\\([nrt\\\'"])')  # repr's escapes: \n \r \t \\ \' \"
 RUN_GAP = r'[^\w<>]*'  # what may stand between words copied from the input one after another, which are one copy
-KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
+KEEPABLE = re.compile(
+    rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})|(?P<symbol>{SYMBOL_DETAIL.pattern})', re.I
+)  # what mask() may keep, in one pass
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
     (r'(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),  # an id or hash without 0x (`d4c3cd8c91a0`, a git
     #   commit): seven or more hex digits, a letter and a digit among them. N, as a random one of digits alone reads
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
+    (r"(?<=\bname=)(['\"])(Task|Thread|Worker)-\d+\1", r'\1\2-N\1'),  # asyncio Task-N / Thread-N
+    (r'\b(Thread|PoolWorker|ForkPoolWorker|SpawnProcess)-\d+\b', r'\1-N'),  # thread/pool worker ids
 ]
 STRONG_ESCAPE = r'(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|N\{[^}\r\n]+\})'
 OCTAL_ESCAPE = rf'[0-7]{{1,3}}(?![/\w]|[.-]\w|\\(?!{STRONG_ESCAPE}|[0-7]{{1,3}}(?![\\/\w]|[.-]\w)))'
@@ -48,15 +60,26 @@ MISSING_KEY_BEFORE = re.compile(
     r'|\(\s*(?:reading|setting|evaluating)\s+'
     r'|(?:read|set|destructure)\s+property\s+'
     r'|has no (?:attribute|property|key)\s+'
-    r'|Undefined (?:array )?(?:key|index|property)\s*:?\s*'
+    r'|Undefined (?:array )?(?:key|index|property|variable|name|identifier|symbol)\s*:?\s*'
     r'|(?:No option|No section:?)\s+'
-    r'|(?:missing|unknown)\s+(?:key|property|attribute|option)\s*:?\s*'
+    r'|(?:missing|unknown|undeclared)\s+(?:key|property|attribute|option|identifier|variable|'
+    r'name|symbol)\s*:?\s*'
+    r'|cannot find (?:value|type|function|struct|macro|module|name|symbol|variable|method|'
+    r'field|class)\s+'
+    r"|(?:can't|cannot)\s+resolve\s+"
+    r'|candidate:\s*'
+    r'|use of undeclared identifier\s+'
+    r'|no (?:member|method|field|function) named\s+'
     r'|JSONObject\['
-    r'|(?P<key>(?<!\w)key\s+)'
+    r'|(?P<key>(?<!\w)(?:key|name|the name|symbol)\s+)'
     r')$',
     re.I,
 )
-MISSING_KEY_AFTER = re.compile(r'^(?:\s*(?:was not present|not found|is missing|does not exist)|\]\s*not found)', re.I)
+MISSING_KEY_AFTER = re.compile(
+    r'^(?:\s*(?:was not present|not found|is missing|does not exist|is not defined'
+    r'|undeclared|not in scope)|\]\s*not found)',
+    re.I,
+)
 VOLATILE_MARK = re.compile(r'<(?:uuid|hex|tmp)>')
 
 
@@ -160,7 +183,7 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
 
     def keep(match):
         word = match.group(0)
-        if not match['status']:
+        if not match['status'] and not match['symbol']:
             inner = word[1:-1]
             if is_missing_key(text, match.start(), match.end(), inner, key_error):
                 kept.append(word)

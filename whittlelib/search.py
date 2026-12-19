@@ -21,7 +21,8 @@ def search_cap(runner):
     caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # its own: checking
     if args.max_runs:
         mode = getattr(args, 'mode', None)
-        caps.append(args.max_runs - CHECKS.get(mode, 0) * getattr(args, 'runs', 0) - PROBES.get(mode, 0))
+        reserved = CHECKS.get(mode, 0) * getattr(args, 'runs', 0) + PROBES.get(mode, 0)
+        caps.append(args.max_runs - reserved)
     return min(caps, default=None)
 
 
@@ -30,7 +31,7 @@ def has_room(runner, runs):
     return not runner.args.max_runs or len(runner.runs) + runs <= runner.args.max_runs
 
 
-def ddmin(units, fails, runner, on_better):
+def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2):
     """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
 
     ddmin splits the units into n chunks and tests each chunk, then each complement. The first candidate that still
@@ -47,52 +48,64 @@ def ddmin(units, fails, runner, on_better):
         return hashlib.blake2b(array.array('q', candidate).tobytes(), digest_size=16).digest()
 
     def first_failing(candidates):
-        """The first candidate in order that fails, running only as many as it takes to know which: the next -j
-        untested ones at a time. Candidates are read as they are needed, so a round never holds all of them."""
+        """The first `(tag, candidate)` in order that fails, running only as many as it takes to
+        know which: the next -j untested ones at a time."""
         candidates = iter(candidates)
-        ahead = collections.deque()  # (key, candidate) read but not yet known to pass, in order
+        ahead = collections.deque()  # (key, tag, candidate) read but not yet known to pass
         while True:
-            while len({k for k, _ in ahead if k not in cache}) < runner.args.jobs:
-                candidate = next(candidates, None)
-                if candidate is None:
+            while len({k for k, _, _ in ahead if k not in cache}) < runner.args.jobs:
+                item = next(candidates, None)
+                if item is None:
                     break
-                ahead.append((key(candidate), candidate))
+                tag, candidate = item
+                ahead.append((key(candidate), tag, candidate))
             while ahead and ahead[0][0] in cache:
-                k, candidate = ahead.popleft()
+                k, tag, candidate = ahead.popleft()
                 if cache[k]:
-                    return candidate
+                    return tag, candidate
             if not ahead:
-                return None
+                return None, None
             cap = search_cap(runner)
             if cap is not None and len(runner.runs) >= cap:
                 raise Stop
             room = runner.args.jobs if cap is None else cap - len(runner.runs)
             batch = {}
-            for k, candidate in ahead:
-                if k not in cache and len(batch) < min(room, runner.args.jobs):  # -j never runs past --max-runs
+            for k, _, candidate in ahead:
+                if k not in cache and len(batch) < min(room, runner.args.jobs):
                     batch[k] = candidate
             cache.update(zip(batch, runner.map(fails, batch.values())))
 
     units = tuple(units)
     n = 2  # how many chunks the units are split into
-    while units:  # the empty set goes first in every round: tested once, then answered by the cache
+    start = 0  # rotating cursor in range(n) for complement sweeps when `rotate` is set
+    check_chunks = try_chunks
+    while units:  # the empty set goes first in every round: tested once, then answered by cache
         size = len(units)
         cuts = [i * size // n for i in range(n + 1)]
         chunks = [units[cuts[i]:cuts[i + 1]] for i in range(n)] if size > 1 else []
-        rests = (units[:cuts[i]] + units[cuts[i + 1]:] for i in range(n) if n > 2)  # complements, made one at a time
-        hit = first_failing(itertools.chain([()], chunks, rests))
+        use_chunks = chunks if (check_chunks or n == 2) else []
+        order = [(start + k) % n for k in range(n)] if rotate else range(n)
+        rests = ((i, units[:cuts[i]] + units[cuts[i + 1]:]) for i in order if n > 2)
+        tag, hit = first_failing(itertools.chain(
+            [(-1, ())], ((-1, c) for c in use_chunks), rests
+        ))
         if hit is not None:
             on_better(hit)
-            n = 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
+            if tag < 0:  # empty set or chunk hit: restart coarse
+                n, start, check_chunks = 2, 0, try_chunks
+            else:  # complement hit: keep granularity (and continue sweep when rotating)
+                n = max(n - 1, 2)
+                start = tag % n if rotate else 0
+                check_chunks = False if rotate else try_chunks
             units = hit
         elif n < size:
-            n = min(2 * n, size)
+            n, start, check_chunks = min(step * n, size), 0, try_chunks
         else:
             break
     return units
 
 
-def reduce(runner, rounds, kept, fails_on, save):
+def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, step=2):
     """Run ddmin once per round and return the units kept at the end.
 
     Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
@@ -122,7 +135,8 @@ def reduce(runner, rounds, kept, fails_on, save):
             runner.progress.show(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
-            better(ddmin(removable, fails, runner, better))
+            better(ddmin(removable, fails, runner, better,
+                         try_chunks=try_chunks, rotate=rotate, step=step))
     except (Stop, KeyboardInterrupt) as stop:
         runner.stop_search(interrupted=isinstance(stop, KeyboardInterrupt))
         runner.progress.show('')

@@ -35,6 +35,7 @@ from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
 from whittlelib.runner import decoded, head_and_tail, Runner, Stop  # noqa: E402
 from whittlelib.search import ddmin, reduce  # noqa: E402
+from whittlelib.shrink import letters  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
 
 
@@ -2314,6 +2315,401 @@ class WaitTest(unittest.TestCase):
             kill_tree(stub)
         stub.kill.assert_called_once()
         self.assertTrue(stub.wait.call_args.args or 'timeout' in stub.wait.call_args.kwargs)
+
+
+class Round6Test(unittest.TestCase):
+    """Round 6 classes: saved-name spellings, interleaved logs, all error-report shapes, compiler
+    detail lines, whittle run folders and work-folder errors, unequal diff line pairing, speed
+    helpers, random/reordered messages, and JSON trailing commas."""
+
+    def test_the_inputs_saved_name_in_any_spelling_is_no_new_line_and_a_new_one_still_is(self):
+        # class 1 (C t03/t19 pylint, Java/C# stems, dotted paths, quoted, lower-cased)
+        with tempfile.TemporaryDirectory(prefix='whittle-') as tmp:
+            scope = InputScope(tmp, paths=[os.path.join(tmp, 'Prog.java'),
+                                           os.path.join(tmp, 'Prog.whittled.java')],
+                               names=['Prog.java', 'Prog.whittled.java'])
+            py_scope = InputScope(tmp, paths=[os.path.join(tmp, 'prog.py'),
+                                              os.path.join(tmp, 'prog.whittled.py')],
+                                  names=['prog.py', 'prog.whittled.py'])
+            orig = '************* Module prog\nprog.py:21:18: E0602: Undefined variable \'unit\'\n'
+            ans = '************* Module prog.whittled\nprog.whittled.py:1:0: E0602: ' \
+                  'Undefined variable \'unit\'\n'
+            self.assertEqual(Lines([orig], Source('unit'), py_scope).new([ans]), '')
+            # dotted module path, quoted stem, and lower-cased / class-style stem
+            for before, after, sc in (
+                ('Module pkg.prog\nerror: bad\n', 'Module pkg.prog.whittled\nerror: bad\n',
+                 py_scope),
+                ('Module prog\nerror: bad\n', 'Module prog.whittled.prog\nerror: bad\n',
+                 py_scope),
+                ("in module 'prog'\nerror: bad\n", "in module 'prog.whittled'\nerror: bad\n",
+                 py_scope),
+                ('class Prog failed\n', 'class Prog.whittled failed\n', scope),
+                ('class Prog failed\n', 'class Prog_whittled failed\n', scope),
+                ('module prog failed\n', 'module prog.whittled failed\n', scope),
+            ):
+                self.assertEqual(Lines([before], Source(''), sc).new([after]), '', (before, after))
+            # negative: a genuinely new module, file, or folder named like the stem still fails
+            self.assertNotEqual(Lines([orig], Source('unit'), py_scope).new(
+                [orig.replace('Module prog', 'Module other')]), '')
+            self.assertNotEqual(Lines([orig], Source('unit'), py_scope).new(
+                [orig + 'prog/helper.py:12: error: oops\n']), '')
+            self.assertIn('prog.whittled/helper.py',
+                          py_scope.normalize('prog.whittled/helper.py:12: error: oops'))
+
+    def test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay(self):
+        # class 2 (C t08 java.util.logging + Python/log4j/Go/Rust/Node JSON loggers)
+        trace = (
+            'Exception in thread "main" java.util.concurrent.ExecutionException: '
+            'java.lang.IllegalStateException: row 6: invalid value for port\n'
+            '\tat java.base/java.util.concurrent.FutureTask.report(FutureTask.java:122)\n'
+            '\tat ConfigLoader.main(ConfigLoader.java:62)\n'
+            'Caused by: java.lang.NumberFormatException: For input string: "eighty"\n'
+            '\tat ConfigLoader.validate(ConfigLoader.java:34)\n'
+        )
+        jul1 = ('Dec 19, 2026 8:00:01 PM ConfigLoader handle\n'
+                'INFO: row 1 tid=14 host=10.0.0.1\n'
+                'Dec 19, 2026 8:00:01 PM ConfigLoader handle\n'
+                'INFO: row 2 tid=15 mode=prod\n' + trace)
+        jul2 = ('Dec 19, 2026 8:00:02 PM ConfigLoader handle\n'
+                'INFO: row 2 tid=19 mode=prod\n'
+                'Dec 19, 2026 8:00:02 PM ConfigLoader handle\n'
+                'INFO: row 1 tid=18 host=10.0.0.1\n' + trace)
+        self.assertEqual(signature(jul1), signature(jul2))
+        self.assertNotIn('INFO:', signature(jul1))
+        self.assertIn('ExecutionException', signature(jul1))
+        # INFO line interleaved right between the error header and its stack frames
+        mid = trace.replace('\tat java.base', 'INFO: worker-3 still running\n\tat java.base', 1)
+        self.assertEqual(signature(mid), signature(trace))
+        # Python, log4j, Go, Rust tracing/env_logger, Node JSON loggers
+        other_logs = [
+            'INFO:root:starting worker-1\nDEBUG:app:loaded 3 rows\n' + trace,
+            '2026-12-19 20:00:01.123 [pool-1-thread-2] INFO  com.app.Loader - row 2\n' + trace,
+            '2026/12/19 20:00:01 worker 2 started\n' + trace,
+            '[2026-12-19T20:00:01Z INFO  mycrate] loading settings\n' + trace,
+            '{"level":30,"time":1734638401,"pid":12,"msg":"loading row 2"}\n' + trace,
+            '{"level":"info","msg":"starting"}\n' + trace,
+        ]
+        for logged in other_logs:
+            self.assertEqual(signature(logged), signature(trace), logged[:60])
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cfg.ini'])
+        # varying INFO/DEBUG/JSON logs between runs are no new lines
+        self.assertEqual(Lines([jul1], Source('port=eighty'), scope).new([jul2]), '')
+        self.assertEqual(Lines([other_logs[4]], Source(''), scope).new(
+            ['{"level":30,"time":9,"pid":99,"msg":"different row"}\n' + trace]), '')
+        # negative: ERROR/FATAL/SEVERE log lines are NEVER dropped
+        err1 = '2026-12-19 20:00:01 ERROR worker: disk full\n'
+        err2 = '2026-12-19 20:00:01 ERROR worker: bad checksum\n'
+        self.assertNotEqual(signature(err1), signature(err2))
+        self.assertNotEqual(Lines([err1], Source(''), scope).new([err2]), '')
+        jerr1 = '{"level":50,"msg":"disk full"}\n'
+        jerr2 = '{"level":50,"msg":"bad checksum"}\n'
+        self.assertNotEqual(signature(jerr1), signature(jerr2))
+        self.assertNotEqual(Lines([jerr1], Source(''), scope).new([jerr2]), '')
+
+    def test_first_error_holds_for_every_error_report_shape(self):
+        # class 3: Elm banner, rustc with --> span, webpack/esbuild, tsc, indented MSBuild,
+        # linter per-file blocks, jq JSONL
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'),
+                           names=['Main.elm', 'app.ts', 'Program.cs', 'app.py', 'events.jsonl'])
+        elm = (
+            '-- TYPE MISMATCH -------------------------------------------- src/Main.elm\n\n'
+            'The 1st argument to `add` is not what I expect:\n'
+            '    4| add "one" 2\n'
+            'This argument is a String, but `add` needs an Int.\n\n'
+            '-- NAMING ERROR --------------------------------------------- src/Main.elm\n\n'
+            'I cannot find a `missing` variable.\n'
+        )
+        self.assertIn('TYPE MISMATCH', signature(elm))
+        self.assertNotIn('NAMING ERROR', signature(elm))
+        self.assertNotEqual(Lines([elm], Source('add "one" 2'), scope).new(
+            [elm.split('-- NAMING ERROR', 1)[1]]), '')
+        webpack = (
+            'ERROR in ./src/a.js 4:2\n'
+            "Module not found: Error: Can't resolve './missing-first'\n\n"
+            'ERROR in ./src/b.js 9:2\n'
+            "Module not found: Error: Can't resolve './missing-second'\n"
+        )
+        self.assertIn('missing-first', signature(webpack))
+        self.assertNotIn('missing-second', signature(webpack))
+        msbuild = (
+            '  Program.cs(12,5): error CS0103: The name \'firstSym\' does not exist\n'
+            '  Program.cs(24,5): error CS0103: The name \'secondSym\' does not exist\n'
+        )
+        self.assertIn('firstSym', signature(msbuild))
+        self.assertNotIn('secondSym', signature(msbuild))
+        jq_out = (
+            'jq: error (at <stdin>:4): disk full\n'
+            'jq: error (at <stdin>:9): checksum mismatch\n'
+            'jq: error (at <stdin>:22): upstream timeout\n'
+        )
+        self.assertIn('disk full', signature(jq_out))
+        self.assertNotIn('upstream timeout', signature(jq_out))
+        # rustc: first_error must keep the label under --> span, not break at -->
+        rustc = (
+            'error[E0308]: mismatched types\n'
+            '  --> app.ts:5:18\n'
+            '   |\n'
+            '5  |     let n: u32 = "x";\n'
+            '   |            ---   ^^^ expected `u32`, found `&str`\n'
+        )
+        rustc_other = rustc.replace('expected `u32`, found `&str`', 'expected `bool`, found `i32`')
+        self.assertNotEqual(Lines([rustc], Source('let n: u32 = "x";'), scope).new(
+            [rustc_other]), '')
+        # flake8 / pylint coded linter errors without the word 'error'
+        flake = ("app.py:4:10: F821 undefined name 'alpha'\n"
+                 "app.py:9:10: F821 undefined name 'beta'\n")
+        self.assertIn('alpha', signature(flake))
+        self.assertNotIn('beta', signature(flake))
+
+    def test_compiler_detail_lines_and_missing_symbol_decide(self):
+        # class 4 (J T08 javac symbol:/location:, gcc/clang/mypy note:)
+        javac_orig = (
+            'Prog.java:2: error: cannot find symbol\n'
+            'import java.util.Lsit;          // bug A: no such package\n'
+            '                ^\n'
+            '  symbol:   class Lsit\n'
+            '  location: package java.util\n'
+        )
+        javac_wrong = (
+            'Prog.whittled.java:1: error: cannot find symbol\n'
+            'import java.util;// package\n'
+            '           ^\n'
+            '  symbol:   class util\n'
+            '  location: package java\n'
+        )
+        javac_subseq = javac_orig.replace('Lsit', 'it')
+        javac_right = (
+            'Prog.whittled.java:1: error: cannot find symbol\n'
+            'import java.util.Lsit;\n'
+            '                ^\n'
+            '  symbol:   class Lsit\n'
+            '  location: package java.util\n'
+        )
+        src = 'import java.util.Lsit; // bug A: no such package\npublic class Prog {}\n'
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'),
+                           names=['Prog.java', 'Prog.whittled.java'])
+        self.assertIn('Lsit', signature(javac_orig, scope))
+        self.assertNotEqual(signature(javac_orig, scope), signature(javac_wrong, scope))
+        self.assertNotEqual(signature(javac_orig, scope), signature(javac_subseq, scope))
+        self.assertFalse(whole_alike(strict(javac_orig, src, scope),
+                                     strict(javac_wrong, src, scope)))
+        self.assertFalse(whole_alike(strict(javac_orig, src, scope),
+                                     strict(javac_subseq, src, scope)))
+        self.assertTrue(whole_alike(strict(javac_orig, src, scope),
+                                    strict(javac_right, src, scope)))
+        # bare source line above ^ must not false-flag the minimal answer in Lines
+        self.assertEqual(Lines([javac_orig], Source(src), scope).new([javac_right]), '')
+        self.assertNotEqual(Lines([javac_orig], Source(src), scope).new([javac_wrong]), '')
+        # gcc / clang / mypy note: lines under error header decide
+        gcc1 = ("prog.cpp:10:5: error: no matching function for call to 'render'\n"
+                "   10 |   render(42);\n      |   ^~~~~~\n"
+                "prog.cpp:3:6: note: candidate: 'void render(const char*)'\n")
+        gcc2 = gcc1.replace('void render(const char*)', 'void render(double, double)')
+        self.assertNotEqual(signature(gcc1), signature(gcc2))
+        mypy1 = ('app.py:10: error: Argument 1 has incompatible type "int"  [arg-type]\n'
+                 'app.py:10: note: Following member(s) of "int" have conflicts: __len__\n')
+        mypy2 = mypy1.replace('__len__', '__iter__')
+        self.assertNotEqual(signature(mypy1), signature(mypy2))
+
+    def test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart(self):
+        # class 4d (E t01/t17/t20 pytest & unittest test ids with whittle run folder)
+        with tempfile.TemporaryDirectory(prefix='whittle-') as tmp:
+            root = os.path.basename(tmp)
+            scope = InputScope(tmp, paths=[os.path.join(tmp, 'tests', 'test_invoice.py'),
+                                           os.path.join(tmp, 'tests', 'test_invoice.whittled.py')],
+                               names=['test_invoice.py', 'test_invoice.whittled.py'])
+            spellings = [
+                f'FAILED ..\\..\\..\\..\\{root}\\16988\\test_invoice.py::test_a - KeyError: \'IT\'\n'
+                f'FAILED ..\\..\\..\\..\\{root}\\16988\\test_invoice.py::test_b - ValueError: x\n',
+                f'FAILED ../../{root}/245964/test_invoice.py::test_a - KeyError: \'IT\'\n'
+                f'FAILED ../../{root}/245964/test_invoice.py::test_b - ValueError: x\n',
+                f'FAILED {tmp}\\84344\\test_invoice.py::test_a - KeyError: \'IT\'\n'
+                f'FAILED {tmp}\\84344\\test_invoice.py::test_b - ValueError: x\n',
+                f'FAILED {tmp}\\99999\\test_invoice.whittled.py::test_a - KeyError: \'IT\'\n'
+                f'FAILED {tmp}\\99999\\test_invoice.whittled.py::test_b - ValueError: x\n',
+            ]
+            sigs = {signature(text, scope) for text in spellings}
+            self.assertEqual(len(sigs), 1, sigs)
+            self.assertNotIn(root, next(iter(sigs)))
+            # dotted module path form
+            dot1 = f'ERROR: {root}.16988.test_invoice (unittest.loader._FailedTest)\n' \
+                   + '-' * 70 + '\nModuleNotFoundError: No module named \'pytest\'\n'
+            dot2 = dot1.replace('16988', '99999')
+            self.assertEqual(signature(dot1, scope), signature(dot2, scope))
+            # negative: two real folder names MUST stay different
+            real_a = "FAILED pkg_a/test_invoice.py::test_a - KeyError: 'IT'\n" \
+                     "FAILED pkg_a/test_invoice.py::test_b - ValueError: x\n"
+            real_b = real_a.replace('pkg_a', 'pkg_b')
+            self.assertNotEqual(signature(real_a, scope), signature(real_b, scope))
+
+    def test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched(self):
+        # class 4e (E t11/t16: pytest walks shared %TEMP% and hits another whittle's vanished dir)
+        runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None,
+                                                          any_failure=False))
+        try:
+            runner.inputs = InputScope(runner.workspace.root, names=['test_invoice.py'])
+            other_dir = 'C:\\Users\\marti\\AppData\\Local\\Temp\\whittle-7epfwsnw'
+            pytest_err = (
+                '=================================== ERRORS ====================================\n'
+                '________________________ ERROR collecting test session ________________________\n'
+                f"E   FileNotFoundError: [WinError 2] The system cannot find the file specified: "
+                f"'{other_dir}'\n"
+                'ERROR ..\\..\\..\\..\\..\\..\\.. - FileNotFoundError: ...\n'
+            )
+            outcome = runner.fingerprint(2, pytest_err)
+            self.assertTrue(getattr(outcome, 'own_folder', None), outcome)
+            # own work folder itself missing is flagged too
+            own_err = f"FileNotFoundError: No such file or directory: '{runner.workspace.root}'\n"
+            self.assertTrue(getattr(runner.fingerprint(1, own_err), 'own_folder', None))
+            # negative: a normal missing file inside our run folder is NOT a work-folder error
+            normal = f"FileNotFoundError: '{runner.workspace.root}/12345/missing.txt'\n"
+            self.assertFalse(getattr(runner.fingerprint(1, normal), 'own_folder', None))
+        finally:
+            runner.close()
+
+    def test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines(self):
+        # class 4b & 5c: unittest/pytest dotless `F`/`E` progress and node:internal/test_runner
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cart.json'])
+        ut_orig = '....E..F\nERROR: test_a (t.T)\nValueError: bad\n'
+        ut_ans = 'E\nERROR: test_a (t.T)\nValueError: bad\n'
+        self.assertEqual(Lines([ut_orig], Source(''), scope).new([ut_ans]), '')
+        node_orig = (
+            'AssertionError [ERR_ASSERTION]: price is not a number\n'
+            '    at TestContext.<anonymous> (test_cart.test.js:10:5)\n'
+            '    at Test.run (node:internal/test_runner/test:1175:12)\n'
+            '    at async Test.processPendingSubtests (node:internal/test_runner/test:787:7)\n'
+        )
+        node_ans = (
+            'AssertionError [ERR_ASSERTION]: price is not a number\n'
+            '    at TestContext.<anonymous> (test_cart.test.js:10:5)\n'
+            '    at Test.start (node:internal/test_runner/test:1015:17)\n'
+            '    at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17)\n'
+        )
+        self.assertEqual(Lines([node_orig], Source(''), scope).new([node_ans]), '')
+        # negative: a new user frame still fails Lines
+        bad_user = node_orig.replace('test_cart.test.js:10:5', 'other.test.js:99:1')
+        self.assertNotEqual(Lines([node_orig], Source(''), scope).new([bad_user]), '')
+
+    def test_unequal_diff_replace_hunk_pairs_matching_lines(self):
+        # class 4f (E t04: 3 old lines replaced by 4 new lines in a JSON object)
+        good = (b'{\n  "server": {\n    "port": 8080,\n    "hosts": ["10.0.0.1"],\n'
+                b'    "debug": false\n  }\n}\n')
+        bad = (b'{\n  "server": {\n    "port": 80,\n    "hosts": ["10.0.0.1", "10.0.0.9"],\n'
+               b'    "debug": true,\n    "timeout": 30\n  }\n}\n')
+        slots, groups = plan({'cfg.json': good}, {'cfg.json': bad})
+        before = good.splitlines(True)
+        edits = [line for group in groups for edit in group for line in refine(edit, before)]
+        # port change must be one paired edit replacing line 2, not a separate delete + bottom insert
+        port_edits = [e for e in edits if any(b'"port": 80,' in l for l in e.added)]
+        self.assertEqual(len(port_edits), 1, edits)
+        self.assertEqual((port_edits[0].start, port_edits[0].end), (2, 3), port_edits)
+        built = materialize(slots, port_edits, {'cfg.json': good}, {'cfg.json': bad})['cfg.json']
+        self.assertEqual(json.loads(built)['server']['port'], 80)
+        reverted = materialize(slots, [e for e in edits if e not in port_edits],
+                               {'cfg.json': good}, {'cfg.json': bad})['cfg.json']
+        self.assertEqual(json.loads(reverted)['server']['port'], 8080)
+
+    def test_letters_only_splits_long_runs_without_retrying_every_token(self):
+        # class 4g: letters() must only mark split >16-byte runs removable, not every other token
+        groups = letters(b'fn main() { let x = aaaaaaaaaaaaaaaaaaaaa; }')
+        non_long_removable = [u for u, rem in groups if rem and u != [b'a']]
+        self.assertEqual(non_long_removable, [])
+
+    def test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask(self):
+        # class 5c (asyncio Task-N) & 5e (set/dict printed in different order)
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['jobs.json'])
+        t17 = "future: <Task finished name='Task-17' coro=<work() done> exception=ValueError('x')>\n"
+        t2 = t17.replace('Task-17', 'Task-2')
+        self.assertEqual(Lines([t17], Source(''), scope).new([t2]), '')
+        # negative: normal user keys with digits must still stay distinct
+        self.assertNotEqual(mask("KeyError: 'col1'"), mask("KeyError: 'col2'"))
+        # 5e: a 4-element set printed in different orders across runs
+        s1 = "ValueError: missing keys {'alpha', 'beta', 'gamma', 'delta'} in config\n"
+        s2 = "ValueError: missing keys {'delta', 'alpha', 'gamma', 'beta'} in config\n"
+        s3 = "ValueError: missing keys {'gamma', 'delta', 'beta', 'alpha'} in config\n"
+        s4 = "ValueError: missing keys {'alpha', 'beta', 'gamma', 'OTHER'} in config\n"
+        self.assertEqual(Lines([s1, s2], Source(''), scope).new([s3]), '')
+        self.assertNotEqual(Lines([s1, s2], Source(''), scope).new([s4]), '')
+
+    def test_bun_build_first_error_bun_test_no_echoed_source_and_jq_line_number(self):
+        # class 3 & 5c: bun build keeps FIRST error (not last under `at`); bun test never pulls
+        # echoed `54 | test(...)` context lines into target; jq `(at <stdin>:4)` line number masked
+        bun_build = (
+            '46 | const LIMITS = { max: 10 };\n'
+            '           ^\n'
+            'error: "LIMITS" has already been declared\n'
+            '    at C:\\work\\index.ts:46:7\n\n'
+            '7 | const LIMITS = { max: 5 };\n'
+            '          ^\n'
+            'note: "LIMITS" was originally declared here\n'
+            '   at C:\\work\\index.ts:7:7\n\n'
+            '127 | }\n'
+            '      ^\n'
+            'error: Unexpected }\n'
+            '    at C:\\work\\index.ts:127:1\n'
+        )
+        self.assertIn('LIMITS', signature(bun_build))
+        self.assertNotIn('Unexpected', signature(bun_build))
+        bun_test = (
+            'billing.test.js:\n'
+            '54 |   test("computes standard DE invoice batch #9", () => {\n'
+            '55 |     expect(calc("DE", 4500, false)).toBe(855);\n'
+            '56 |   });\n'
+            '59 |     expect(calc("DE", 10000, true)).toBe(0);\n'
+            '                                        ^\n'
+            'error: expect(received).toBe(expected)\n\n'
+            'Expected: 0\n'
+            'Received: 1900\n\n'
+            '      at <anonymous> (C:\\work\\billing.test.js:59:40)\n'
+        )
+        sig = signature(bun_test)
+        self.assertIn('expect(received).toBe(expected)', sig)
+        self.assertNotIn('computes standard', sig)
+        src = 'expect(calc("DE", 10000, true)).toBe(0);\n'
+        self.assertFalse(whole_alike(strict(bun_test, src),
+                                     strict(bun_test.replace('1900', '10000'), src)))
+        jq4 = 'jq: error (at <stdin>:4): disk full\n'
+        jq1 = 'jq: error (at <stdin>:1): disk full\n'
+        self.assertEqual(signature(jq4), signature(jq1))
+
+    def test_passing_test_lines_and_tool_lock_chatter_are_no_new_lines(self):
+        # class 4b & Q1 t19: passing-test lines & cargo file-lock chatter never false-flag Lines
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cart.json'])
+        orig = '✖ price parses [gadget] (0.5ms)\n  AssertionError: bad price\n'
+        with_pass = (
+            '✔ count is a whole number [gadget] (0.16ms)\n'
+            'ok 1 - case 0\n'
+            '--- PASS: TestOk (0.00s)\n'
+            'PASSED tests/test_a.py::test_ok\n'
+            'test ok_case ... ok\n'
+            '(pass) VAT engine > ok\n'
+            '    Blocking waiting for file lock on artifact directory\n'
+            'Some errors have detailed explanations: E0308, E0425.\n'
+            'For more information about this error, try `rustc --explain E0425`.\n'
+            + orig
+        )
+        self.assertEqual(Lines([orig], Source(''), scope).new([with_pass]), '')
+        # negative: a real new failure line still triggers Lines
+        self.assertNotEqual(Lines([orig], Source(''), scope).new(
+            [orig + 'FAILED tests/test_a.py::test_other - ValueError: boom\n']), '')
+
+    def test_item_rounds_split_comma_items_and_empty_brackets(self):
+        # class 6 & 5c: comma-separated items inside containers + emptying single-item brackets
+        from whittlelib.rounds import item_rounds
+        data = b'{"a":1,"b":2,"c":3}'
+        rounds = item_rounds(data)
+        self.assertTrue(rounds)
+        groups = rounds[0]([data])
+        self.assertEqual(b''.join(u for units, _ in groups for u in units), data)
+        rems = [b''.join(u) for u, can in groups if can]
+        self.assertEqual(rems, [b'"a":1', b',"b":2', b',"c":3'])
+        # removing last item leaves valid JSON with no trailing comma even without DANGLING
+        kept = b''.join(b''.join(u) for u, can in groups if not can or b''.join(u) != b',"c":3')
+        self.assertEqual(kept, b'{"a":1,"b":2}')
+        # single-item parentheses (`fn one(customer: &str) {}`) can be emptied in one step
+        rs = b'fn one(customer: &str) -> String { x }'
+        rs_rems = [[b''.join(u) for u, can in r([rs]) if can] for r in item_rounds(rs)]
+        self.assertTrue(any(b'customer: &str' in items for items in rs_rems), rs_rems)
 
 
 def alive(pid):

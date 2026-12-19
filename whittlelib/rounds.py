@@ -104,3 +104,78 @@ def bracket_rounds(data):
         return groups
 
     return [lambda kept, d=d: group(kept, d) for d in depths]
+
+
+def container_items(data, same_line_only=False):
+    """For each balanced `{...}`, `[...]`, `(...)` in `data` (outside quotes), split its interior
+    at top-level commas into removable spans: `[first, ', second', ...]`, or `[interior]` when
+    there are no commas. Grouped by container nesting depth."""
+    pairs = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}
+    closers, stack, by_depth = set(pairs.values()), [], collections.defaultdict(list)
+    quote, escape = 0, False
+    for i, b in enumerate(data):
+        if quote:
+            if escape:
+                escape = False
+            elif b == 92:
+                escape = True
+            elif b == quote or b == 10:
+                quote = 0
+        elif b in (34, 39):
+            quote = b
+        elif b in pairs:
+            stack.append((i, pairs[b], []))
+        elif b == 44 and stack:  # ','
+            stack[-1][2].append(i)
+        elif b in closers and stack and stack[-1][1] == b:
+            start, _, commas = stack.pop()
+            inner_s, inner_e = start + 1, i
+            if inner_e <= inner_s or not data[inner_s:inner_e].strip():
+                continue
+            if same_line_only and b'\n' in data[inner_s:inner_e]:
+                continue
+            cuts = [inner_s] + commas + [inner_e]
+            items = [(cuts[k], cuts[k + 1]) for k in range(len(cuts) - 1)
+                     if cuts[k + 1] > cuts[k]]
+            if same_line_only and len(items) == 1:
+                # on multi-line source, only empty typed parameter lists `(x: &str)` not `(line)`
+                if not (data[start] == ord('(') and b':' in data[inner_s:inner_e]):
+                    continue
+            if items:
+                by_depth[len(stack)].append(items)
+    return by_depth
+
+
+def item_rounds(data, same_line_only=False):
+    """One round per container depth (shallow to deep, capped at 12) holding comma-separated items
+    or a removable single interior (`(customer: &str)` -> `()`). Each comma stays with the item
+    after it (`[item0]`, `[, item1]`, ...), so removing the last item leaves no trailing comma."""
+    if not any(c in data for c in b'{[('):
+        return []
+    by_depth = container_items(data, same_line_only=same_line_only)
+    depths = [d for d in sorted(by_depth)
+              if any(len(items) >= 2 or items[0][1] - items[0][0] >= 3
+                     for items in by_depth[d])][:12]
+    if same_line_only and depths:
+        depths = depths[:1]  # one flat pass on multi-line source avoids deep call-tree overhead
+
+    def group(kept, depth):
+        raw = b''.join(kept)
+        mine = [span for items in container_items(raw, same_line_only=same_line_only).get(depth, ())
+                for span in items if span[1] > span[0]]
+        if not mine:
+            return [(kept, False)]
+        mine.sort()
+        groups, pos = [], 0
+        for s, e in mine:
+            if s < pos:
+                continue
+            if s > pos:
+                groups.append(([raw[pos:s]], False))
+            groups.append(([raw[s:e]], True))
+            pos = e
+        if pos < len(raw):
+            groups.append(([raw[pos:]], False))
+        return groups
+
+    return [lambda kept, d=d: group(kept, d) for d in depths]

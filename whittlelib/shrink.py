@@ -1,5 +1,6 @@
 """shrink FILE: the smallest part of one input file that still fails the same way."""
 import contextlib
+import hashlib
 import os
 import pathlib
 import re
@@ -10,14 +11,101 @@ from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .runner import decoded
-from .rounds import bracket_rounds, each, nested
-from .search import has_room, reduce
+from .rounds import bracket_rounds, each, item_rounds, nested
+from .search import has_room, reduce, search_cap
 from .checking import compared_by, hint, search_and_check, trust
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
+STRING_OR_DANGLING = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])'
+)  # same, leaving double-quoted string literals untouched when strings hold commas
 RUNS = re.compile(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]')  # runs of letters, of digits, of blanks; any other byte
 TOKENS = re.compile(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]')  # the same, letters and digits 64 at most
+SOURCE_EXTS = frozenset({
+    '.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.java', '.rs', '.c', '.h', '.cc',
+    '.cpp', '.hpp', '.go', '.cs', '.rb', '.php', '.hs', '.pl', '.scala', '.kt', '.swift',
+    '.elm', '.sh', '.bash', '.zsh',
+})
+INDENT_SENSITIVE = frozenset({'.py', '.yaml', '.yml', '.mk'})
+BRACE_EXTS = frozenset({'.java', '.rs', '.c', '.h', '.cc', '.cpp', '.hpp', '.cs'})
+C_COMMENT_EXTS = frozenset({
+    '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.java', '.rs', '.c', '.h', '.cc',
+    '.cpp', '.hpp', '.go', '.cs', '.scala', '.kt', '.swift', '.php',
+})
+LINE_COMMENT = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|[ \t]*//[^\r\n]*'
+)
+STRING_OR_WS = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|(?:^[ \t]+)'
+    rb'|(?<=[{}\[\]();,=+\-*/:<>|&!?])([ \t]+)|([ \t]+)(?=[{}\[\]();,=+\-*/:<>|&!?])',
+    re.M,
+)
+STRING_OR_BRACE_NL = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|(?<=[{};])\r?\n|\r?\n(?=[{}])'
+)
+STRING_OR_JSON_WS = re.compile(rb'"(?:\\.|[^"\\\r\n])*"|\s+')
+CLAUSE_SPLIT = re.compile(
+    rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|'
+    rb'[ \t]*(?:&&|\|\||[+*,-])[ \t]*[^;{}\r\n+*,&|]*'
+)
+
+
+def strip_dangling_outside_strings(data):
+    """Drop dangling commas only outside double-quoted string literals."""
+    return STRING_OR_DANGLING.sub(lambda m: m.group(0) if m.group(0).startswith(b'"')
+                                  else (m.group(1) or b''), data)
+
+
+def has_dangling_outside_strings(data):
+    """Does `data` contain a dangling comma outside double-quoted strings?"""
+    return any(not m.group(0).startswith(b'"') for m in STRING_OR_DANGLING.finditer(data))
+
+
+def strip_line_comments(data):
+    """Pure deletion of `//...` line comments outside quoted strings (for 1-shot probe)."""
+    return LINE_COMMENT.sub(
+        lambda m: m.group(0) if m.group(0)[:1] in (b'"', b"'") else b'', data
+    )
+
+
+def trim_whitespace(data, drop_newlines=False, brace_newlines=False):
+    """Pure deletion of blank lines, leading indentation, and horizontal spaces next to punctuation
+    and operators (outside quotes); with `drop_newlines`, strips all whitespace outside double
+    quotes (for JSON); with `brace_newlines`, also drops newlines adjacent to `{`, `}`, `;`."""
+    if drop_newlines:
+        return STRING_OR_JSON_WS.sub(
+            lambda m: m.group(0) if m.group(0).startswith(b'"') else b'', data
+        )
+    lines = [l for l in data.splitlines(True) if l.strip()]
+    joined = b''.join(lines)
+    out = STRING_OR_WS.sub(
+        lambda m: m.group(0) if m.group(0)[:1] in (b'"', b"'") else b'', joined
+    )
+    if brace_newlines:
+        out = STRING_OR_BRACE_NL.sub(
+            lambda m: m.group(0) if m.group(0)[:1] in (b'"', b"'") else b'', out
+        )
+    return out
+
+
+def clauses(data):
+    """Coarse sub-line units for source code: operator-led expression clauses (`* price(line)`,
+    `+ count(lines)`, `, arg`) and surrounding spans, so an unused call inside a line goes in one
+    step and lets dead helper methods be removed by a block pass before fine tokens run."""
+    parts, pos = [], 0
+    for m in CLAUSE_SPLIT.finditer(data):
+        if m.group(0)[:1] in (b'"', b"'"):
+            continue
+        if m.start() > pos:
+            parts.append(data[pos:m.start()])
+        parts.append(m.group(0))
+        pos = m.end()
+    if pos < len(data):
+        parts.append(data[pos:])
+    if len(parts) <= 1:
+        return [([data], False)]
+    return each(parts)
 
 
 def shrink(args, runner):
@@ -35,13 +123,18 @@ def shrink(args, runner):
     regular(path)
     original = pathlib.Path(path).read_bytes()
     name = os.path.basename(path)
-    keep_commas = bool(DANGLING.search(original))
+    ext = os.path.splitext(name)[1].lower()
+    is_source = ext in SOURCE_EXTS
+    keep_commas = has_dangling_outside_strings(original)
+    string_commas = not keep_commas and bool(DANGLING.search(original))
     saved = AnswerFile(path)
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
         data = b''.join(units)
-        return data if keep_commas else DANGLING.sub(rb'\1', data)
+        if keep_commas:
+            return data
+        return strip_dangling_outside_strings(data) if string_commas else DANGLING.sub(rb'\1', data)
 
     def attempt(data):
         folder = runner.workspace.stage({name: data})
@@ -49,18 +142,81 @@ def shrink(args, runner):
 
     def search(alike):
         """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
-        def shrink_by(rounds, units, build):  # `build`: a candidate's bytes from the units kept
-            return reduce(runner, rounds, units, lambda kept: alike(target, attempt(build(kept)).outcome),
-                          lambda kept: saved.checkpoint(build(kept)))
+        cache = {}  # blake2b(data) -> bool, shared across rounds of this search only
+
+        def fails(data):
+            digest = hashlib.blake2b(data, digest_size=16).digest()
+            hit = cache.get(digest)
+            if hit is None:
+                hit = alike(target, attempt(data).outcome)
+                if len(cache) < 20000:
+                    cache[digest] = hit
+            return hit
+
+        def shrink_by(rounds, units, build, try_chunks=True, rotate=False, step=2):
+            return reduce(runner, rounds, units, lambda kept: fails(build(kept)),
+                          lambda kept: saved.checkpoint(build(kept)),
+                          try_chunks=try_chunks, rotate=rotate, step=step)
+
+        def probe(candidate):
+            """One-shot pure-deletion probe (comments, whitespace): keep only if it still fails."""
+            if runner.stopped or candidate == cur:
+                return False
+            cap = search_cap(runner)
+            if cap is not None and len(runner.runs) >= cap:
+                return False
+            if fails(candidate):
+                saved.checkpoint(candidate)
+                return True
+            return False
 
         lines = original.splitlines(True)
-        kept = shrink_by(nested(lines) + [each], lines, glue)
-        if not runner.stopped:
-            bracket_groups = bracket_rounds(glue(kept))
+        kept = shrink_by(nested(lines) + [each], lines, glue, rotate=True)
+        cur = glue(kept)
+        if ext in C_COMMENT_EXTS and b'//' in cur:
+            no_comments = strip_line_comments(cur)
+            if probe(no_comments):
+                kept, cur = [no_comments], no_comments
+        if not runner.stopped and (
+            cur.count(b'\n') <= 2
+            or any(len(l) >= 40 and any(c in l for c in b'{[(') for l in cur.splitlines())
+        ):
+            bracket_groups = bracket_rounds(cur)
             if bracket_groups:
-                kept = shrink_by(bracket_groups, [glue(kept)], glue)
+                kept = shrink_by(bracket_groups, [cur], glue, rotate=True)
+                cur = glue(kept)
+        if not runner.stopped and not keep_commas and (
+            ext == '.json' or cur.count(b'\n') <= 2 or is_source
+        ):
+            items = item_rounds(cur, same_line_only=is_source and cur.count(b'\n') >= 3)
+            if items:
+                kept = shrink_by(items, [cur], glue, try_chunks=(cur.count(b'\n') < 3), rotate=True)
+                cur = glue(kept)
+        # on multi-line source code, drop dead expression clauses and re-run block removal
+        if not runner.stopped and is_source and cur.count(b'\n') >= 3:
+            c_kept = shrink_by([lambda k: clauses(glue(k))], [cur], glue,
+                               try_chunks=False, rotate=True)
+            c_cur = glue(c_kept)
+            if len(c_cur) < len(cur) and not runner.stopped:
+                c_lines = c_cur.splitlines(True)
+                kept = shrink_by(nested(c_lines), c_lines, glue, rotate=True)
+                cur = glue(kept)
+            else:
+                kept, cur = c_kept, c_cur
+        # one-shot pure-deletion whitespace trim saves hundreds of token runs on code and JSON
+        if ext not in INDENT_SENSITIVE and len(cur) > 32:
+            trimmed = trim_whitespace(cur, drop_newlines=(ext == '.json'),
+                                      brace_newlines=(ext in BRACE_EXTS))
+            if probe(trimmed):
+                kept, cur = [trimmed], trimmed
         if not runner.stopped:
-            kept = shrink_by([lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))], kept, glue)
+            fine = [lambda k: tokens(glue(k))]
+            if not is_source or max((len(u) for u in RUNS.findall(cur)
+                                     if u.isalnum() or u.isspace()), default=0) > 64:
+                fine.append(lambda k: letters(glue(k)))
+            multi_src = is_source and (cur.count(b'\n') >= 3 or len(cur) > 120)
+            kept = shrink_by(fine, kept, glue, try_chunks=(not multi_src and cur.count(b'\n') < 3),
+                             rotate=True, step=4 if multi_src else 2)
         data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
             units = RUNS.findall(data)
@@ -110,7 +266,7 @@ def shrink(args, runner):
           f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
     if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
-    if len(data) <= 400 or saved.error:  # never lose the answer when saving failed
+    if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
     if saved.error:
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
@@ -124,6 +280,11 @@ def verdict(checked, runner):
     runs = runner.args.runs
     if checked.interrupted:
         return f'not verified: stopped by {runner.why}'
+    if checked.budget_exhausted:
+        prev_what, prev_reason = checked.budget_exhausted
+        return (f'NOT verified: runs ran out during the stricter search before it could shrink '
+                f'the input\nthe earlier search found {prev_what}, which was set aside because '
+                f'it {prev_reason}\nraise --max-runs to finish the stricter search')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
     if checked.new:
@@ -152,7 +313,7 @@ def letters(data):
     long = [len(unit) > 16 and (unit.isalnum() or unit.isspace()) for unit in units]
     if not any(long):
         return [(units, False)]
-    return [([piece], True) for unit, split in zip(units, long)
+    return [([piece], split) for unit, split in zip(units, long)
             for piece in ([unit[i:i + 1] for i in range(len(unit))] if split else [unit])]
 
 

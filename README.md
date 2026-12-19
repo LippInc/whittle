@@ -149,28 +149,20 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
    the new set, else chunks halve to single units (1-minimal).
-4. **Check, strictly** (`checking.py`). `verified`: every check run of the saved answer failed as the target, by fingerprint and
-   *whole* error (all lines and causes, 2,000 characters each; paths, ids, numbers masked, plus input copies if what
-   remains of the original's); and, read by no parser, every line it printed is one the original printed (masked
-   alike; source copies, warnings, test progress, bracket layout aside), with no new `file:line` outside the input
-   and the original's first error kept. Else whittle shows it and searches again with that check; still
-   different or flaky: NOT verified, exit 1. A whole error changing between runs is dropped: fingerprints must match. If BAD minus a diff's answer still
-   fails, other changes cause it too.
+4. **Check, strictly** (`checking.py`). `verified`: every check run failed as the target, by fingerprint and *whole* error (2,000 characters; paths, ids, numbers masked, input copies matching the original's); and every printed line is one the original printed (source copies, warnings, passing tests, progress, explain footers, bracket layout aside), with no new `file:line` outside the input and the first error kept. Else whittle shows it and searches again; if `--max-runs` expires there, it explains what was set aside instead of returning the input as verified. Still different or flaky: NOT verified, exit 1. If BAD minus a diff's answer fails another way, whittle prints how and prefers a clean revert.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
-| `shrink FILE` | indentation blocks (shallow to deep), lines, brackets, tokens, bytes of long words | the file with some units removed |
-| `diff GOOD BAD` (files, folders, git revisions) | files, hunks, indentation blocks, lines | GOOD plus some of the changes |
-| `diff --env` | variables | GOOD's environment plus some of BAD's values |
+| `shrink FILE` | indentation blocks, lines, brackets, comma items, clauses, tokens, bytes of long words | the file with units removed |
+| `diff GOOD BAD` (files, folders, git revisions) | files, hunks, indentation blocks, lines | GOOD plus some changes |
+| `diff --env` | variables | GOOD's environment plus some BAD values |
 | `check` | none | the same command, `--runs` times |
 
 ## Decisions
 
-- **Same failure, not same words.** Grep drifts on pytest (above), any non-zero exit to the easiest bug (mailbox):
-  whittle compares fingerprints (step 2).
-- **Blocks before lines.** A block is a line, deeper lines under it, and its closer (a lone `{` on the next line too):
-  an object or function goes in one step, well-formed, no parser needed; diffs too. Single-line inputs group brackets.
-- **No shell.** Words after `--` run as given; `{}` becomes the candidate's path, even inside a word (like `find -exec`).
+- **Same failure, not same words.** Grep drifts on pytest, any non-zero exit to the easiest bug (mailbox): whittle compares fingerprints.
+- **Blocks before lines.** A block is a line, deeper lines under it, and its closer (a lone `{` too): functions and JSON objects go in one step; single-line inputs group brackets and comma items.
+- **No shell.** Words after `--` run as given; `{}` becomes the candidate's path, even inside a word.
 
 ## Edge cases, and the test behind each
 
@@ -189,7 +181,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | **Malformed** | | |
 | raw bytes, invalid UTF-8 | kept byte-exact in the answer | `test_raw_bytes_survive_byte_exact` |
 | CRLF line endings, no final newline | kept byte-exact, on screen too; a diff changing only those quotes the lines | `test_crlf_and_no_final_newline_are_kept_byte_exact`, `test_the_answer_on_screen_keeps_its_line_ends`, `test_a_change_in_line_ends_only_is_shown_quoted` |
-| JSON that a removal leaves with a dangling comma | the comma goes, unless the file has such commas (in a string too); a removal is also tried with it | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept`, `test_a_removal_that_fails_only_with_its_comma` |
+| JSON that a removal leaves with a dangling comma | comma-aware item groups and tidy drop it (strings kept intact); bare removal tried too | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept`, `test_a_removal_that_fails_only_with_its_comma`, `test_json_trailing_commas_shrink_even_when_strings_hold_commas`, `test_item_rounds_split_comma_items_and_empty_brackets` |
 | an environment dump with a NUL byte in a value | one sentence: no variable can hold one | `test_a_nul_byte_in_an_env_dump_is_one_sentence` |
 | an environment dump in UTF-16 (PowerShell's `set`), with a BOM, or empty | read; empty refused | `test_env_dumps_in_utf16_or_with_a_bom`, `test_an_env_dump_with_no_variables_is_one_sentence` |
 | values that span lines (an `env -0` dump, CR LF too) | one variable per NUL, as is; the answer quotes them | `test_diff_environments_read_from_env_0`, `test_a_value_of_an_env_0_dump_keeps_its_cr_lf` |
@@ -229,7 +221,10 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | paths (relative too, or holding UUID/temp ids), numbers, ids (with or without `0x`), times changing between runs; colour codes | same failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_paths_numbers_addresses_and_ids_do_not_split_a_failure`, `test_colour_codes_are_not_part_of_it`, `test_ids_without_0x_do_not_split_a_failure`, `test_an_id_in_a_message_does_not_stall_a_shrink`, `test_relative_paths_that_change_first_folder_stay_one_failure`, `test_relative_paths_that_change_between_runs_still_shrink`, `test_paths_holding_volatile_ids_collapse_to_one_path` |
 | output holding mask's `<\x00>` or `<\x01>` tag and quotes | tag intact, nothing doubled | `test_mask_keeps_stray_nul_tags_in_the_input`, `test_mask_keeps_a_stray_slot_tag_in_the_input` |
 | backslash escapes (`\z`, `\777`, `\x81\x82`, `\u00e9clair`, `\\`, `\*`, `\N{...}`) | kept intact, not masked as paths | `test_mask_keeps_backslash_escapes_and_masks_real_paths`, `test_backslash_escapes_are_not_masked_as_paths`, `test_mask_keeps_octal_consecutive_and_punctuation_escapes`, `test_octal_and_consecutive_escapes_keep_their_bug`, `test_an_escape_before_a_path_keeps_two_failures_apart` |
-| compiler/linter output (clang, gcc, mypy, rustc/cargo, javac, tsc, csc, ESLint, ghc); a driver's line (`make: ***`) | first error (coded, plain `error:`, or under its header), no place, with notes; never a count or driver line | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary`, `test_what_a_compiler_prints_under_its_error_counts`, `test_a_rustc_error_keeps_what_it_prints_under_it`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_keeps_its_error_not_its_count`, `test_a_linter_takes_the_first_error_without_its_place`, `test_a_linter_with_two_errors_keeps_the_first`, `test_compiler_first_error_counts_without_a_code`, `test_compiler_shrink_rejects_a_new_plain_error_before_the_target`, `test_a_compiler_error_with_its_message_under_its_header_is_the_first`, `test_a_drivers_line_over_the_error_is_not_the_error` |
+| compiler/linter output (clang, gcc, mypy, rustc/cargo, javac, tsc, csc, MSBuild, ESLint, ghc, Elm banners, webpack, esbuild, bun, jq, flake8, pylint); driver line (`make: ***`) | first error with detail lines (`symbol:`/`location:`, `note:`), missing symbol kept; never a count or driver line | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_compiler_output_keeps_the_real_error_instead_of_the_summary`, `test_what_a_compiler_prints_under_its_error_counts`, `test_a_rustc_error_keeps_what_it_prints_under_it`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_keeps_its_error_not_its_count`, `test_a_linter_takes_the_first_error_without_its_place`, `test_a_linter_with_two_errors_keeps_the_first`, `test_compiler_first_error_counts_without_a_code`, `test_compiler_shrink_rejects_a_new_plain_error_before_the_target`, `test_a_compiler_error_with_its_message_under_its_header_is_the_first`, `test_a_drivers_line_over_the_error_is_not_the_error`, `test_first_error_holds_for_every_error_report_shape`, `test_bun_build_first_error_bun_test_no_echoed_source_and_jq_line_number`, `test_compiler_detail_lines_and_missing_symbol_decide` |
+| saved answer name in other spellings (module stem, dotted, class stem, lower-case) or whittle's run folder in paths/test ids | mapped to the input's place; real names stay distinct; failure naming a whittle work folder refused | `test_the_inputs_saved_name_in_any_spelling_is_no_new_line_and_a_new_one_still_is`, `test_saved_module_stem_verifies_and_new_module_fails`, `test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart`, `test_test_file_with_run_folder_in_nodeids_shrinks_and_verifies`, `test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched`, `test_work_folder_failure_is_refused_before_searching` |
+| interleaved non-error logs (`INFO`/`DEBUG`/`WARN`, JUL, Go, Rust, JSON); random token with input echo, reordered set, asyncio `Task-N` | non-error logs dropped (`ERROR`/`FATAL`/`SEVERE` kept); fixed-frame random tokens, reordered sets and `Task-N` match | `test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay`, `test_interleaved_info_logs_shrink_deterministically`, `test_random_token_with_echo_and_reordered_set_both_shrink_and_verify`, `test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask`, `test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields` |
+| diff revert failing another way, or unequal replace hunk; `--max-runs` expiring in a second search | pairs similar lines, reports the revert failure, prefers a clean revert; explains budget exhaustion (never returns input as verified) | `test_unequal_diff_replace_hunk_pairs_matching_lines`, `test_diff_reports_other_revert_failure_and_prefers_clean_revert`, `test_second_search_running_out_of_budget_says_what_happened`, `test_passing_test_lines_and_tool_lock_chatter_are_no_new_lines`, `test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines`, `test_letters_only_splits_long_runs_without_retrying_every_token` |
 | test runners (unittest, pytest, node, cargo, jest, vitest, mocha, go, rspec, dotnet, JUnit/Maven/Gradle, PHPUnit) | every failing test and its failure (answers need only the first); summary, noise ignored | `test_test_runners_name_every_failing_test_and_its_failure`, `test_test_runner_shrink_keeps_the_first_failing_test_and_its_error`, `test_one_failing_test_is_the_target_and_the_others_may_go` |
 | an exception of any name or language (`NegativeBalance`, JavaScript, Java, Node, C#, PHP, Elixir); aggregates (`ExceptionGroup`, `AggregateError`); a thread's error first; Rust panics; valgrind; deep recursion | named with its message; never an indented log line (`--- x ---`) or later output; each inner error (one lost or gained differs); the thread's error too; a panic's place; memcheck's error; the recursing frame | `test_an_exception_of_any_name_keeps_its_message`, `test_an_indented_log_line_is_not_a_stack_frame`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_a_custom_exception_keeps_its_bug`, `test_a_javascript_error_keeps_its_bug`, `test_a_node_assertion_keeps_its_message`, `test_a_java_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_an_elixir_custom_exception_keeps_its_bug`, `test_every_inner_error_of_an_aggregate_counts`, `test_a_threads_error_printed_before_the_programs_own_counts`, `test_a_rust_panic_keeps_its_program_place_in_every_form`, `test_valgrinds_error_is_read_under_its_prefix`, `test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut` |
 | another message (any line, past a blank line too, not UTF-8, or exit status), innermost function, program frame line, failed test or cause (CRLF too); weak fallback | another failure; the weak fallback says what was compared | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause`, `test_every_line_of_a_message_counts`, `test_a_message_of_several_lines_keeps_its_reason`, `test_a_python_message_with_a_blank_line_keeps_its_detail`, `test_a_python_message_with_a_blank_line_keeps_its_bug`, `test_a_python_message_runs_on_past_a_blank_line_in_any_wording`, `test_a_message_over_a_blank_line_counts_in_other_languages`, `test_a_message_over_a_blank_line_keeps_its_bug_in_any_wording`, `test_output_that_is_not_utf8_keeps_its_bytes_apart`, `test_a_message_under_a_line_that_ends_in_a_colon_counts`, `test_an_exit_status_in_a_message_is_kept`, `test_an_exit_status_in_a_message_keeps_a_crash_apart`, `test_a_chained_cause_survives_windows_line_ends`, `test_a_shrink_keeps_the_cause_of_a_chained_exception`, `test_check_tells_three_causes_apart` |
@@ -290,24 +285,16 @@ $ python3 tests/real/hostile_survey.py
 
 ## Limits
 
-- Flaky failures are detected (`check`, trust step), not fixed. A 1-in-10 failure usually passes 3 trust runs: raise `--runs`.
-- Two bugs with the same exception, masked message and innermost frame (`IndexError: list index out of range` twice), or differing only in input text, are one (`--match` pins one). Messages echoing only the input's start shrink less; a Python message's margin line counts only after a colon, above indented lines or past a blank. Unquoted input echoes keep 120 characters.
-- Quoted keys up to 40 characters (missing keys: any length) stay: one changing between runs looks flaky (`--match` pins it). A 1-slash relative path without an extension (`a/b`) keeps its first word, so prose (`int/float`) stays distinct.
-- 1-minimal is not minimal: coupled changes (a rename and its import) both stay. Binary files change whole.
-- Links: to a file, copied as the file; to a folder (or junction), skipped; in a git revision, skipped with submodules.
-- First and last 64 KB per stream, plus error-looking lines between. Empty folders are not copied.
-- Files copy without permissions: run scripts by interpreter (`sh run.sh`).
-- What a run makes goes before the next run; on Windows a same-size rewrite restoring an old mtime is unseen.
-- `shrink` copies the file alone: one needing neighbours fails differently (`target:` shows it).
-- Git revisions read the current folder: run from the repository top.
-- Each indentation level is a round: a run or more per level of nesting.
-- An unshrinkable input (checksummed) costs about four runs per token; `--max-runs` caps it.
-- macOS has no subreaper: a run's process leaving its group (`setsid`, a daemon) outlives it; a `SIGKILL`ed whittle leaves its work folder.
-- `--max-runs` counts every run (`shrink` needs at least 2x `--runs`, `diff` 5x); `-j` changes how far search gets.
-- `KEY=VALUE` dumps break multiline values; use `env -0`.
-- `{}` is replaced inside every word after `--` (whittle warns when code held one).
-- A second search can double runs.
-- The line check is one-way: lost later lines pass.
+- Flaky failures are detected (`check`, trust step), not fixed. Raise `--runs` for rare flakes.
+- Two bugs sharing exception, masked message and innermost frame, or differing only in input text, are one (`--match` pins one). Unquoted input echoes keep 120 characters.
+- Quoted keys up to 40 characters (missing keys: any length) stay; one varying per run looks flaky (`--match` pins it). Slash prose (`int/float`) stays distinct.
+- 1-minimal is not minimal: coupled changes both stay. Binary files change whole.
+- Links: files copied; folder/junction links skipped; git links and submodules skipped.
+- First and last 64 KB per stream plus error lines between. Empty folders skipped; scripts run by interpreter (`sh run.sh`).
+- Run outputs are cleared between runs; on Windows same-size rewrites keeping old mtime go unseen. `shrink` stages the file alone; git revisions read the current repo root.
+- Each indent level is a round; unshrinkable inputs cost about four runs per token (`--max-runs` caps it; `shrink` needs 2x `--runs`, `diff` 5x; `-j` affects partial stops; second search can double runs).
+- macOS lacks subreaper (detached daemons outlive runs); `SIGKILL` leaves a work folder.
+- `KEY=VALUE` breaks multiline values (use `env -0`). `{}` substitutes inside words too. The line check is one-way.
 
 ## How AI tools were used
 

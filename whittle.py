@@ -19,14 +19,16 @@ modes, then the command line.
 """
 import argparse
 import array
+import codecs
 import collections
 import concurrent.futures
 import contextlib
 import difflib
+import faulthandler
 import hashlib
 import io
 import itertools
-import math
+import multiprocessing
 import os
 import pathlib
 import re
@@ -53,6 +55,8 @@ AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript 
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(\S+)', re.M)  # pytest and unittest summaries
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
+MAX_TIMEOUT = 11 * 24 * 3600  # seconds: 11 days; past about 1e22, Windows saw a passing 0.06 s run as a timeout
+MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
 #                       all over (blank lines, `},`) out of its search for anchors, which matched every pair of them:
@@ -109,6 +113,12 @@ def cut(text, size):
     return text if len(text) <= size else text[:size] + '...'
 
 
+def tail(file):
+    """The last 64 KB of a run's stdout or stderr, as text: they hold any traceback."""
+    file.seek(max(0, os.fstat(file.fileno()).st_size - 65536))
+    return file.read().decode('utf-8', 'replace')
+
+
 def kill_tree(proc):
     """Kill a run and everything it started; killing only the parent would leave e.g. `pytest -n 4` workers alive."""
     if os.name == 'nt':
@@ -123,8 +133,9 @@ class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
-    `{}` a candidate file is fed on stdin. Output goes to a temp file of which only the last 64 KB are read (a run
-    that floods the terminal cannot fill memory). Every run is kept in `runs` (list.append is atomic, so worker threads
+    `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which only the last 64 KB of
+    each are read: a run that floods the terminal cannot fill memory, nor push an error on stderr out of what is read
+    by flooding stdout after it. Every run is kept in `runs` (list.append is atomic, so worker threads
     need no lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
     killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs.
     """
@@ -136,6 +147,7 @@ class Runner:
         self.runs = []
         self.staged = {}  # per file written by stage(): (its bytes, its mtime right after writing)
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
+        self.matcher = args.match and multiprocessing.get_context('spawn').Pool(1, helper_start)  # see matches()
         self.temp = tempfile.mkdtemp(prefix='whittle-')
         self.live = bool(sys.stderr) and sys.stderr.isatty()  # a progress line only on a terminal
         self.status = ''  # what the search is doing, for the progress line
@@ -144,17 +156,19 @@ class Runner:
         self.lock = threading.Lock()
         self.told = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
+        self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
 
     def run(self, arg=None, cwd=None, env=None):
         """Run the command once; return (fingerprint, seconds)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         env = dict(env or os.environ, PYTHONDONTWRITEBYTECODE='1')  # a stale .pyc must never hide a candidate's edit
-        with tempfile.TemporaryFile() as out, open(arg if feed else os.devnull, 'rb') as stdin:
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
+                open(arg if feed else os.devnull, 'rb') as stdin:
             if self.closing:
                 raise Stop
             start = time.monotonic()
             proc = subprocess.Popen([word.replace('{}', arg or '{}') for word in self.cmd],
-                                    stdin=stdin, stdout=out, stderr=out, cwd=cwd, env=env, **NEW_GROUP)
+                                    stdin=stdin, stdout=out, stderr=err, cwd=cwd, env=env, **NEW_GROUP)
             proc.started = start  # for the notice in map()
             self.runs.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
@@ -165,13 +179,12 @@ class Runner:
             code = proc.poll()  # None: still running when the timeout came
             if code is None or os.name != 'nt':  # on Windows only a hung run: taskkill per run would be slow
                 kill_tree(proc)
-            out.seek(max(0, os.fstat(out.fileno()).st_size - 65536))  # the last 64 KB hold any traceback
-            return self.fingerprint(code, out.read().decode('utf-8', 'replace')), time.monotonic() - start
+            return self.fingerprint(code, tail(out) + '\n' + tail(err)), time.monotonic() - start
 
     def fingerprint(self, code, text):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part."""
         if self.args.match:
-            return 'output matches' if self.args.match.search(text) else 'no match'
+            return 'output matches' if self.matches(text) else 'no match'
         if code is None:
             return 'timeout'
         if code == 0:
@@ -180,6 +193,22 @@ class Runner:
             return 'failure'
         how = 'exit' if code > 0 else 'signal'  # a negative code is the signal that ended the run (POSIX)
         return f'{how} {abs(code)}: {signature(text)}'
+
+    def matches(self, text):
+        """--match searches in a helper process: a pattern that backtracks without end (`(a+)+b` on a long run of a's)
+        holds Python's lock, so in this process nothing could stop it, Ctrl-C included. After MATCH_LIMIT seconds
+        whittle says so and ends; it looks every 0.2 s whether Ctrl-C or the end of the search came first."""
+        job, start = self.matcher.apply_async(found, (self.args.match, text)), time.monotonic()
+        while True:
+            try:
+                return job.get(0.2)
+            except multiprocessing.TimeoutError:
+                if self.closing:
+                    raise Stop from None
+                if time.monotonic() - start > MATCH_LIMIT:
+                    raise SystemExit(f'whittle: --match {self.args.match.pattern!r} searched one output for over '
+                                     f'{MATCH_LIMIT} s: a pattern with a repeat inside a repeat, like (a+)+, can take '
+                                     'forever on a long line; write it without one') from None
 
     def repeat(self, attempt, candidate):
         """Run one candidate --runs times in parallel: a list of (fingerprint, seconds)."""
@@ -249,8 +278,31 @@ class Runner:
         self.closing = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.stop_all()
-        self.pool.shutdown()  # quick: every run it waits for is dead
+        self.pool.shutdown()  # quick: every run it waits for is dead, every search looks at `closing` every 0.2 s
+        if self.matcher:
+            self.matcher.terminate()  # and with it a search that would never end
         shutil.rmtree(self.temp, **{'onexc' if sys.version_info >= (3, 12) else 'onerror': writable_then_retry})
+
+
+QUIET = None  # in the helper process: where faulthandler writes (nowhere)
+
+
+def helper_start():
+    """In the helper process, once: Ctrl-C is whittle's to handle, and faulthandler gets a file to write to."""
+    global QUIET
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    QUIET = open(os.devnull, 'w')
+
+
+def found(pattern, text):
+    """In the helper process: whether a run's output holds --match's pattern. A search still going MATCH_LIMIT + 5 s
+    later ends the helper itself (faulthandler's own thread needs no Python lock), so a runaway search cannot outlive
+    a whittle that was killed before it could end it: one went on for 12 minutes, holding a test's pipes open."""
+    faulthandler.dump_traceback_later(MATCH_LIMIT + 5, exit=True, file=QUIET)
+    try:
+        return pattern.search(text) is not None
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def writable_then_retry(func, path, _):
@@ -295,9 +347,10 @@ def ddmin(units, fails, runner, on_better):
                 return None
             if runner.args.max_runs and len(runner.runs) >= runner.args.max_runs:
                 raise Stop
+            room = runner.args.jobs if not runner.args.max_runs else runner.args.max_runs - len(runner.runs)
             batch = {}
             for k, candidate in ahead:
-                if k not in cache and len(batch) < runner.args.jobs:
+                if k not in cache and len(batch) < min(room, runner.args.jobs):  # -j never runs past --max-runs
                     batch[k] = candidate
             cache.update(zip(batch, runner.map(fails, batch.values())))
 
@@ -352,6 +405,7 @@ def reduce(runner, rounds, kept, fails_on, save):
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better))
     except (Stop, KeyboardInterrupt):
+        runner.stopped = True
         runner.stop_all()
         runner.progress('')
         print('stopped early: reporting the smallest failing case found so far')
@@ -501,11 +555,14 @@ def shrink(args, runner):
     path = args.inputs[0]
     if os.path.isdir(path):
         raise SystemExit(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
+    regular(path)
     original = pathlib.Path(path).read_bytes()
     name = os.path.basename(path)
     keep_commas = bool(DANGLING.search(original))
     stem, ext = os.path.splitext(path)
     out = pathlib.Path(f'{stem}.whittled{ext}')  # crash.json -> crash.whittled.json
+    if out.is_dir() or out.exists() and not os.access(out, os.W_OK):  # found before the search, not after it
+        raise SystemExit(f'whittle: the answer goes to {out}, which is a folder or read-only; move it out of the way')
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
@@ -517,9 +574,20 @@ def shrink(args, runner):
         return runner.run(os.path.join(folder, name))
 
     def tokens(kept):
-        """The last round: every run of letters, of digits or of spaces, and every other byte, is a unit (so
-        `line_137421_BOOM_xx` can shrink to `BOOM`; as one word it could only go whole)."""
-        return each(re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', glue(kept)))
+        """Every run of letters, of digits or of spaces, and every other byte, is a unit (so `line_137421_BOOM_xx`
+        can shrink to `BOOM`; as one word it could only go whole). A run longer than 64 is cut into pieces of 64."""
+        return each(re.findall(rb'[A-Za-z]{1,64}|[0-9]{1,64}|\s+|[^A-Za-z0-9\s]', glue(kept)))
+
+    def letters(kept):
+        """The last round: a run of more than 16 letters or digits left (`aaa...BOOM...bbb`, a word the token round
+        could only keep whole) is split into its bytes, so a culprit inside it shrinks to itself. Other tokens stay
+        units. With no such run left the round has nothing to remove and runs nothing."""
+        units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', glue(kept))
+        long = [len(unit) > 16 and unit.isalnum() for unit in units]
+        if not any(long):
+            return [(units, False)]
+        return [([piece], True) for unit, split in zip(units, long)
+                for piece in ([unit[i:i + 1] for i in range(len(unit))] if split else [unit])]
 
     def fails(kept):
         return attempt(glue(kept))[0] == target
@@ -527,15 +595,37 @@ def shrink(args, runner):
     def save(kept):
         out.write_bytes(glue(kept))
 
+    def bare(kept):
+        """After the search: only the tokens whose removal leaves a dangling comma (which the tidy took away, so the
+        removal was tried as `KEEP}`), each to be tried as it is. Other removals were tried already."""
+        return [([unit], bool(DANGLING.search(b''.join(kept[max(0, i - 2):i] + kept[i + 1:i + 3]))))
+                for i, unit in enumerate(kept)]
+
+    def fails_bare(kept):
+        return attempt(b''.join(kept))[0] == target
+
+    def save_bare(kept):
+        out.write_bytes(b''.join(kept))
+
     target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
+    replaced = ' (replacing the file that was there)' if out.exists() else ''
     lines = original.splitlines(True)
-    data = glue(reduce(runner, nested(lines) + [each, tokens], lines, fails, save))
+    data = glue(reduce(runner, nested(lines) + [each, tokens, letters], lines, fails, save))
+    if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`, not `KEEP}`
+        units = re.findall(rb'[A-Za-z]+|[0-9]+|\s+|[^A-Za-z0-9\s]', data)
+        kept = reduce(runner, [bare], units, fails_bare, save_bare)
+        if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
+            kept = reduce(runner, [each], kept, fails_bare, save_bare)
+        data = b''.join(kept)
     out.write_bytes(data)
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{len(runner.runs)} runs; saved to {out}\nverified: fails as the target in {confirmed}/{args.runs} runs')
-    if not data:  # say so: an answer of nothing reads like a bug in whittle otherwise
+          f'{len(runner.runs)} runs; saved to {out}{replaced}\n'
+          + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
+             f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
+             '(`whittle check` shows how often) or depends on something outside the input'))
+    if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + slow(runner, target))
     if len(data) <= 400:
         print('---\n' + data.decode('utf-8', 'replace'))
@@ -548,6 +638,8 @@ def load(spec, name=None):
     Revisions are read with `git archive` into memory, so no checkout is touched; member names that would land
     outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else.
     """
+    if not spec:
+        raise SystemExit('whittle: the file name is empty')
     if os.path.isfile(spec):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
@@ -564,10 +656,22 @@ def load(spec, name=None):
             raise SystemExit(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
                              'a revision') from None
     if tar is None or tar.returncode:
-        raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
-    with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
+        said = (tar.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1] if tar else ''
+        raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
+                         + (f'\ngit says: {said}' if said else ''))
+    try:
+        archive = tarfile.open(fileobj=io.BytesIO(tar.stdout))
+    except tarfile.ReadError:  # an empty tree: git writes its header and then only end blocks, which tarfile refuses
+        if tar.stdout[1024:].strip(b'\0'):
+            raise SystemExit(f'whittle: git archive {spec} wrote something that is not a tar file') from None
+        return {}
+    with archive as t:
         if any(escapes(m.name) for m in t.getmembers()):
             raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
+        held = [m.name for m in t.getmembers() if '\\' in m.name] if os.name == 'nt' else []
+        if held:  # a \ in a git name is part of it on Linux; Windows would write a folder instead
+            raise SystemExit(f'whittle: {spec} holds {held[0]}, a name with \\ in it, which Windows reads as a folder; '
+                             'run whittle on Linux or WSL for it')
         return {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 
 
@@ -755,12 +859,29 @@ def describe(edit, slots, good, before=None):
     return where + show(good[old].splitlines(True)[i1:i2], '-') + show(new, '+')
 
 
+def regular(path):
+    """Refuse an input that is not a regular file before reading it: an empty name, or a device or pipe (CON on
+    Windows, /dev/stdin), whose read would wait for input forever."""
+    if not path:
+        raise SystemExit('whittle: the file name is empty')
+    if os.path.exists(path) and not os.path.isfile(path):
+        raise SystemExit(f'whittle: {path} is not a regular file (a device or a pipe); give whittle a file')
+
+
 def read_env(path):
     """KEY=VALUE lines as `env` or Windows `set` print them (blank lines, # comments and `export ` are skipped). A file
     that ends in a NUL byte is read as `env -0` and /proc/<pid>/environ write it: one variable per NUL, so a value can
     hold newlines. No environment variable can hold a NUL byte, so one anywhere else is refused. Keys are
     case-insensitive on Windows, like the environment itself (Path and PATH are one variable there)."""
-    text = pathlib.Path(path).read_text(encoding='utf-8', errors='replace')
+    if os.path.isdir(path):
+        raise SystemExit(f'whittle: {path} is a folder; diff --env compares two environment dumps (env > good.env)')
+    regular(path)
+    raw = pathlib.Path(path).read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):  # what `set > good.env` writes in PowerShell 5
+        text = raw.decode('utf-16', errors='replace')
+    else:  # a UTF-8 BOM (Notepad) is not part of the first name
+        text = raw.decode('utf-8-sig', errors='replace')
+    text = text.replace('\r\n', '\n').replace('\r', '\n')  # as read_text() reads lines
     if text.endswith('\0'):
         pairs = [entry.split('=', 1) for entry in text.split('\0') if entry[:1] not in ('', '=') and '=' in entry]
     else:
@@ -846,9 +967,13 @@ def diff(args, runner):
     print(''.join(show(e, before) for before, e in zip([None] + found, found)), end='')
     yes = sum(fp == target for fp, _ in runner.repeat(attempt, found))
     back = sum(fp == target for fp, _ in runner.repeat(attempt, [e for e in edits if e not in found]))
-    print(f'verified: GOOD + these fails as the target {yes}/{args.runs}; BAD - these fails that way {back}/{args.runs}'
-          + ('\nso reverting just these ends this failure' if not back else '\nother changes cause it too'))
-    return 0 if yes == args.runs else 1
+    ok = yes == args.runs
+    print(f'{"verified" if ok else "NOT verified"}: GOOD + these fails as the target {yes}/{args.runs}; '
+          f'BAD - these fails that way {back}/{args.runs}'
+          + (('\nso reverting just these ends this failure' if not back else '\nother changes cause it too') if ok else
+             '\nthe failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
+             'something outside GOOD and BAD'))
+    return 0 if ok else 1
 
 
 def check(args, runner):
@@ -887,8 +1012,8 @@ def parse(argv):
         p.error(f'-j must be at least 1, not {args.jobs}')
     if args.max_runs < 0:
         p.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
-    if args.timeout is not None and not (args.timeout > 0 and math.isfinite(args.timeout)):  # also nan and inf
-        p.error(f'--timeout must be a number of seconds above 0, not {args.timeout}')
+    if args.timeout is not None and not 0 < args.timeout <= MAX_TIMEOUT:  # also nan and inf
+        p.error(f'--timeout must be a number of seconds above 0 and at most {MAX_TIMEOUT:,}, not {args.timeout}')
     if args.match is not None:  # compiled here, so a bad pattern is one sentence before any run, not a traceback
         if args.any_failure:
             p.error('use --match or --any-failure, not both')

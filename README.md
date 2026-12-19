@@ -38,7 +38,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[291.7 s, exit 0]
+[318.4 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -67,62 +67,60 @@ target: exit 1: ValueError: could not convert string to float: <str> in parse_pr
 verified: fails as the target in 3/3 runs
 ---
 {"items":[{"price":""}]}
-[10.6 s, exit 0]
+[15.5 s, exit 0]
 ```
 <!-- end prices -->
 
-A test that fails only sometimes. `check` runs it and lists every way it ended, so you know before you debug:
+A test that fails only sometimes. `check` runs it and lists every way it ended (exit 1 if more than one):
 
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.11-0.18 s)
-    4x  exit 1: KeyError: 'session' in <module>  (0.16-0.24 s)
-    3x  exit 1: TimeoutError: upstream slow in <module>  (0.20-0.26 s)
+    5x  pass  (0.09-0.17 s)
+    4x  exit 1: KeyError: 'session' in <module>  (0.14-0.25 s)
+    3x  exit 1: TimeoutError: upstream slow in <module>  (0.21-0.22 s)
 [0.5 s, exit 1]
 ```
 <!-- end check -->
 
 ## Three real failures
 
-**A regression in pytest** (above). The full run, `python3 tests/real/run_15412.py`, clones pytest, runs
-`git bisect` and then whittle three times: on the whole pull request, on the commit bisect named, and on that commit
-with the check you would write for a shrinker, a grep for the error message (`--match`). The grep ends at the message
-string alone: inserted by itself that line is an `IndentationError`, and Python's traceback prints it, message and
-all. The words match; the failure is another one. Its output is in [docs/runs/pytest.txt](docs/runs/pytest.txt).
+**A regression in pytest** (above). `python3 tests/real/run_15412.py` clones pytest, runs `git bisect`, then
+whittle on the pull request, on the commit bisect named, and on that commit with a shrinker's usual check, a grep for
+the message (`--match`). The grep ends at the message string alone: an `IndentationError` whose traceback prints the
+message. Output: [docs/runs/pytest.txt](docs/runs/pytest.txt).
 
 **A crash in Python's email package**, in a nightly script that reads a mailing-list archive. The archive is
 synthetic (made-up people), with two real CPython bugs planted in it
 ([gh-159621](https://github.com/python/cpython/issues/159621),
 [gh-151857](https://github.com/python/cpython/issues/151857)). By default whittle keeps the first one. With
-`--any-failure` (any crash will do, the simplest check there is), it drifts to an empty file, which crashes the
+`--any-failure` (any crash will do), it drifts to an empty file, which crashes the
 script's own statistics instead:
 
 <!-- run mailbox -->
 ```
 $ python3 tests/fixtures/make_mailbox.py list.mbox
 
-[0.2 s, exit 0]
+[0.1 s, exit 0]
 $ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
 target: exit 1: IndexError: list index out of range in startswith_fws  (the same in 3/3 runs)
-1,163,446 bytes -> 87 bytes (0.00748 %) in 180 runs; saved to list.whittled.mbox
+1,163,446 bytes -> 87 bytes (0.00748 %) in 440 runs; saved to list.whittled.mbox
 verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[11.6 s, exit 0]
+[18.8 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
-1,163,446 bytes -> 0 bytes (0 %) in 12 runs; saved to list.whittled.mbox
+1,163,446 bytes -> 0 bytes (0 %) in 12 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[2.8 s, exit 0]
+[2.2 s, exit 0]
 ```
 <!-- end mailbox -->
 
-**A test that passes in the terminal and fails in a git hook.** It makes its own throwaway repository, as many test
-suites do. Inside a pre-commit hook git exports variables to it, and one of them points its `git add` at the outer
+**A test that passes in the terminal and fails in a git hook.** It makes its own throwaway repository. Inside a pre-commit hook git exports variables to it, and one of them points its `git add` at the outer
 commit's index. whittle runs inside the hook and compares the two environments:
 
 <!-- run hook -->
@@ -132,12 +130,12 @@ $ git commit -a  (the outer commit, in the scratch repository)
 error: invalid object 100644 ce013625030ba8dba906f756967f9e9ca394464a for 'a.txt'
 error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
-target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat in run  (BAD fails this way 3/3; GOOD: pass)
+target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (11 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp_qqgougf/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpgkdouh8n/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[4.8 s, exit 0]
+[5.2 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -146,8 +144,7 @@ so reverting just these ends this failure
 - **git bisect** names a commit. whittle names the lines inside it, and diffs files, folders and environments too.
 - **Shrink Ray** and **picire** shrink one input, given a script you write that exits 0 while the input is still
   "interesting" (Shrink Ray needs Python 3.12+, picire 3.10+, both from pip). whittle runs the failing command as it
-  is and works out "the same failure" itself, also isolates what changed between a good and a bad version, and is
-  one file that runs on Python 3.9.
+  is, works out "the same failure" itself, also diffs a good and a bad version, and is one file on Python 3.9.
 
 ## How it works
 
@@ -155,25 +152,25 @@ whittle is one algorithm, delta debugging (Zeller and Hildebrandt, "Simplifying 
 Input", 2002), with a thin layer per mode.
 
 1. **Trust the failure first.** The failing case runs `--runs` times (default 3). If it passes, or ends in more than
-   one way, whittle stops and says so instead of chasing noise. The slowest of these runs sets the timeout for the
+   one way, whittle stops and says so. The slowest of these runs sets the timeout for the
    rest (three times as long, plus a second).
 2. **Name the failure.** A run's fingerprint is how it ended (exit code, signal or timeout) plus what survives any
    change to the input: the exception, its message, the innermost function, the names of failed tests. Paths,
-   numbers, quoted values (not a plain word: a key, a name), addresses and times are masked. A candidate counts only if it fails with the *same*
-   fingerprint.
+   numbers, quoted values (not a plain word: a key, a name), addresses and times are masked. A candidate counts
+   only if it fails with the *same* fingerprint.
 3. **Search.** The units (blocks, lines, tokens, changes, variables) are split into chunks; each chunk is tried
    alone, then everything but each chunk. The first candidate that still fails the same way becomes the new set;
    when none does, the chunks get smaller. It stops when no single unit can be removed: the answer is 1-minimal.
 4. **Check the answer both ways.** For a diff, GOOD plus the answer must fail as the target, and BAD minus the
-   answer must not. If BAD minus the answer still fails, whittle says that other changes cause it too.
+   answer must not. If BAD minus the answer still fails, whittle says that other changes cause it too; if the
+   answer does not fail again, it says NOT verified.
 
-Every smaller failing case is saved the moment it is found, so Ctrl-C or `--max-runs` still leaves the best answer
-so far. A round's candidates run in parallel (`-j`), each in its own folder, but the winner is always the first in
-list order, so the answer is the same with `-j 1` and `-j 8`.
+Every smaller failing case is saved the moment it is found. A round's candidates run in parallel (`-j`), each in its
+own folder, but the winner is always the first in list order.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
-| `shrink FILE` | indentation blocks (shallow to deep), lines, tokens | the file with some units removed |
+| `shrink FILE` | indentation blocks (shallow to deep), lines, tokens, bytes of long words | the file with some units removed |
 | `diff GOOD BAD` (files, folders, git revisions) | files, hunks, indentation blocks, lines | GOOD plus some of the changes |
 | `diff --env` | variables | GOOD's environment plus some of BAD's values |
 | `check` | none | the same command, `--runs` times |
@@ -181,23 +178,23 @@ list order, so the answer is the same with `-j 1` and `-j 8`.
 ## Decisions
 
 - **One search for every mode.** Each mode only says what its units are and how to build a candidate from some of
-  them, so a fix to the search fixes every mode, and five kinds of input fit in one small file.
-- **Same failure, not the same words.** A shrinker's check is usually a grep for the error message, and on pytest
-  that drifts to a syntax error that prints the message (above). Any non-zero exit drifts further, to the easiest
-  bug in the file (the mailbox). whittle compares fingerprints: another exception, message, key, innermost function
-  or failed test is another failure.
-  On pytest the exception type alone let a `TypeError` from a broken constructor pass for the real one (pytest
-  prints no function names), so the message is part of the fingerprint.
+  them, so a fix to the search fixes every mode.
+- **Same failure, not the same words.** A grep for the error message drifts on pytest (above). Any non-zero exit
+  drifts further, to the easiest bug in the file (the mailbox). whittle compares fingerprints (step 2 above). On pytest the exception type alone let a
+  `TypeError` from a broken constructor pass for the real one (pytest prints no function names), so the message is
+  part of the fingerprint.
 - **Blocks before lines.** A block is a line, everything indented under it, and its closing bracket (a `{` alone on
-  the next line counts too), so a whole JSON object or function goes in one step and the input stays well-formed. No parser: it works on JSON, Python, YAML, C
-  or logs alike. Diffs use the same blocks, so an added `if` and its body can go together.
+  the next line counts too), so a whole JSON object or function goes in one step and the input stays well-formed.
+  No parser: it works on JSON, Python, YAML, C or logs alike. Diffs use the same blocks, so an added `if` and its
+  body can go together.
 - **A dangling comma is tidied away.** Removing the last item of a list leaves a comma before the closing bracket,
   which most formats reject. When the original file has no such comma anywhere, candidates get theirs removed; a
   file that already has them (Python tuples, CSV) is left exactly as written.
-- **No byte round.** Bytes after tokens removed nothing on the price list and cost runs, so it was cut.
+- **Bytes only inside long words.** A byte round over the whole answer removed nothing on the price list and cost
+  runs; bytes are tried only inside a run of more than 16 letters or digits.
 - **Renames are paired** (git's rule: a deleted and an added file at least 50 % alike), so the culprit lines in a
   renamed file are found as lines, not as "the whole new file".
-- **The answer has a name of its own.** It goes to `FILE.whittled.EXT` (replacing an earlier answer), not
+- **The answer has a name of its own.** It goes to `FILE.whittled.EXT` (replacing an earlier answer, and saying so), not
   `FILE.min.EXT`, which is often a real minified file next to the input.
 - **No shell.** The words after `--` run as given; `{}` becomes the candidate's path wherever it appears, inside a
   word too (as in `find -exec`); with no `{}` the candidate is fed on stdin. A git revision is read with
@@ -205,10 +202,8 @@ list order, so the answer is the same with `-j 1` and `-j 8`.
 
 ## Edge cases, and the test behind each
 
-Grouped the way judges attack. Each row names the test that checks it, and
-`tests/test_readme.py` fails if a named test does not exist, so a claim cannot outlive its test. The search itself is
-checked against answers worked out another way (brute force over every subset, a separate patcher), not against
-what whittle prints.
+Each row names the test that checks it, and `tests/test_readme.py` fails if a named test does not exist, so a claim
+cannot outlive its test.
 
 | Input | What whittle does | Test |
 |---|---|---|
@@ -216,32 +211,37 @@ what whittle prints.
 | an empty file | says it passes: nothing to find | `test_empty_input` |
 | a failure that needs none of the input | answers with the empty input, and says the failure does not depend on it | `test_empty_set_is_interesting`, `test_a_failure_that_needs_no_input_says_so` |
 | an input or a program that does not exist | one sentence, exit 1 | `test_missing_input`, `test_command_not_found` |
-| a folder given to `shrink` | one sentence: shrink takes one file | `test_shrinking_a_folder_says_to_use_diff` |
+| a device (`CON`, `/dev/null`) or an empty name as the input | one sentence; a device would be read forever | `test_a_device_or_an_empty_name_is_one_sentence` |
+| a folder given to `shrink` or `diff --env` | one sentence: shrink takes one file, `--env` two dumps | `test_shrinking_a_folder_says_to_use_diff`, `test_an_env_dump_that_is_a_folder_is_one_sentence` |
+| a git revision with no files (an empty first commit) | an empty tree | `test_an_empty_revision_is_an_empty_tree` |
 | an input that does not fail | refuses: nothing to find | `test_input_that_does_not_fail` |
 | **Malformed** | | |
 | raw bytes, invalid UTF-8 | kept byte-exact in the answer | `test_raw_bytes_survive_byte_exact` |
 | CRLF line endings, no final newline | kept byte-exact | `test_crlf_and_no_final_newline_are_kept_byte_exact` |
-| JSON that a removal leaves with a dangling comma | the comma goes, unless the file has such commas itself | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept` |
+| JSON that a removal leaves with a dangling comma | the comma goes, unless the file has such commas itself; a removal that fails only with its comma is tried with it | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept`, `test_a_removal_that_fails_only_with_its_comma` |
 | an environment dump with a NUL byte in a value | one sentence: no variable can hold one | `test_a_nul_byte_in_an_env_dump_is_one_sentence` |
+| an environment dump in UTF-16 (`set > good.env` in PowerShell 5) or with a BOM | read as such | `test_env_dumps_in_utf16_or_with_a_bom` |
 | values that span lines (a dump from `env -0`) | read one variable per NUL; the answer quotes them | `test_diff_environments_read_from_env_0` |
 | a file in GOOD that is a folder in BAD, or the other way | both changes named; a tree that would need both never runs | `test_a_file_that_becomes_a_folder_and_back` |
 | names that differ only in case (`notes.txt`, `NOTES.txt`) | where names ignore case (Windows, macOS), never both in one run; a revision holding both is refused there | `test_names_that_differ_only_in_case`, `test_a_revision_holding_two_names_that_differ_only_in_case` |
-| a git revision with paths holding `..`, `/`, `\` or a drive | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused` |
+| a git revision with paths holding `..`, `/`, `\` or a drive | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows` |
 | a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
-| a git revision where git is not installed | one sentence that says so | `test_a_revision_with_no_git_installed_is_one_sentence` |
+| a git revision where git is not installed, or that git cannot read | one sentence, with what git said | `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why` |
 | a bad or empty `--match` pattern | one sentence before any run | `test_bad_match_patterns_are_one_sentence` |
+| a `--match` pattern that backtracks without end (`(a+)+b`) | one sentence after 10 s; Ctrl-C works meanwhile; a killed whittle leaves no search behind | `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind` |
+| a folder or a read-only file where the answer goes | one sentence before the search | `test_an_answer_path_in_the_way_stops_before_the_search` |
 | a `--timeout` too short for the program to start | `shrink`'s empty answer, or `diff`'s refusal, says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so`, `test_a_timeout_too_short_for_a_diff_says_to_raise_it` |
-| wrong inputs, no `--`, an option set to 0, a negative, `nan` or `inf` | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
+| wrong inputs, no `--`, an option set to 0, a negative, `nan`, `inf` or a `--timeout` past 11 days | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
 | **Huge** | | |
-| a 20 MB file, the culprit inside one long word | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself` |
-| a command that prints megabytes | reads only the last 64 KB | `test_output_flood_reads_only_the_tail` |
+| a 20 MB file, the culprit inside one long word (of letters only too: 1 MB) | shrinks to the culprit alone | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself`, `test_a_culprit_inside_one_long_word_of_letters`, `test_a_word_of_a_megabyte_is_cut_into_pieces_first` |
+| a command that prints megabytes | reads the last 64 KB of stdout and of stderr, so a flood on one cannot hide an error on the other | `test_output_flood_reads_only_the_tail`, `test_an_error_on_stderr_survives_a_flood_on_stdout` |
 | an input nothing can be removed from | kept whole (100 %); the search's memory stays flat | `test_nothing_to_remove_reads_100_percent`, `test_search_stays_small_when_nothing_can_go` |
 | a tree of many files | fewer runs at a time, as each needs its own copy | `test_a_large_tree_gets_fewer_parallel_runs` |
-| a folder of hundreds of files moved (`src/` to `lib/`) | paired before the first run in seconds, not minutes: an unchanged file by its bytes, an edited one by the lines it shares (git's 50 % rule) | `test_a_folder_rename_pairs_quickly` |
+| a folder of hundreds of files moved (`src/` to `lib/`) | paired in seconds: an unchanged file by its bytes, an edited one by the lines it shares (git's 50 % rule) | `test_a_folder_rename_pairs_quickly` |
 | two long files with a few changes (tens of thousands of lines of JSON) | diffed in a moment: past a few thousand lines, lines that recur all over (`},`) are not tried as anchors | `test_a_long_file_diffs_quickly` |
 | a long search | one progress line on a terminal, nothing in a log or a pipe | `test_a_terminal_gets_one_line_that_is_cleared_at_the_end`, `test_a_log_or_a_pipe_gets_nothing` |
 | **Ambiguous** | | |
-| a flaky failure | refuses; `check` lists every outcome | `test_flaky_input_is_refused`, `test_check_lists_every_outcome` |
+| a flaky failure | refuses; `check` lists every outcome; an answer that does not fail again is NOT verified (exit 1) | `test_flaky_input_is_refused`, `test_check_lists_every_outcome`, `test_an_answer_that_does_not_fail_again_is_not_verified` |
 | GOOD equal to BAD, or GOOD failing the same way | refuses: the difference is not the cause | `test_good_equal_to_bad`, `test_good_fails_too` |
 | two bugs in one input | keeps the one it was given (`--any-failure` drifts to the easier one) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug` |
 | one exception for two keys (`KeyError: 'name'`, `'price'`) | two failures: a quoted plain word stays in the fingerprint | `test_a_different_key_is_a_different_failure` |
@@ -256,7 +256,7 @@ what whittle prints.
 | **Hostile commands** | | |
 | a command that hangs | the timeout ends it and its whole process tree | `test_timeout_is_a_failure_and_kills_the_whole_tree` |
 | a command that hangs, and no `--timeout` | after 10 s, one line: whittle is waiting, and `--timeout` makes the hang the failure | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_short_runs_one_after_another_are_no_hang`, `test_a_run_under_a_timeout_says_nothing` |
-| Ctrl-C while a run hangs | stops at once, on Windows too (it never waits in one long call): exit 130, every run killed, the work folders gone | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them` |
+| Ctrl-C while a run hangs | stops at once, on Windows too: exit 130, every run killed, the work folders gone | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them` |
 | a child left running in the background | killed after each run (Linux, macOS; Windows: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed` |
 | a run that deletes or rewrites its own files | the next run sees GOOD's files again (a changed time or size shows it) | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size` |
 | a run that leaves read-only files (a git repository), or makes GOOD's files read-only | the next run still gets GOOD's files; the work folders still go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search` |
@@ -268,15 +268,12 @@ what whittle prints.
 | `-j 1` and `-j 8` | the same answer | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
 | any subset of a diff's changes | the same files a separate patcher builds | `test_any_subset_of_edits_matches_a_reference_patch` |
 | blocks at every indentation level | lose no byte | `test_blocks_lose_no_byte_at_any_level` |
-| `--max-runs`, or Ctrl-C in the middle of a round | stops and keeps the best answer so far | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far` |
+| `--max-runs`, or Ctrl-C in the middle of a round | stops and keeps the best answer so far; never more runs than allowed, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs` |
 
 Bad input ends in one sentence (or the usage), never a traceback:
 
 <!-- run bad -->
 ```
-$ python3 whittle.py shrink missing.json -- python3 tests/fixtures/price.py {}
-whittle: No such file or directory: missing.json
-[0.2 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
 [0.4 s, exit 1]
@@ -284,21 +281,15 @@ $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
 [0.4 s, exit 1]
-$ python3 whittle.py diff tests/fixtures/prices.json tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
-target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (BAD fails this way 3/3; GOOD: exit 1: ValueError: could not convert string to float: <str> in parse_price)
-whittle: GOOD fails the same way too, so the difference is not what causes it
-[0.5 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
-[0.2 s, exit 1]
-$ python3 whittle.py check -- no-such-program
-whittle: The system cannot find the file specified: no-such-program
+git says: fatal: not a valid object name: v0.1
 [0.3 s, exit 1]
 ```
 <!-- end bad -->
 
 **Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle (empty,
-malformed, huge, ambiguous, odd options, commands and paths), each in a fresh temp folder, and prints one verdict per
+malformed, huge, ambiguous, odd options, commands and paths) and prints one verdict per
 case: SURVIVED, CRASHED, HUNG or WRONG. It is our own list, so it cannot stand in for yours. Its last run, in full
 in [docs/runs/survey.txt](docs/runs/survey.txt):
 
@@ -306,13 +297,13 @@ in [docs/runs/survey.txt](docs/runs/survey.txt):
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[241.8 s, exit 0]
+[298.2 s, exit 0]
 ```
 <!-- end survey -->
 
 ## Limits
 
-- It needs a command that shows the failure, and runs it many times: a slow test makes a slow answer.
+- It runs the failing command many times: a slow test makes a slow answer.
 - A flaky failure is detected (`check`, the trust step), not fixed; `--match` pins one outcome. A failure that
   comes 1 time in 10 passes 3 trust runs most of the time: raise `--runs` for those.
 - Two bugs with the same exception, masked message and innermost function (`IndexError: list index out of range`
@@ -322,23 +313,24 @@ $ python3 tests/real/hostile_survey.py
 - 1-minimal is not minimal: when two changes can only be removed together (a rename and the import that follows
   it), both stay in the answer.
 - Tree diffs edit text files line by line; binary files change only as a whole.
-- A git revision holding two names that differ only in case (`README`, `readme`) is refused on Windows and macOS,
-  which cannot keep them apart; run whittle on Linux or WSL for it.
-- Trees are copied file by file. In a folder a link to a file becomes a copy of it and a link to a folder is
-  skipped; in a git revision every link is skipped. Empty folders are not copied (git keeps none either).
-- Files are copied as bytes, without their permissions. On Linux and macOS a script the command runs directly
-  (`./run.sh`) is not executable in the copies; run it through its interpreter (`sh run.sh`).
+- In a folder a link to a file is copied as the file and a link to a folder is skipped; a git revision's links are
+  skipped. Empty folders are not copied (git keeps none either).
+- Files are copied without their permissions: on Linux and macOS run a script through its interpreter (`sh run.sh`,
+  not `./run.sh`).
 - Files a run *creates* stay for the next run in the same folder (files it changes are written again).
-- `shrink` copies the file alone into a temp folder. A file that needs its neighbours (a script importing a module
-  next to it) fails differently there; the `target:` line shows that before the search starts.
+- `shrink` copies the file alone into a temp folder, so a file that needs its neighbours (a module it imports) fails
+  differently there; the `target:` line shows that before the search starts.
 - A git revision is read as the folder whittle runs in: run it from the repository's top to diff all of it.
+- Each indentation level is a round, so a file nested hundreds of levels deep costs a run or more per level.
 - An input that will not shrink at all (a long minified line, a file with a checksum) costs about four runs per
   token in the last round; `--max-runs` caps it.
-- On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs; on Linux and
-  macOS the whole process group of every run is killed when it ends.
+- On Windows a process a run leaves in the background (`start /b`) is killed only if the run hangs, and a work
+  folder it holds open stays.
+- Under `--max-runs`, `-j` can change how far the search gets: a round's parallel runs count even when an earlier
+  one already won.
 - A tree of tens of thousands of files is slow on Windows, where antivirus scans every file whittle copies.
-- In a dump with one `KEY=VALUE` per line, a value that spans lines keeps only its first line (and a later line
-  holding `=` reads as a variable of its own). Dump such an environment with `env -0`.
+- In a `KEY=VALUE` dump a value that spans lines breaks at the newline (a later line with `=` reads as a variable);
+  dump such an environment with `env -0`.
 - `{}` is replaced inside every word after `--`, so a `python3 -c` script that has a `{}` of its own (an empty dict)
   breaks; put such a script in a file.
 
@@ -348,7 +340,7 @@ TODO before submission: written by the team at the code walk-through (rule R7).
 
 ## Tests
 
-The suite runs with the standard library only. The real-world scripts in `tests/real/` need git and network.
+The real-world scripts in `tests/real/` need git and network.
 The files in `tests/fixtures/` are the small broken programs the examples run against, not tests.
 Every output in this README is regenerated from the current code by `python3 tests/real/readme_runs.py`, which
 also fails if a number in the text was not printed by one of those runs.
@@ -358,7 +350,7 @@ also fails if a number in the text was not printed by one of those runs.
 $ python3 -m unittest discover -s tests
 ...
 
-FAILED (failures=1, skipped=1)
-[153.9 s, exit 1]
+OK (skipped=1)
+[178.4 s, exit 0]
 ```
 <!-- end tests -->

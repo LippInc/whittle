@@ -5,6 +5,7 @@ The git tests skip themselves when git is not installed.
 """
 import contextlib
 import json
+import re
 import os
 import shlex
 import shutil
@@ -72,6 +73,9 @@ def alive(pid):
     except OSError:
         return False
     return True
+
+
+SEEN = "import os, sys\ndata = open(sys.argv[1], 'rb').read()\nseen = open(sys.argv[2]).read().split().count(data.hex()) if os.path.exists(sys.argv[2]) else 0\nopen(sys.argv[2], 'a').write(data.hex() + '\\n')\nif b'BAD' in data and seen < 3:\n    raise ValueError('bad')\n"  # fails only the first 3 times its exact input runs
 
 
 class CliTest(unittest.TestCase):
@@ -168,9 +172,86 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), b'BOOM')
 
+    def test_a_culprit_inside_one_long_word_of_letters(self):
+        # held-out attack: letters only, so the token round saw one 10,004-byte word and kept it whole (100 %)
+        path = self.write('w.txt', 'a' * 5000 + 'BOOM' + 'b' * 5000)
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'w.whittled.txt')), b'BOOM')
+
+    def test_a_word_of_a_megabyte_is_cut_into_pieces_first(self):
+        # split byte by byte at once it took 120 runs and 21 s; pieces of 64 first, 55 runs and 4 s (-j 4)
+        path = self.write('m.txt', 'a' * 500_000 + 'BOOM' + 'b' * 500_000)
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'm.whittled.txt')), b'BOOM')
+        self.assertLess(int(re.search(r'in (\d+) runs', out).group(1)), 80, out)
+
+    def test_a_culprit_between_underscores(self):
+        lines = [f'line_{i:06d}_{"BOOM" if i == 77 else "ok"}_end\n' for i in range(200)]  # no run longer than 16
+        code, out = whittle('shrink', self.write('u.txt', ''.join(lines)), '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'u.whittled.txt')), b'BOOM')
+
+    def test_an_error_on_stderr_survives_a_flood_on_stdout(self):
+        # held-out attack: the error came first on stderr, then 72 KB of log on stdout; one merged 64 KB tail lost
+        # the error, and the shrink drifted to the easier bug (an empty file) with "verified"
+        script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
+                                       'if "HEADER" not in d: sys.stderr.write("ValueError: missing header\\n")\n'
+                                       'elif "BOOM" in d: sys.stderr.write("RuntimeError: real crash\\n")\n'
+                                       'else: sys.exit(0)\nsys.stderr.flush()\nprint("LOG_LINE\\n" * 9000)\nsys.exit(1)\n')
+        code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: RuntimeError: real crash', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
+
+    def test_an_earlier_answer_is_replaced_and_said(self):
+        path = self.write('data.json', '{"a": 1, "b": "BOOM"}')
+        earlier = self.write('data.whittled.json', 'an earlier answer')
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertIn('whittled.json (replacing the file that was there)', out)
+        self.assertEqual(read(earlier), b'BOOM')
+        code, out = whittle('shrink', self.write('fresh.json', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertNotIn('replacing', out)
+
+    def test_an_answer_that_does_not_fail_again_is_not_verified(self):
+        # held-out attack: it printed "verified: fails as the target in 0/3 runs". Here BAD fails only the first 3
+        # times its exact bytes run: the trust runs; the check of the answer runs them again and passes
+        script, log = self.write('seen.py', SEEN), os.path.join(self.dir, 'seen.log')
+        code, out = whittle('shrink', self.write('in.txt', 'BAD'), '-j', '1', '--', PY, script, '{}', log)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: the answer fails as the target in 0/3 runs', out)
+        self.assertNotIn('\nverified', out)
+        good, bad = self.write('g.txt', 'a\nok\nb\n'), self.write('b.txt', 'a\nBAD\nb\n')
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', os.path.join(self.dir, 'seen2.log'))
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
+        self.assertNotIn('so reverting just these ends this failure', out)
+
+    def test_a_removal_that_fails_only_with_its_comma(self):
+        # held-out attack: the tidy took the comma DROP's removal left before `}`, so `KEEP,}` was never tried and
+        # the answer kept DROP; the removals the tidy changed are now tried as they are too
+        script = self.write('c.py', "import sys\nd = open(sys.argv[1]).read()\n"
+                                    "if 'KEEP,' in d and '}' in d: raise ValueError('needs comma')\n")
+        path = self.write('need_comma.txt', 'header\nKEEP,\nDROP\n}\nfooter\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'need_comma.whittled.txt')), b'KEEP,}')
+        code, out = whittle('shrink', path, '--max-runs', '20', '--', PY, script, '{}')
+        self.assertEqual(out.count('stopped early'), 1, out)  # a stopped search starts no second pass
+
     def test_nothing_to_remove_reads_100_percent(self):
         code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
+
+    def test_a_long_answer_is_saved_not_printed(self):
+        lines = ''.join(f'line {i}\n' for i in range(100)) + 'BOOM\n'  # --max-runs 1 stops before anything goes
+        code, out = whittle('shrink', self.write('big.txt', lines), '--max-runs', '1', '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'big.whittled.txt')), lines.encode())
+        self.assertNotIn('---', out)  # an answer over 400 bytes is in the file, not on the screen
+        self.assertNotIn('line 99', out)
 
     def test_raw_bytes_survive_byte_exact(self):
         filler = b''.join(b'line %d \xe9t\xe9\r\n' % i for i in range(30))  # Latin-1: invalid UTF-8 on purpose
@@ -224,6 +305,39 @@ class ShrinkTest(CliTest):
 class DiffTest(CliTest):
     def config(self, key7, key20=20):
         return ''.join(f'key{i} = {key7 if i == 7 else key20 if i == 20 else i}\n' for i in range(30))
+
+    def test_an_empty_revision_is_an_empty_tree(self):
+        # held-out attack: git writes only a header for an empty tree, and tarfile's error came out as a traceback
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(repo)
+
+        def git(*args):
+            subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *args], check=True,
+                           capture_output=True)
+        git('init', '-q')
+        git('commit', '-q', '--allow-empty', '-m', 'nothing yet')
+        self.write('repo/app.py', 'raise RuntimeError("boom")\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'app')
+        code, out = whittle('diff', 'HEAD~1', 'HEAD', '--', PY, 'app.py', cwd=repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn('app.py: added', out)
+        self.assertCleanExit(out)
+
+    def test_a_revision_git_cannot_read_says_why(self):
+        code, out = whittle('diff', 'v0.1', 'v0.2', '--', PY, '-c', 'pass', cwd=self.dir)  # not a repository
+        self.assertEqual(code, 1, out)
+        self.assertIn('v0.1 is not a file, a directory or a git revision of the repository here\ngit says: ', out)
+        self.assertCleanExit(out)
+
+    def test_an_env_dump_that_is_a_folder_is_one_sentence(self):
+        os.mkdir(os.path.join(self.dir, 'adir'))
+        code, out = whittle('diff', '--env', os.path.join(self.dir, 'adir'), self.write('bad.env', 'A=1\n'), '--', PY,
+                            '-c', 'pass')
+        self.assertEqual(code, 1, out)
+        self.assertIn('adir is a folder; diff --env compares two environment dumps', out)
 
     def test_diff_two_files_finds_the_one_line(self):
         good, bad = self.write('good.toml', self.config(7)), self.write('bad.toml', self.config(-7, key20=200))
@@ -549,6 +663,34 @@ class HostileTest(CliTest):
         self.assertIn('an empty input fails the same way', out)
         self.assertIn('raise --timeout', out)
 
+    def test_a_device_or_an_empty_name_is_one_sentence(self):
+        # a device (CON or NUL on Windows, /dev/null elsewhere) would be read forever (CON hung): refused before a run
+        for argv, said in ((['shrink', os.devnull], 'is not a regular file'), (['shrink', ''], 'the file name is empty'),
+                           (['diff', '--env', os.devnull, self.write('b.env', 'A=1\n')], 'is not a regular file'),
+                           (['diff', '', self.write('b.txt', 'x\n')], 'the file name is empty')):
+            code, out = whittle(*argv, '--', PY, '-c', 'pass')
+            self.assertEqual(code, 1, (argv, out))
+            self.assertIn(said, out)
+            self.assertCleanExit(out)
+
+    def test_an_answer_path_in_the_way_stops_before_the_search(self):
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        answer = os.path.join(self.dir, 'in.whittled.txt')
+        os.mkdir(answer)  # a folder where the answer goes: said before any run, not after the whole search
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 1, out)
+        self.assertIn('which is a folder or read-only', out)
+        self.assertNotIn('target:', out)
+        os.rmdir(answer)
+        self.write('in.whittled.txt', 'old answer\n')
+        os.chmod(answer, stat.S_IREAD)
+        self.addCleanup(os.chmod, answer, stat.S_IWRITE | stat.S_IREAD)
+        if os.access(answer, os.W_OK):
+            self.skipTest('running as root: a read-only file is still writable')
+        code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 1, out)
+        self.assertIn('which is a folder or read-only', out)
+
     def test_shrinking_a_folder_says_to_use_diff(self):
         os.makedirs(os.path.join(self.dir, 'adir'))
         code, out = whittle('shrink', os.path.join(self.dir, 'adir'), '--', PY, '-c', 'pass')
@@ -618,11 +760,35 @@ class HostileTest(CliTest):
     def test_a_bad_number_names_its_option(self):
         for argv, said in ((['--runs', '0'], '--runs must be at least 1'), (['-j', '-2'], '-j must be at least 1'),
                            (['--max-runs', '-1'], '--max-runs must be 0'), (['--timeout', 'nan'], '--timeout must be'),
-                           (['--timeout', 'inf'], '--timeout must be'), (['--timeout', '0'], '--timeout must be')):
+                           (['--timeout', 'inf'], '--timeout must be'), (['--timeout', '0'], '--timeout must be'),
+                           (['--timeout', '1e24'], 'at most 950,400'), (['--timeout', '950401'], 'at most 950,400')):
             code, out = whittle('check', *argv, '--', PY, '-c', 'pass')
             self.assertEqual(code, 2, out)
             self.assertIn(said, out)
             self.assertCleanExit(out)
+
+    def test_a_runaway_match_pattern_is_one_sentence(self):
+        # (a+)+b on 40,000 a's backtracks for ages inside Python's regex engine: it used to hang whittle for good
+        start = time.monotonic()
+        done = subprocess.run([PY, WHITTLE, 'check', '--runs', '1', '--match', '(a+)+b', '--', PY, '-c',
+                               "print('a' * 40000)"], capture_output=True, timeout=120)
+        out = (done.stdout + done.stderr).decode('utf-8', 'replace')
+        self.assertEqual(done.returncode, 1, out)
+        self.assertIn("--match '(a+)+b' searched one output for over 10 s", out)
+        self.assertLess(time.monotonic() - start, 60)
+        self.assertCleanExit(out)
+
+    def test_a_killed_whittle_leaves_no_search_behind(self):
+        # whittle killed hard (no Ctrl-C, no clean-up) during a runaway --match: the helper process ends itself within
+        # MATCH_LIMIT + 5 s of the search's start. Before, it ran on (12 minutes once, holding a test's pipes open).
+        # (a+)+b on 30 a's takes about a minute here, so even a helper without that limit ends on its own.
+        proc = subprocess.Popen([PY, WHITTLE, 'check', '--runs', '1', '--match', '(a+)+b', '--', PY, '-c',
+                                 "print('a' * 30)"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(4)
+        proc.kill()
+        start = time.monotonic()
+        proc.communicate(timeout=40)  # the pipe closes once every process holding it has ended
+        self.assertLess(time.monotonic() - start, 25)
 
     def test_bad_match_patterns_are_one_sentence(self):
         for pattern, said in (('[', 'is not a valid regular expression'), ('', 'needs a pattern')):

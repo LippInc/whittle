@@ -133,6 +133,23 @@ class DdminTest(unittest.TestCase):
         with self.assertRaises(whittle.Stop):
             search(list(range(64)), lambda s: {3, 60} <= s, jobs=1, max_runs=5)
 
+    def test_max_runs_is_never_passed_with_parallel_jobs(self):
+        # a round's batch is cut to the runs left, so -j 8 cannot start 8 when 5 are allowed (it did: 6 for a cap of 4)
+        for jobs in (1, 4, 8):
+            for cap in (1, 5, 13):
+                runner = fake_runner(jobs, cap)
+
+                def fails(candidate, runner=runner):
+                    runner.runs.append(candidate)
+                    return {3, 60} <= set(candidate)
+                with self.subTest(jobs=jobs, cap=cap):
+                    with self.assertRaises(whittle.Stop):
+                        try:
+                            whittle.ddmin(range(64), fails, runner, lambda _: None)
+                        finally:
+                            runner.pool.shutdown()
+                    self.assertLessEqual(len(runner.runs), cap)
+
     def test_an_interrupt_keeps_the_best_answer_so_far(self):
         # Ctrl-C arrives as KeyboardInterrupt in the middle of a round (here: raised by the sixth run). The runs still
         # alive are killed, and the answer is the smallest failing case found so far, already saved when found.
@@ -431,6 +448,31 @@ class InputTest(unittest.TestCase):
                     whittle.load('v1.0')
             self.assertIn('paths outside its own tree', str(refused.exception))
 
+    def test_env_dumps_in_utf16_or_with_a_bom(self):
+        # held-out attack: `set > good.env` in PowerShell 5 writes UTF-16 with a BOM, Notepad UTF-8 with one; read as
+        # plain UTF-8 the first name was lost, and the diff found nothing
+        key = (lambda k: k.upper()) if os.name == 'nt' else (lambda k: k)
+        for encoding, bom in (('utf-16-le', '\ufeff'), ('utf-16-be', '\ufeff'), ('utf-8', '\ufeff'), ('utf-8', '')):
+            with tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, 'x.env')
+                with open(path, 'wb') as f:
+                    f.write((bom + 'TRIGGER=1\r\nOTHER=a b\r\n').encode(encoding))
+                self.assertEqual(whittle.read_env(path), {key('TRIGGER'): '1', key('OTHER'): 'a b'}, encoding + bom)
+
+    @unittest.skipUnless(os.name == 'nt', 'a \\ in a git name is part of the name on Linux and macOS')
+    def test_a_name_with_a_backslash_is_refused_on_windows(self):
+        # held-out attack: git (core.protectNTFS off) archived sub\\evil.txt, and Windows wrote it as sub/evil.txt
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w') as tar:
+            member = tarfile.TarInfo('sub\\evil.txt')
+            member.size = 3
+            tar.addfile(member, io.BytesIO(b'bad'))
+        archive = subprocess.CompletedProcess([], 0, stdout=data.getvalue(), stderr=b'')
+        with mock.patch.object(whittle.subprocess, 'run', return_value=archive):
+            with self.assertRaises(SystemExit) as refused:
+                whittle.load('v1.0')
+        self.assertIn('a name with \\ in it, which Windows reads as a folder', str(refused.exception))
+
     def test_revision_with_ordinary_paths_loads(self):
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode='w') as tar:
@@ -576,6 +618,24 @@ class WaitTest(unittest.TestCase):
             time.sleep(0.5)
             self.assertEqual([pid for pid in children if alive(pid)], [])
             self.assertEqual(os.listdir(work), [])
+
+    def test_ctrl_c_stops_a_runaway_match_pattern(self):
+        # the search runs in a helper process, so Ctrl-C still reaches whittle while (a+)+b backtracks; in-process
+        # the regex engine held Python's lock and nothing ran until it ended. A child process runs it, so a whittle
+        # that hangs fails this test after 60 s instead of hanging the suite.
+        script = ('import sys, threading, time, _thread\n'
+                  f'sys.path.insert(0, {os.path.dirname(os.path.dirname(os.path.abspath(__file__)))!r})\n'
+                  'import whittle\n'
+                  'threading.Timer(3, _thread.interrupt_main).start()\n'
+                  'start = time.monotonic()\n'
+                  "code = whittle.main(['check', '--runs', '1', '--match', '(a+)+b', '--', sys.executable, '-c',"
+                  " \"print('a' * 40000)\"])\n"
+                  "print('exit', code, 'after', time.monotonic() - start, flush=True)\n")
+        done = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=60)
+        said = re.search(r'exit (\d+) after ([\d.]+)', done.stdout)
+        self.assertTrue(said, done.stdout + done.stderr)
+        self.assertEqual(said[1], '130')
+        self.assertLess(float(said[2]), 8)  # MATCH_LIMIT is 10 s: this is Ctrl-C, not the limit
 
     def test_no_run_starts_once_whittle_is_closing(self):
         runner = self.runner()

@@ -609,13 +609,13 @@ DRIFTS = ("import os, sys\ndata = open(sys.argv[1], 'rb').read()\nlog = sys.argv
 
 
 COLUMNS = ("import secrets, sys\nlines = open(sys.argv[1]).read().split()\n"
-           "meta = dict(line.split('=', 1) for line in lines if '=' in line)\nmeta['currency']\n"
-           "raise KeyError(f'the header row has no qty column (request {secrets.token_urlsafe(30)})')\n")
-#   two bugs: no currency line (`KeyError: 'currency'`), else a long message with a random part, which no two runs share
+           "meta = dict(line.split('=', 1) for line in lines if '=' in line)\n"
+           "raise KeyError('currency' if 'currency' not in meta else f'the header row has no qty column (request {secrets.token_urlsafe(30)})')\n")
+#   two bugs on one line: no currency (`KeyError: 'currency'`), else a long message with a random part no two runs share
 ORDER = ("import os, sys\ndata = open(sys.argv[1], 'rb').read()\nlog = sys.argv[2]\n"
          "seen = open(log).read().split().count(data.hex()) if os.path.exists(log) else 0\n"
-         "open(log, 'a').write(data.hex() + '\\n')\nif b'currency=' not in data:\n    raise KeyError('currency')\n"
-         "raise KeyError(('one' if seen < 3 else 'another') + ' order of the columns the header row lacks')\n")
+         "open(log, 'a').write(data.hex() + '\\n')\n"
+         "raise KeyError('currency' if b'currency=' not in data else ('one' if seen < 3 else 'another') + ' order of the columns the header row lacks')\n")
 #   the same two bugs; the long message is the same for the first 3 runs of an input, then another
 
 
@@ -781,8 +781,8 @@ class FormatShrinkTest(CliTest):
         code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))
         self.assertEqual(code, 0, out)
         self.assertIn("0 bytes fail as the target by its fingerprint, but with another whole error:\n"
-                      f"  original: exit 1: KeyError: 'beta_{'k' * 40}' in <module>\n"
-                      f"  answer:   exit 1: KeyError: 'alpha_{'k' * 40}' in <module>\n"  # as printed (masked, it read <in>)
+                      f"  original: exit 1: ValueError: bad entry 'beta_{'k' * 40}' in <module> (keys.py:8)\n"
+                      f"  answer:   exit 1: ValueError: bad entry 'alpha_{'k' * 40}' in <module> (keys.py:8)\n"  # as printed (masked, it read <in>)
                       'so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertNotIn('an empty input fails the same way', out)
@@ -850,6 +850,202 @@ class FormatShrinkTest(CliTest):
         self.assertIn("NOT verified: the answer fails as the target by its fingerprint in 2/2 runs, but with another whole "
                       "error:\n  original: exit 1: ValueError: 'first of the runs", out)
         self.assertNotIn('\nverified', out)
+
+
+class Round4CliTest(CliTest):
+    """End-to-end CLI tests for all 6 Round 4 classes."""
+
+    def test_test_runner_shrink_keeps_every_failing_test_and_its_error(self):
+        # 1. unittest multi-test (t09 class): removing "items" changes test_row_1 from ValueError to KeyError
+        rows = [{'items': [1], 'expect': 1}, {'items': ['abc'], 'expect': 0}, {'items': [5], 'expect': 1}]
+        path = self.write('rows.json', json.dumps(rows))
+        ut = self.write('test_ut.py',
+                        'import json, sys, unittest\n'
+                        'ROWS = json.load(open(sys.argv.pop(1)))\n'
+                        'class T(unittest.TestCase): pass\n'
+                        'for i, r in enumerate(ROWS):\n'
+                        '    def make(row):\n'
+                        '        def t(self): self.assertEqual(sum(int(x) for x in row["items"]), row["expect"])\n'
+                        '        return t\n'
+                        '    setattr(T, f"test_row_{i}", make(r))\n'
+                        'unittest.main()\n')
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--max-runs', '25', '--', PY, ut, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('(failures=', out)
+        ans = os.path.join(self.dir, 'rows.whittled.json')
+        run_ans = subprocess.run([PY, ut, ans], capture_output=True, text=True)
+        self.assertIn('ValueError:', run_ans.stderr, out + '\n' + run_ans.stderr)
+        self.assertNotIn('KeyError:', run_ans.stderr, out + '\n' + run_ans.stderr)
+        self.assertIn('AssertionError:', run_ans.stderr, out + '\n' + run_ans.stderr)
+
+        # 2. cargo test-like output with random thread ID + summary line (t19 class)
+        cargo_sim = self.write('cargo_sim.py',
+                               'import random, sys\ntid = random.randint(10000, 99999)\n'
+                               'lines = [l for l in open(sys.argv[1]).read().splitlines() if l.strip()]\n'
+                               'for i, l in enumerate(lines):\n'
+                               '    if ";" not in l:\n'
+                               '        print(f"---- tests::all_cases stdout ----\\n\\nthread \'tests::all_cases\' ({tid}) panicked at src/lib.rs:17:44:\\ncalled `Option::unwrap()` on a `None` value\\n\\nfailures:\\n    tests::all_cases\\nerror: test failed, to rerun pass `--lib`")\n'
+                               '        sys.exit(101)\n'
+                               '    a, b = l.split(";", 1)\n'
+                               '    if a.strip() != b.strip():\n'
+                               '        print(f"---- tests::all_cases stdout ----\\n\\nthread \'tests::all_cases\' ({tid}) panicked at src/lib.rs:18:13:\\nassertion `left == right` failed: case {i}\\n  left: 9\\n right: 1\\n\\nfailures:\\n    tests::all_cases\\nerror: test failed, to rerun pass `--lib`")\n'
+                               '        sys.exit(101)\n')
+        c_in = self.write('cases.txt', '1;1\n9;1\n')
+        code, out = whittle('shrink', c_in, '-j', '4', '--runs', '2', '--', PY, cargo_sim, '{}')
+        self.assertEqual(code, 0, out)
+        ans_c = read(os.path.join(self.dir, 'cases.whittled.txt')).decode()
+        self.assertIn(';', ans_c, out)  # must NOT drift to unwrap(None) on a line without ';'
+
+        # 3. node --test-like output with varying durations (t13 class)
+        nt_sim = self.write('nt_sim.py',
+                            'import json, random, sys\nsys.stdout.reconfigure(encoding="utf-8")\n'
+                            'cases = json.load(open(sys.argv[1]))\nfails = []\n'
+                            'for i, c in enumerate(cases):\n'
+                            '    s = sum(c["items"])\n'
+                            '    if s != c.get("expect"):\n'
+                            '        fails.append((i, f"{s} !== {c.get(\'expect\', \'undefined\')}"))\n'
+                            'if fails:\n'
+                            '    print("\\u2716 failing tests:\\n")\n'
+                            '    for i, msg in fails:\n'
+                            '        d = f"{random.uniform(0.1, 9.9):.4f}ms"\n'
+                            '        print(f"test at sum.test.js:11:3\\n\\u2716 case {i} ({d})\\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\\n  \\n  {msg}\\n  \\n      at TestContext.<anonymous> (sum.test.js:12:12)\\n")\n'
+                            '    sys.exit(1)\n')
+        nt_in = self.write('nt.json', json.dumps([{'items': [1], 'expect': 1}, {'items': [2], 'expect': 1}]))
+        code, out = whittle('shrink', nt_in, '-j', '4', '--runs', '2', '--max-runs', '25', '--', PY, nt_sim, '{}')
+        self.assertEqual(code, 0, out)
+        ans_nt = json.loads(read(os.path.join(self.dir, 'nt.whittled.json')))
+        self.assertEqual(len(ans_nt), 2, out)  # case 1 must still be case 1, not case 0 with undefined
+
+    def test_compiler_shrink_rejects_a_new_plain_error_before_the_target(self):
+        # cargo build / rustc class (t20): syntax error without code before E0425 must be rejected
+        sim = self.write('cargo_build_sim.py',
+                         'import sys\nsrc = open(sys.argv[1]).read()\nerrs = []\n'
+                         'if "fn one(s: &str)" not in src:\n'
+                         '    errs.append("error: expected one of `:`, `@`, or `|`, found `)`\\n --> src/lib.rs:1:11\\n")\n'
+                         'if "missing_symbol_name" in src:\n'
+                         '    errs.append("error[E0425]: cannot find value `missing_symbol_name` in this scope\\n --> src/lib.rs:2:10\\n  |\\n  | ^^^ not found in this scope\\n")\n'
+                         'if errs:\n'
+                         '    sys.stderr.write("\\n".join(errs) + f"\\nerror: could not compile `orders` due to {len(errs)} previous errors\\n")\n'
+                         '    sys.exit(101)\n')
+        rs = self.write('orders.rs', 'fn helper() {}\nfn one(s: &str) {\n    let x = missing_symbol_name;\n}\n')
+        code, out = whittle('shrink', rs, '-j', '4', '--runs', '2', '--', PY, sim, '{}')
+        self.assertEqual(code, 0, out)
+        ans = read(os.path.join(self.dir, 'orders.whittled.rs')).decode()
+        self.assertIn('fn one(s: &str)', ans, out)
+        self.assertIn('missing_symbol_name', ans, out)
+
+    def test_missing_key_of_any_length_stays_intact_when_shrinking(self):
+        # t02 class: 55-char missing key present in input must stay exact, never shrink to "" or "s"
+        long_key = 'settings.notifications.email.digest.frequency.daily.now'
+        prog = self.write('i18n.py',
+                          'import json, sys\nMSGS = {"ok": "OK"}\n'
+                          'for p in json.load(open(sys.argv[1])):\n'
+                          '    for k in p["keys"]:\n        _ = MSGS[k]\n')
+        data = [{'keys': ['ok']}, {'keys': [long_key]}]
+        path = self.write('pages.json', json.dumps(data))
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--max-runs', '40', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        ans = json.loads(read(os.path.join(self.dir, 'pages.whittled.json')))
+        self.assertEqual(ans, [{'keys': [long_key]}], out)
+
+    def test_same_exception_on_another_line_of_the_program_is_another_failure(self):
+        # t12 class: outer JSON parse on line 3 vs payload JSON parse on line 6
+        prog = self.write('read_feed.py',
+                          'import json, sys\n'
+                          'raw = open(sys.argv[1], encoding="utf-8").read()\n'
+                          'feed = json.loads(raw)\n'
+                          'for item in feed["items"]:\n'
+                          '    # payload is JSON inside a string\n'
+                          '    payload = json.loads(item["payload"])\n')
+        feed = {'items': [{'payload': '{}'}, {'payload': '[1,2,]'}]}
+        path = self.write('feed.json', json.dumps(feed))
+        code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--max-runs', '35', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        ans = read(os.path.join(self.dir, 'feed.whittled.json'))
+        parsed = json.loads(ans)  # outer JSON MUST still be valid (did not drift to line 3!)
+        self.assertIn('items', parsed)
+        # And when shrinking a Python program itself, its own moving line numbers MUST stay masked!
+        prog_in = self.write('bad_prog.py', 'a = 1\nb = 2\nraise ValueError("boom")\n')
+        code, out = whittle('shrink', prog_in, '-j', '4', '--runs', '2', '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'bad_prog.whittled.py')).strip(), b'raise ValueError("boom")')
+
+    def test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it(self):
+        # 1. Tool requiring exact filename Orders.java (javac / t16 class)
+        javac_sim = self.write('javac_sim.py',
+                               'import os, sys\np = sys.argv[1]\n'
+                               'if os.path.basename(p) != "Orders.java":\n'
+                               '    sys.stderr.write(f"{p}:1: error: class Orders is public, should be declared in a file named Orders.java\\n")\n'
+                               '    sys.exit(1)\n'
+                               'if "BAD_SYM" in open(p).read():\n'
+                               '    sys.stderr.write(f"{p}:3: error: cannot find symbol BAD_SYM\\n")\n'
+                               '    sys.exit(1)\n')
+        j_in = self.write('Orders.java', 'public class Orders {\n  int x = BAD_SYM;\n}\n')
+        code, out = whittle('shrink', j_in, '-j', '4', '--runs', '2', '--', PY, javac_sim, '{}')
+        self.assertEqual(code, 0, out)
+        saved = os.path.join(self.dir, 'Orders.whittled', 'Orders.java')
+        self.assertTrue(os.path.isfile(saved), out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'Orders.whittled.java')), out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        check_run = subprocess.run([PY, javac_sim, saved], capture_output=True, text=True)
+        self.assertIn('cannot find symbol BAD_SYM', check_run.stderr)
+
+        # 2. Tool rejecting '.' in stem (rustc / t18 class)
+        rustc_sim = self.write('rustc_sim.py',
+                               'import os, sys\np = sys.argv[1]\nstem = os.path.splitext(os.path.basename(p))[0]\n'
+                               'if "." in stem:\n'
+                               '    sys.stderr.write(f"error: invalid character \'.\' in crate name: `{stem}`\\n")\n'
+                               '    sys.exit(101)\n'
+                               'if "BAD_SYM" in open(p).read():\n'
+                               '    sys.stderr.write("error[E0425]: cannot find value `BAD_SYM` in this scope\\n")\n'
+                               '    sys.exit(101)\n')
+        r_in = self.write('orders.rs', 'fn ok() {}\nfn bad() { let x = BAD_SYM; }\n')
+        code, out = whittle('shrink', r_in, '-j', '4', '--runs', '2', '--', PY, rustc_sim, '{}')
+        self.assertEqual(code, 0, out)
+        saved_r = os.path.join(self.dir, 'orders.whittled', 'orders.rs')
+        self.assertTrue(os.path.isfile(saved_r), out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        self.assertIn('E0425', subprocess.run([PY, rustc_sim, saved_r], capture_output=True, text=True).stderr)
+
+        # 3. Tool rejecting BOTH .whittled.ext AND .whittled/orig (e.g. rejects '.whittled' anywhere in path) -> NOT verified!
+        strict_sim = self.write('strict_sim.py',
+                                'import sys\np = sys.argv[1]\n'
+                                'if ".whittled" in p:\n'
+                                '    sys.stderr.write("error: forbidden path\\n")\n    sys.exit(2)\n'
+                                'if "BAD" in open(p).read():\n'
+                                '    sys.stderr.write("error: real bug\\n")\n    sys.exit(1)\n')
+        s_in = self.write('only.txt', 'ok\nBAD\n')
+        code, out = whittle('shrink', s_in, '-j', '4', '--runs', '2', '--', PY, strict_sim, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertNotIn('\nverified:', out)
+
+    def test_honesty_net_says_what_was_compared_when_no_message_was_read(self):
+        # 1. Silent exit code only (shrink + diff)
+        p = self.write('s.txt', 'a\nBAD\n')
+        code, out = whittle('shrink', p, '-j', '4', '--runs', '2', '--', PY, '-c',
+                            'import sys; sys.exit(1 if "BAD" in open(sys.argv[1]).read() else 0)', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('compared by exit code only', out)
+        self.assertIn('verified (by exit code only): fails as the target in 2/2 runs', out)
+        g, b = self.write('g.txt', 'a\n'), self.write('b.txt', 'a\nBAD\n')
+        code, out = whittle('diff', g, b, '-j', '4', '--runs', '2', '--', PY, '-c',
+                            'import sys; sys.exit(1 if "BAD" in open(sys.argv[1]).read() else 0)', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('compared by exit code only', out)
+        self.assertIn('verified (by exit code only): GOOD + these fails as the target 2/2', out)
+        # 2. Last non-error line only
+        code, out = whittle('shrink', self.write('l.txt', 'a\nBAD\n'), '-j', '4', '--runs', '2', '--', PY, '-c',
+                            'import sys\nif "BAD" in open(sys.argv[1]).read(): print("step 1\\ndone"); sys.exit(1)', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('compared by exit code and last line only', out)
+        self.assertIn('verified (by exit code and last line only): fails as the target in 2/2 runs', out)
+        # 3. Runner summary line only
+        code, out = whittle('shrink', self.write('m.txt', 'a\nBAD\n'), '-j', '4', '--runs', '2', '--', PY, '-c',
+                            'import sys\nif "BAD" in open(sys.argv[1]).read(): print("3 tests failed"); sys.exit(1)', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('compared by exit code and summary line only', out)
+        self.assertIn('verified (by exit code and summary line only): fails as the target in 2/2 runs', out)
 
 
 class DiffTest(CliTest):
@@ -1075,10 +1271,10 @@ class DiffTest(CliTest):
         self.assertIn(f'    + {alpha}=1\nverified: GOOD + these fails as the target 3/3', out)
 
     def test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again(self):
-        # BAD drops both dict entries and fails on alpha_k...; GOOD minus beta's entry fails on beta_k...: both keys
+        # BAD drops both dict entries and fails on alpha_k...; GOOD minus beta's entry fails on beta_k...: both values
         # are in the code, so both read <in>, and that answer was verified (and BAD minus it "fails that way" too)
         alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
-        lookups = f"d[{alpha!r}]\nd[{beta!r}]\n"
+        lookups = f"for k in ({alpha!r}, {beta!r}):\n    if k not in d:\n        raise ValueError(f'bad entry {{k!r}}')\n"
         good = self.write('good/app.py', f"d = {{\n    {beta!r}: 2,\n    {alpha!r}: 1,\n}}\n" + lookups)
         bad = self.write('bad/app.py', 'd = {\n}\n' + lookups)
         code, out = whittle('diff', good, bad, '--', PY, '{}')
@@ -1488,7 +1684,7 @@ class CheckTest(CliTest):
                             os.path.join(self.dir, 'turn'))
         self.assertEqual(code, 1, out)
         for cause in (' (from ZeroDivisionError: division by zero)', " (from KeyError: 'k')", ''):
-            self.assertIn(f'2x  exit 1: RuntimeError: x in <module>{cause}  (', out)
+            self.assertRegex(out, rf'2x  exit 1: RuntimeError: x in <module> \(three_chains\.py:\d+\){re.escape(cause)}  \(')
 
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')

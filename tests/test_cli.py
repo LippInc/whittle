@@ -967,6 +967,36 @@ class HostileTest(CliTest):
             self.assertIn('1 of 3 changes cause it', out)
         self.assertCleanExit(out)
 
+    @unittest.skipUnless(os.name == 'nt', 'git refuses .GIT and GIT~1 on Windows only')
+    def test_a_revision_holding_dot_git_or_short_name_is_refused_on_windows(self):
+        # held-out attack: a revision holding .GIT/file.txt or GIT~1/file.txt was written into the run's folder, making
+        # git commands there treat it as a repository; git for Windows refuses both (error: invalid path)
+        if not shutil.which('git'):
+            self.skipTest('git is not installed')
+        repo = os.path.join(self.dir, 'repo')
+        os.makedirs(repo)
+
+        def git(*args, **kw):
+            return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *args],
+                                  check=True, capture_output=True, **kw)
+        git('init', '-q')
+        self.write('repo/v.txt', '1\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'v1')
+        git('tag', 'v1')
+        blob = git('hash-object', '-w', '--stdin', input=b'x\n').stdout.decode().strip()
+        marker = os.path.join(self.dir, 'ran.txt')
+        for part in ('.GIT', 'GIT~1'):
+            inner = git('mktree', input=f'100644 blob {blob}\tfile.txt\n'.encode()).stdout.decode().strip()
+            root = git('mktree', input=f'040000 tree {inner}\t{part}\n'.encode()).stdout.decode().strip()
+            bad = git('commit-tree', root, '-m', part).stdout.decode().strip()
+            code, out = whittle('diff', 'v1', bad, '--', PY, '-c', f'open({marker!r}, "w").close()', cwd=repo)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f'holds {part}/file.txt', out)
+            self.assertIn('git refuses it on Windows', out)
+            self.assertFalse(os.path.exists(marker), 'refused revision must not write or run anything')
+            self.assertCleanExit(out)
+
     def test_a_failure_that_needs_no_input_says_so(self):
         path = self.write('x.txt', 'a\nb\nc\n')
         code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)')
@@ -1004,6 +1034,52 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
         self.assertEqual(code, 1, out)
         self.assertIn('which is a folder or read-only', out)
+
+    @unittest.skipUnless(os.name == 'nt', 'Hidden and System file attributes are Windows only')
+    def test_a_hidden_or_system_answer_file_is_overwritten_on_windows(self):
+        # held-out attack: attrib +H hid.whittled.txt made open(..., 'wb') fail with PermissionError after the search
+        # ran, losing the answer; opening the existing file in place ('r+b') and truncating it overwrites both +H and +S
+        for flags in (['+H'], ['+H', '+S']):
+            path = self.write('hid.txt', 'a\nb\nBOOM\nc\n')
+            answer = self.write('hid.whittled.txt', 'old contents longer than the answer\n')
+            subprocess.run(['attrib', *flags, answer], check=True)
+            self.addCleanup(lambda p=answer: os.path.exists(p) and subprocess.run(['attrib', '-H', '-S', p],
+                                                                                  capture_output=True))
+            code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+            subprocess.run(['attrib', '-H', '-S', answer], check=True)
+            self.assertEqual(code, 0, out)
+            self.assertIn('(replacing the file that was there)', out)
+            self.assertEqual(read(answer), b'BOOM')
+            self.assertCleanExit(out)
+
+    def test_an_unwritable_answer_file_still_prints_the_answer(self):
+        # held-out attack: when saving fails (a folder appears at the answer path mid-search, or another program holds
+        # the file open on Windows), whittle never loses the answer: it prints it, says why it could not write, exit 1
+        path = self.write('mid.txt', 'a\nb\nBOOM\nc\n')
+        answer = os.path.join(self.dir, 'mid.whittled.txt')
+        script = self.write('block.py', 'import os, sys\n'
+                                        f'os.makedirs({answer!r}, exist_ok=True)\n'
+                                        'if "BOOM" in open(sys.argv[1]).read(): sys.exit("ERROR_42")\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('---\nBOOM\n', out)
+        self.assertIn(f'whittle: could not write {answer}: ', out)
+        self.assertCleanExit(out)
+        if os.name == 'nt':
+            import ctypes
+            locked_in = self.write('locked.txt', 'a\nb\nBOOM\nc\n')
+            locked_out = self.write('locked.whittled.txt', 'old\n')
+            handle = ctypes.windll.kernel32.CreateFileW(locked_out, 0x80000000, 0, None, 3, 0, None)
+            self.assertNotEqual(handle, -1)
+            try:
+                code, out = whittle('shrink', locked_in, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            self.assertEqual(code, 1, out)
+            self.assertIn('---\nBOOM\n', out)
+            self.assertIn(f'whittle: could not write {locked_out}: Permission denied', out)
+            self.assertEqual(read(locked_out), b'old\n')
+            self.assertCleanExit(out)
 
     def test_shrinking_a_folder_says_to_use_diff(self):
         os.makedirs(os.path.join(self.dir, 'adir'))

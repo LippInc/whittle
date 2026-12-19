@@ -205,7 +205,7 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | a file against a folder or a revision, or a name that is a file or folder here and a revision too (`main`) | refused: `diff` takes two files or two trees | `test_a_file_against_a_tree_is_refused` |
 | a file in GOOD that is a folder in BAD, or the other way | both changes named; a tree that would need both never runs | `test_a_file_that_becomes_a_folder_and_back` |
 | names that differ only in case (`notes.txt`, `NOTES.txt`) | where names ignore case (Windows, macOS), never both in one run; a revision holding both is refused there | `test_names_that_differ_only_in_case`, `test_a_revision_holding_two_names_that_differ_only_in_case` |
-| a git revision with paths holding `..`, `/`, `\`, a drive, or a name git refuses on Windows (`a:b`, `CON`, `x.`) | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows`, `test_names_windows_cannot_write_are_refused` |
+| a git revision with paths holding `..`, `/`, `\`, a drive, or a name git refuses on Windows (`a:b`, `CON`, `x.`, `.GIT`, `GIT~1`) | refused before anything is written | `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows`, `test_names_windows_cannot_write_are_refused`, `test_git_dir_names_are_refused_on_windows`, `test_a_revision_holding_dot_git_or_short_name_is_refused_on_windows` |
 | a git revision that starts with `-` | refused, never passed to git as an option | `test_revision_starting_with_a_dash_is_refused` |
 | a git revision where git is not installed, or that git cannot read | one sentence, with what git said | `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why` |
 | a git revision with export-ignore or export-subst files | read byte for byte as committed | `test_a_revision_is_read_as_committed` |
@@ -214,6 +214,7 @@ whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating F
 | a `--match` pattern that backtracks without end (`(a+)+b`) | one sentence after 10 s; Ctrl-C works meanwhile; a killed whittle leaves no search behind | `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind` |
 | `--match` with `^`/`$` on CRLF output, or a pattern that misses | normalizes CRLF to LF per line; says the pattern was not found | `test_match_handles_crlf_and_multiline_anchors`, `test_match_anchors_work_with_crlf_and_no_match_says_so` |
 | a folder or a read-only file where the answer goes | one sentence before the search | `test_an_answer_path_in_the_way_stops_before_the_search` |
+| a Hidden, System or unwritable answer file | Hidden/System overwritten; if saving fails, prints the answer and why, exit 1 | `test_a_hidden_or_system_answer_file_is_overwritten_on_windows`, `test_an_unwritable_answer_file_still_prints_the_answer`, `test_write_file_overwrites_hidden_and_truncates`, `test_shrink_prints_answer_when_saving_fails` |
 | a `--timeout` too short for the program to start | `shrink`'s empty answer, or `diff`'s refusal, says to raise `--timeout` | `test_a_failure_that_needs_no_input_says_so`, `test_a_timeout_too_short_for_a_diff_says_to_raise_it` |
 | wrong inputs, no `--`, an option set to 0, a negative, `nan`, `inf`, a `--timeout` past 11 days, `--runs` past 100,000, `-j` past 256, an option the mode does not use | the usage and the option's name, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option` |
 | **Huge** | | |
@@ -275,8 +276,9 @@ git says: fatal: Not a valid object name v0.1
 ```
 <!-- end bad -->
 
-**Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle and prints one verdict per case: SURVIVED, CRASHED, HUNG or WRONG. It is our own list, so it cannot stand in for yours. Its last run, in full
-in [docs/runs/survey.txt](docs/runs/survey.txt):
+**Break it yourself.** `python3 tests/real/hostile_survey.py` throws a catalog of such inputs at whittle (SURVIVED,
+CRASHED, HUNG or WRONG). It is our own list, not a stand-in for yours; full run in
+[docs/runs/survey.txt](docs/runs/survey.txt):
 
 <!-- run survey -->
 ```
@@ -288,8 +290,8 @@ $ python3 tests/real/hostile_survey.py
 
 ## Limits
 
-- A flaky failure is detected (`check`, the trust step), not fixed; `--match` pins one outcome. A failure that
-  comes 1 time in 10 passes 3 trust runs most of the time: raise `--runs` for those.
+- Flaky failures are detected (`check`, trust step), not fixed; `--match` pins one outcome. A 1-in-10 failure
+  usually passes 3 trust runs: raise `--runs`.
 - Two bugs with the same exception, masked message and innermost function (`IndexError: list index out of range`
   twice, or a `KeyError` on two keys past 40 characters or with punctuation) are one failure to whittle; `--match`
   pins one. A message repeating the input unquoted changes as it shrinks: only its first 120 characters count, so the
@@ -301,8 +303,8 @@ $ python3 tests/real/hostile_survey.py
 - Tree diffs edit text files line by line; binary files change only as a whole.
 - In a folder a link to a file is copied as the file and a link to a folder (a junction too) is skipped; a git
   revision's links are skipped.
-- whittle reads the first and last 64 KB of each stream a run prints: an error in the middle of more output than
-  that is not seen, by `--match` either. Empty folders are not copied (git keeps none either).
+- whittle reads only the first and last 64 KB of each stream: errors between them are missed, by `--match` too. Empty
+  folders are not copied (nor kept by git).
 - Files are copied without their permissions: on Linux and macOS run a script through its interpreter (`sh run.sh`,
   not `./run.sh`).
 - Files a run *creates* stay for the next run in the same folder (files it changes are written again). On Windows

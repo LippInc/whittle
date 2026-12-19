@@ -590,6 +590,80 @@ class InputTest(unittest.TestCase):
         with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
             self.assertEqual(sorted(whittle.load('v1.0')), sorted(fine))
 
+    @unittest.skipUnless(os.name == 'nt', 'git refuses .GIT and GIT~1 on Windows only')
+    def test_git_dir_names_are_refused_on_windows(self):
+        # held-out attack: .GIT/file.txt or its 8.3 short name GIT~1/file.txt written into a run's folder makes git
+        # commands there treat it as a repository; git for Windows refuses those path components in any case
+        for name in ('.git/file.txt', '.GIT/file.txt', 'sub/.Git/config', '.GIT',
+                     'GIT~1/file.txt', 'sub/git~1/x', 'GIT~1'):
+            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
+                with self.assertRaises(SystemExit, msg=name) as refused:
+                    whittle.load('v1.0')
+            self.assertIn(f'holds {name}, a name with ', str(refused.exception))
+            self.assertIn('.git', str(refused.exception), name)
+        fine = ('.gitignore', '.gitmodules', '.gitattributes', 'my.git/x', 'git/x', 'GIT~2/x', 'GIT~1.txt')
+        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
+            self.assertEqual(sorted(whittle.load('v1.0')), sorted(fine))
+
+    def test_write_file_overwrites_hidden_and_truncates(self):
+        # held-out attack: opening an existing Hidden or System file with 'wb' (CREATE_ALWAYS) fails on Windows;
+        # write_file falls back to 'r+b' and truncates, without masking a PermissionError on a missing file
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'ans.txt')
+            whittle.write_file(path, b'old contents longer than answer')
+            real_open = open
+
+            def deny_wb(file, mode='r', *args, **kwargs):
+                if mode == 'wb':
+                    raise PermissionError(13, 'Permission denied', file)
+                return real_open(file, mode, *args, **kwargs)
+            with mock.patch('builtins.open', side_effect=deny_wb):
+                whittle.write_file(path, b'BOOM')
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), b'BOOM')  # truncated, not 'BOOMcontents...'
+            missing = os.path.join(folder, 'missing.txt')
+            with mock.patch('builtins.open', side_effect=deny_wb):
+                with self.assertRaises(PermissionError):  # never turned into FileNotFoundError
+                    whittle.write_file(missing, b'x')
+            if os.name == 'nt':
+                whittle.write_file(path, b'old hidden contents')
+                subprocess.run(['attrib', '+H', '+S', path], check=True)
+                try:
+                    whittle.write_file(path, b'OK')
+                    with open(path, 'rb') as f:
+                        self.assertEqual(f.read(), b'OK')
+                finally:
+                    subprocess.run(['attrib', '-H', '-S', path], check=True)
+
+    def test_shrink_prints_answer_when_saving_fails(self):
+        # held-out attack: if saving the answer fails (locked file, mid-search error), whittle must never lose the
+        # answer: print it (even past the 400-byte preview cap), name the file and why on stderr, and exit 1
+        real_open = open
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text, extra, want in (
+                ('short.txt', 'a\nb\nBOOM\nc\n', [], 'BOOM'),
+                ('long.txt', 'x' * 500 + '\nBOOM\n', ['--max-runs', '1'], 'x' * 500 + '\nBOOM\n'),
+            ):
+                path = os.path.join(folder, name)
+                answer = os.path.join(folder, name.replace('.txt', '.whittled.txt'))
+                with open(path, 'w') as f:
+                    f.write(text)
+
+                def deny_answer(file, mode='r', *args, **kwargs):
+                    if os.fspath(file) == answer and ('w' in mode or '+' in mode):
+                        raise PermissionError(13, 'Permission denied', os.fspath(file))
+                    return real_open(file, mode, *args, **kwargs)
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch('builtins.open', side_effect=deny_answer), \
+                        mock.patch('io.open', side_effect=deny_answer), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = whittle.main(['shrink', path, *extra, '--', sys.executable, '-c',
+                                         'import sys; sys.exit("BOOM" in open(sys.argv[1]).read())', '{}'])
+                self.assertEqual(code, 1, out.getvalue() + err.getvalue())
+                self.assertIn('; not saved\n', out.getvalue())
+                self.assertIn('---\n' + want, out.getvalue())
+                self.assertIn(f'whittle: could not write {answer}: Permission denied', err.getvalue())
+
     @unittest.skipUnless(os.name == 'nt', 'the 260-character path limit is Windows only')
     def test_a_path_past_windows_limit_says_so(self):
         # held-out attack: a revision whose deepest path is 228 characters ended in "The system cannot find the path

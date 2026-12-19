@@ -623,6 +623,20 @@ def nested(units, line=lambda unit: unit):
     return [lambda kept, level=level: blocks(kept, level, line) for level in levels]
 
 
+def write_file(path, data):
+    """Write `data` to `path`; on Windows opening an existing Hidden or System file with 'wb' (CREATE_ALWAYS) fails
+    with PermissionError (attrib +H hid.whittled.txt), so open the existing file with 'r+b' and truncate it instead."""
+    try:
+        f = open(path, 'wb')
+    except PermissionError:
+        if not os.path.isfile(path):
+            raise
+        f = open(path, 'r+b')
+    with f:
+        f.write(data)
+        f.truncate()
+
+
 def shrink(args, runner):
     """Shrink one input file. Rounds go from coarse to fine (blocks by indentation level, shallow to deep, then lines,
     then tokens), each working on what the last one kept; the candidate keeps the file's name, extension included.
@@ -675,8 +689,12 @@ def shrink(args, runner):
     def fails(kept):
         return attempt(glue(kept))[0] == target
 
+    def checkpoint(data):
+        with contextlib.suppress(OSError):  # a locked or unwritable answer file never aborts the search
+            write_file(out, data)
+
     def save(kept):
-        out.write_bytes(glue(kept))
+        checkpoint(glue(kept))
 
     def bare(kept):
         """After the search: only the tokens whose removal leaves a dangling comma (which the tidy took away, so the
@@ -688,7 +706,7 @@ def shrink(args, runner):
         return attempt(b''.join(kept))[0] == target
 
     def save_bare(kept):
-        out.write_bytes(b''.join(kept))
+        checkpoint(b''.join(kept))
 
     target = trust(runner, args, path, attempt, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs)')
@@ -701,19 +719,26 @@ def shrink(args, runner):
         if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
             kept = reduce(runner, [each], kept, fails_bare, save_bare)
         data = b''.join(kept)
-    out.write_bytes(data)
+    save_error = None
+    try:
+        write_file(out, data)
+    except OSError as error:
+        save_error = error
     searched = len(runner.runs)  # the runs that found it, as diff counts them; the check's runs are the N/N below
     confirmed = sum(fp == target for fp, _ in runner.repeat(attempt, data))
+    where = '; not saved' if save_error else f'; saved to {out}{replaced}'
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{searched} runs; saved to {out}{replaced}\n'
+          f'{searched} runs{where}\n'
           + (f'verified: fails as the target in {confirmed}/{args.runs} runs' if confirmed == args.runs else
              f'NOT verified: the answer fails as the target in {confirmed}/{args.runs} runs, so the failure is flaky '
              '(`whittle check` shows how often) or depends on something outside the input'))
     if not data and confirmed == args.runs:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + slow(runner, target))
-    if len(data) <= 400:
+    if len(data) <= 400 or save_error:  # never lose the answer when saving failed
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
-    return 0 if confirmed == args.runs else 1
+    if save_error:
+        print(f'whittle: could not write {out}: {save_error.strerror or save_error}', file=sys.stderr)
+    return 0 if confirmed == args.runs and not save_error else 1
 
 
 def load(spec, name=None):
@@ -824,7 +849,8 @@ def unwritable(name):
     """Why Windows cannot write a file of a revision under this name, or '' if it can. The rules of git's own
     core.protectNTFS, which refuses these paths in a checkout on Windows; whittle reads git's objects, not a checkout,
     so it applies them itself. Written as they are, `a.txt:x` goes into a hidden stream of a.txt, `a.txt::$DATA`
-    overwrites a.txt itself, `COM1` may reach a device, and `trail.` is written as `trail`."""
+    overwrites a.txt itself, `COM1` may reach a device, `trail.` is written as `trail`, and `.GIT/file.txt` (or its
+    8.3 short name `GIT~1`) turns a run's folder into a git repository."""
     for part in name.split('/'):
         if '\\' in part:
             return '\\ in it, which Windows reads as a folder'
@@ -834,6 +860,8 @@ def unwritable(name):
             return 'a dot or a space at its end, which Windows drops'
         if part.split('.')[0].rstrip(' ').upper() in DEVICES:
             return 'a device name (CON, NUL, COM1, ...) in it'
+        if part.lower() in ('.git', 'git~1'):
+            return 'a .git component (.git or its short name GIT~1)'
     return ''
 
 

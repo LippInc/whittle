@@ -1513,7 +1513,8 @@ class LinesTest(unittest.TestCase):
         self.assertIn('test_y.py', self.new([original], answer + 'test_y.py F [100%]\n'))
         # node's `,` after an item that is no longer the last (tester B t02)
         items = '  [errors]: [\n    Error: mirror 1 disabled,\n    TypeError: Invalid URL\n  ]\n'
-        self.assertEqual(self.new([items], '  [errors]: [\n    Error: mirror 1 disabled\n  ]\n'), '')
+        answer = '  [errors]: [\n    Error: mirror 1 disabled\n  ]\n'
+        self.assertEqual(self.new([items], answer), '')
 
     def test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is(self):
         # Q1 t18 (rustc): a shrunk function warned `unused variable`, and every answer that did was searched again

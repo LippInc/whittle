@@ -1225,6 +1225,22 @@ class DiffTest(CliTest):
         self.assertIn('+ BOOM here', out)
         self.assertEqual(os.listdir(temp), [], out)
 
+    @unittest.skipIf(os.name == 'nt', 'a folder its owner cannot list (chmod 000) is a Linux and macOS thing')
+    def test_a_run_that_locks_its_own_folder_gets_a_new_one(self):
+        # a run that leaves its work folder unreadable (chmod 000 on itself): whittle cannot look into it, so the
+        # thread takes a new folder (the old one goes at the end) and the search goes on
+        run = ('import os\nconf = open("app.conf").read()\nos.chmod(".", 0)\n'
+               'if "mode=fast" in conf:\n    raise ValueError("fast mode is broken")\n')
+        for side, conf in (('good', 'mode=slow\nlevel=1\n'), ('bad', 'mode=fast\nlevel=2\n')):
+            self.write(f'{side}/run.py', run)
+            self.write(f'{side}/app.conf', conf)
+        temp, env = self.temp_env()
+        code, out = whittle('diff', 'good', 'bad', '-j', '1', '--', PY, os.path.join(self.dir, 'good', 'run.py'),
+                            cwd=self.dir, env=env)
+        self.assertEqual(code, 0, out)
+        self.assertIn('+ mode=fast', out)
+        self.assertEqual(os.listdir(temp), [], out)
+
     def test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search(self):
         # the search never passes --max-runs at any -j: it stops where the check of its answer still fits, and a
         # second search never starts when its runs would not fit either

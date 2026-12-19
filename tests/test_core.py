@@ -1356,6 +1356,21 @@ class StageTest(unittest.TestCase):
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 
+    def test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size(self):
+        # a file whittle did not write in its latest clock tick is trusted by its stamp; a run that rewrote it at
+        # another size and put the old modification time back is seen by the size (on Windows, where no change time
+        # moves, by the size alone)
+        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n'})
+        path = os.path.join(folder, 'cfg.txt')
+        before = os.stat(path)
+        self.runner.latest[folder] = before.st_mtime_ns + before.st_ctime_ns + 10 ** 12  # far later writes since
+        with open(path, 'wb') as f:
+            f.write(b'one and more\n')
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        whittle.stage(self.runner, {'cfg.txt': b'one\n'})
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), b'one\n')
+
     @unittest.skipIf(os.name == 'nt', 'Windows has no folder a program cannot open or write in by its mode')
     def test_folders_a_run_made_read_only_or_unreadable_still_go(self):
         # round 3 (L3): rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
@@ -1587,6 +1602,31 @@ class WaitTest(unittest.TestCase):
             self.assertEqual(len(os.listdir(runs_d)), ctrl_c_d[0][1])
             self.assertIn('not verified: stopped by Ctrl-C', out_d.getvalue())
             self.assertEqual(os.listdir(work), [])
+
+    def test_kill_tree_ends_a_tree_without_a_job(self):
+        # a run with no Job Object (Windows refused one) is ended by taskkill /T, its whole tree; POSIX: its group
+        with tempfile.TemporaryDirectory() as folder:
+            pid = os.path.join(folder, 'pid')
+            tree = ('import subprocess, sys, time\nchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\n'
+                    f'open({pid!r}, "w").write(str(child.pid))\ntime.sleep(30)\n')
+            proc = subprocess.Popen([sys.executable, '-c', tree], **whittle.NEW_GROUP)
+            try:
+                deadline = time.monotonic() + 20
+                while not (os.path.exists(pid) and open(pid).read()) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                child = int(open(pid).read())
+                whittle.kill_tree(proc)
+                time.sleep(0.5)
+                if os.name == 'nt':
+                    alive = str(child) in subprocess.run(['tasklist', '/FI', f'PID eq {child}', '/NH'],
+                                                         capture_output=True, text=True).stdout
+                else:
+                    alive = subprocess.run(['kill', '-0', str(child)], capture_output=True).returncode == 0
+                self.assertFalse(alive, 'the run was killed, its child was not')
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
 
     def test_kill_tree_falls_back_when_tree_kill_fails(self):
         # if taskkill (Windows) or killpg (POSIX) fails, kill_tree must still kill proc and bound proc.wait()

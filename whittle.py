@@ -1144,28 +1144,6 @@ def delete(path):
             raise
 
 
-def clear(folder, path):
-    """Make room under `folder` for a file at `path`, whatever a run left there: a file, a folder (a run can turn a
-    file into one), a link (never followed: a run can point it anywhere), or a file or link where a folder on the way
-    belongs. Without this a run that swapped a file and a folder stopped whittle, and whittle wrote through a link."""
-    at, parts = folder, os.path.relpath(path, folder).split(os.sep)
-    for depth, part in enumerate(parts, 1):
-        at = os.path.join(at, part)
-        try:
-            info = os.lstat(at)
-        except (FileNotFoundError, NotADirectoryError):
-            return
-        if depth == len(parts) or not stat.S_ISDIR(info.st_mode) or linked(at):
-            if stat.S_ISDIR(info.st_mode) and not linked(at):
-                rmtree(at)
-            else:
-                try:
-                    os.remove(at)  # on Windows this removes a link to a folder too, not what it points to
-                except PermissionError:  # a run made it read-only, which Windows will not delete as it is
-                    writable_then_retry(os.remove, at, None)
-            return
-
-
 CHECKS = {'shrink': 1, 'diff': 3}  # an answer's check, in --runs: shrink runs it; diff runs it, BAD without it, GOOD
 
 
@@ -1431,8 +1409,8 @@ def restage(runner, folder, wanted):
     changed = [(path, data) for path, data in wanted.items() if data is not None and not unchanged(path, data)]
     for path, data in changed:
         target = os.path.join(folder, *path.split('/'))
-        clear(folder, target)
-        os.makedirs(os.path.dirname(target), exist_ok=True)
+        delete(target)  # a link a run put there is removed, never written through; the folders on its way are real
+        os.makedirs(os.path.dirname(target), exist_ok=True)  # ones by now (what was in the way went above)
         with open(target, 'wb') as f:
             f.write(data)
     if changed or touched:

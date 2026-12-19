@@ -583,6 +583,21 @@ class FormatsTest(unittest.TestCase):
             self.assertNotEqual(whittle.strict(f"KeyError: '{a}'\n", ''), whittle.strict(f"KeyError: '{b}'\n", ''))
         self.assertEqual(whittle.mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
 
+    def test_an_escape_before_a_path_keeps_two_failures_apart(self):
+        # cross-test with fix/r2-opus, which masks `\x81\foo` whole as a path: `\x81` and `\x82` then read alike, and
+        # two bugs became one, the worst outcome. Here the escape stays and only the path after it is masked.
+        self.assertEqual(whittle.mask(r'in \x81\foo now'), r'in \x81<path> now')
+        self.assertNotEqual(whittle.signature(r'ValueError: bad byte \x81\foo'), whittle.signature(r'ValueError: bad byte \x82\foo'))
+        self.assertEqual(whittle.signature(r'ValueError: bad byte \x81\foo'), whittle.signature(r'ValueError: bad byte \x81\bar'))
+
+    def test_an_input_quoted_through_json_escapes_is_one_quoted_value(self):
+        # round 3 (N2): JSON.stringify(raw) and json.dumps(raw) escape every " of a JSON input as \"; the quote ended at
+        # the first one and the keys stayed in the fingerprint (5f78182 stalled at 72 of 93 bytes)
+        raw = '{"alpha": "hello world", "culprit": "BAD"}'
+        for said in ('Error: Rejected payload: ' + json.dumps(raw), "ValueError: Rejected payload: " + json.dumps(raw)):
+            self.assertEqual(whittle.mask(said).split(': ', 1)[1], 'Rejected payload: <str>')
+            self.assertTrue(whittle.whole_alike(whittle.strict(said + '\n', raw), whittle.strict(said.split('"')[0] + '"BAD"\n', raw)))
+
     def test_mask_keeps_octal_consecutive_and_punctuation_escapes(self):
         # octal escapes (\777, \033, \0), consecutive escapes (\x81\x82), punctuation escapes (\\, \*), and escapes
         # before word characters (\u00e9clair) became <path> (or had octal digits masked to N)
@@ -668,11 +683,75 @@ class FormatsTest(unittest.TestCase):
         self.assertNotEqual(whittle.strict(fee, ''), whittle.strict(empty, ''))
         self.assertIn('detail', whittle.signature(PY_TRACE.format(said='ValueError: Schema failed\n\n  - detail')))
         self.assertIn('row N', whittle.signature(PY_TRACE.format(said='ValueError: bad rows:\n\nrow 3')))
-        # post-traceback output after a blank line still stays out
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: negative amount\n\ncleanup: released lock of job abcdef')),
-                         'ValueError: negative amount in validate')
+        # what a test runner prints after the traceback, under a rule or a heading, stays out
         self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: bad:\n\n------\nRan 1 test')),
                          'ValueError: bad: in validate')
+
+    def test_a_python_message_runs_on_past_a_blank_line_in_any_wording(self):
+        # round 2b (k7): `Invalid configuration`, a blank line, `port: must be positive` at the margin; the message
+        # stopped at the blank line, and a shrink ended at 0 bytes failing with `host: missing`, "verified". Text after
+        # a blank line is the message's in any wording (no colon, no key, more paragraphs, more lines); taking in too
+        # much can only make whittle stricter, too little made two bugs one. Fix/r2-opus kept 'later output' out.
+        for said, other in (('ConfigError: Invalid configuration\n\nport: must be positive',
+                             'ConfigError: Invalid configuration\n\nhost: missing'),
+                            ('ValueError: rejected\n\nthe port is below one', 'ValueError: rejected\n\nthe host is missing'),
+                            ('ValueError: rejected\n\nsee below\n\nport', 'ValueError: rejected\n\nsee below\n\nhost'),
+                            ('ValueError: rejected\n\nline one\nport too low', 'ValueError: rejected\n\nline one\nhost unset'),
+                            ('ValueError: x\n\nlater output\n  under a heading', 'ValueError: x\n\nlater output\n  under b'),
+                            ('ValueError: x\n\nlater output at the margin', 'ValueError: x')):
+            for text in (said, said + '\n\n----------\nRan 1 test in 0.001s\n\nFAILED (errors=1)'):
+                self.assertNotEqual(whittle.signature(PY_TRACE.format(said=text)),
+                                    whittle.signature(PY_TRACE.format(said=other)), text)
+                self.assertNotEqual(whittle.strict(PY_TRACE.format(said=text), ''),
+                                    whittle.strict(PY_TRACE.format(said=other), ''), text)
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='ConfigError: Invalid configuration\n\nport: must be positive')),
+                         'ConfigError: Invalid configuration port: must be positive in validate')
+        for after in ('\n\n=========== short test summary info ===========\nFAILED t.py::a - ConfigError: x',
+                      '\n\n___________ test_b ___________\n', '\n\nTraceback (most recent call last):\n  File "x"\nKeyError: 1'):
+            self.assertNotIn('summary', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
+            self.assertNotIn('test_b', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
+        start = time.perf_counter()  # a long output after the blank line costs no time
+        long = PY_TRACE.format(said='ValueError: x\n\n' + 'y 1234 /tmp/a.txt\n' * 20000)
+        self.assertTrue(whittle.signature(long).startswith('ValueError: x y N <path> y N <path>'))
+        whittle.strict(long, '')
+        self.assertLess(time.perf_counter() - start, 1)
+        # what the program prints right under the message, with no blank line, is still not part of it (row r6)
+        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job abcdef')),
+                         'ValueError: negative amount in validate')
+
+    def test_a_message_over_a_blank_line_counts_in_other_languages(self):
+        # the k7 class in the languages whose stack comes under the message: the paragraph next to the frames was the
+        # whole message, so two errors that differ only above the blank line were one; pytest's E lines and PHP's
+        # Uncaught too
+        def pair(form, one, other):
+            self.assertNotEqual(whittle.signature(form(one)), whittle.signature(form(other)), form(one))
+            self.assertNotEqual(whittle.strict(form(one), ''), whittle.strict(form(other), ''), form(one))
+        node = lambda said: NODE.format(said=said)
+        java = lambda said: JAVA.format(said=said)
+        csharp = lambda said: f'Unhandled exception. System.InvalidOperationException: {said}\n   at Program.Check(String t) in /x/Program.cs:line 5\n'
+        elixir = lambda said: f'** (RuntimeError) {said}\n    balances.exs:8: Balances.validate/1\n'
+        ruby = lambda said: f"x.rb:2:in 'check': {said.replace(chr(10), ' (RuntimeError)' + chr(10), 1)}\n\tfrom x.rb:5:in '<main>'\n"
+        pytest = lambda said: ('    def test_a():\n>       check()\n\n' + '\n'.join('E       ' + line for line in said.split('\n'))
+                               + '\n\ntest_a.py:3: ValueError\n==== short test summary info ====\nFAILED test_a.py::test_a - x\n')
+        php = lambda said: f'PHP Fatal error:  Uncaught InvalidArgumentException: {said} in /x.php:3\nStack trace:\n#0 /x.php(5): check()\n#1 {{main}}\n  thrown in /x.php on line 3\n'
+        for form in (node, java, csharp, elixir, ruby):
+            pair(form, 'Error: port invalid\n\nsee the docs' if form is node else 'port invalid\n\nsee the docs',
+                 'Error: host invalid\n\nsee the docs' if form is node else 'host invalid\n\nsee the docs')
+            pair(form, 'Error: Invalid configuration\n\nPort: must be positive' if form is node else 'Invalid configuration\n\nPort: must be positive',
+                 'Error: Invalid configuration\n\nHost: missing' if form is node else 'Invalid configuration\n\nHost: missing')
+        self.assertEqual(whittle.signature(node('Error: Invalid configuration\n\nport: must be positive')),
+                         'Error: Invalid configuration port: must be positive in validateCsv')
+        self.assertEqual(whittle.signature(java('Invalid configuration\n\nport: must be positive')),
+                         'IllegalArgumentException: Invalid configuration port: must be positive in Inventory.process')
+        pair(pytest, 'ValueError: Invalid configuration\n\nport: must be positive', 'ValueError: Invalid configuration\n\nhost: missing')
+        pair(pytest, 'ValueError: Invalid configuration\n\nPort: must be positive', 'ValueError: Invalid configuration\n\nHost: missing')
+        self.assertEqual(whittle.signature(pytest('ValueError: Invalid configuration\n\nPort: must be positive')),
+                         'ValueError: Invalid configuration Port: must be positive test_a.py::test_a')
+        pair(php, 'Invalid configuration\n\nport: must be positive', 'Invalid configuration\n\nhost: missing')
+        # a log line above, past a blank line, is not taken for the message of an error named as one
+        self.assertEqual(whittle.signature(NODE.format(said='TypeError: x is not a function').replace(
+            'C:\\app\\ledger.js:8\n    throw new Error("...");\n    ^\n\n', 'Note: loading config\n\n')),
+            'TypeError: x is not a function in validateCsv')
 
 
 class StrictTest(unittest.TestCase):

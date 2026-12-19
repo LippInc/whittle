@@ -679,6 +679,23 @@ class FormatShrinkTest(CliTest):
         self.assertIn('Schema validation failed: - items[N].fee must be >= N', out)
         self.assertRegex(answer, rb'"fee": ?-3')
 
+    def test_a_message_over_a_blank_line_keeps_its_bug_in_any_wording(self):
+        # round 2b (k7): no colon before the blank line, the reason at the margin after it; the empty input raised the
+        # same first line with another reason, and the shrink answered 0 bytes, "verified"
+        conf = ''.join(f'key{i}=v{i}\n' for i in range(20)) + 'port=-1\n' + ''.join(f'opt{i}=x\n' for i in range(8))
+        for first, bad, empty in (('Invalid configuration', 'port: must be positive', 'host: missing'),
+                                  ('Rejected', 'the port is below one', 'nothing to check')):
+            script = self.write('val.py', 'import sys\nclass ConfigError(Exception): pass\n'
+                                          'text = open(sys.argv[1], encoding="utf-8").read()\n'
+                                          f'if not text.strip(): raise ConfigError({first + chr(10) * 2 + empty!r})\n'
+                                          'for line in text.splitlines():\n'
+                                          f'    if line.startswith("port=-"): raise ConfigError({first + chr(10) * 2 + bad!r})\n')
+            code, out, answer = self.shrink('app.env', conf, PY, script, '{}')
+            self.assertEqual(code, 0, out)
+            self.assertLessEqual(len(answer), 8, out)
+            self.assertIn(bad, subprocess.run([PY, script, os.path.join(self.dir, 'app.whittled.env')],
+                                              capture_output=True, text=True).stderr)
+
     def test_an_answer_that_fails_on_another_key_is_searched_again(self):
         data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
         code, out, answer = self.shrink('in.txt', data, PY, fixture('keys.py'), '{}', options=('--max-runs', '40'))

@@ -19,6 +19,7 @@ modes, then the command line.
 """
 import argparse
 import array
+import bisect
 import codecs
 import collections
 import concurrent.futures
@@ -328,8 +329,7 @@ def failure(text):
     if not chain:  # no traceback: the last `Name: message`, else the last name alone
         found = list(SAID.finditer(text))
         first = [m for m in found if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
-        last = [f"{m['any'] or m['usual']}: {m['said']}" for m in (first or found)[-1:]]  # line, cut to the terminal
-        chain = [last or EXCEPTION.findall(text)[-1:]]
+        chain = [said_lines(text, lines, first, (first or found)[-1]) if found else EXCEPTION.findall(text)[-1:]]  # line, cut to the terminal
     said, causes = chain[0], chain[1:]
     if said or frames or tests:
         return said, causes, frames, tests, 'exception'
@@ -340,13 +340,45 @@ def failure(text):
     return error_lines(lines), [], [], [], 'line'
 
 
+PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
+
+
+def said_lines(text, lines, first, said):
+    """A `Name: message` found with no traceback (`said`, a SAID match in `text`; `first`: those at a line's start),
+    with the lines of its message after it. In pytest's `E` lines, the block's first `Name: ` and every E line under
+    it: a message over a blank line (`E` alone) or under a line of its own; before PHP's `Stack trace:`, the lines up
+    to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). Only the first line was taken, so two errors that
+    differ below it were one."""
+    starts = [0] + [m.end() for m in re.finditer('\n', text)]
+    at = bisect.bisect_right(starts, said.start()) - 1
+    if PYTEST_E.match(lines[at]):
+        top = bottom = at
+        while top and PYTEST_E.match(lines[top - 1]):
+            top -= 1
+        while bottom + 1 < len(lines) and PYTEST_E.match(lines[bottom + 1]):
+            bottom += 1
+        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)
+        at = bisect.bisect_right(starts, said.start()) - 1
+        more = [line[1:] for line in lines[at + 1:bottom + 1]]
+    else:
+        end = next((n for n in range(at + 1, min(len(lines), at + 50)) if lines[n].strip() == 'Stack trace:'), at + 1)
+        more = lines[at + 1:end]
+    return [f"{said['any'] or said['usual']}: {said['said']}"] + more
+
+
 def python_chain(lines):
     """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. An exception is the
     first line at the margin after its traceback's indented frames, and the lines of its message after it: indented
-    ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field name), across blank
-    lines inside the message too. A line at the margin after it is what the program printed next (an atexit handler's
-    `cleanup: released lock of job kbcebq`, make's `*** Error 1`): taken in, a random word there made a stable failure
-    look flaky. A traceback after Python's chain line (`The above exception was...`) goes on the chain before it."""
+    ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field name). A line at the
+    margin right under it is what the program printed next (an atexit handler's `cleanup: released lock of job kbcebq`,
+    make's `*** Error 1`): taken in, a random word there made a stable failure look flaky. A blank line inside the
+    message is different: the program's own output does not begin so, a message may (`Invalid configuration`, a blank
+    line, `port: must be positive`), so all that follows a blank line is the message's, in any wording, up to the next
+    traceback, a test runner's rule or heading (`-----`, `==== short test summary info ====`) or FAILED line, or
+    MESSAGE_TAIL characters. It was taken only when indented or under a colon, and two bugs that differ below the
+    blank line read as one: a shrink answered 0 bytes failing with another reason, "verified". Taking in too much can
+    only make whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
+    before it."""
     chains, linked, i = [], False, 0
     while i < len(lines):
         if lines[i].rstrip() != TRACEBACK:
@@ -365,18 +397,12 @@ def python_chain(lines):
                                       or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
                     break
                 i += 1
-            elif i > start:  # blank line inside a message: continue only if an indented block or colon body follows
-                j = i
-                while j < len(lines) and not lines[j].strip():
-                    j += 1
-                if (j < len(lines) and lines[j].rstrip() != TRACEBACK and not CHAINED.match(lines[j])
-                        and not FAILED_TEST.match(lines[j]) and not re.match(r'^[-=]{3,}$', lines[j].strip())
-                        and (lines[j][:1].isspace()
-                             or j + 1 < len(lines) and lines[j + 1][:1].isspace() and lines[j + 1].strip()
-                             or lines[i - 1].rstrip().endswith(':'))):
-                    i = j + 1
-                else:
-                    break
+            elif i > start:  # a blank line inside the message: the rest is the message's, up to what ends it
+                size = 0
+                while i < len(lines) and size <= MESSAGE_TAIL and not (lines[i].strip() and after_message(lines[i])):
+                    size += len(lines[i])
+                    i += 1
+                break
             else:
                 break
         if linked and chains:
@@ -385,6 +411,17 @@ def python_chain(lines):
             chains.append([lines[start:i]])
         linked = False
     return chains[-1] if chains else []
+
+
+MESSAGE_TAIL = 4000  # characters of a message taken past a blank line: more than strict() keeps (2,000)
+RULE = re.compile(r'\s*[-=_*#~]{3,}')  # a test runner's rule or heading (`------`, `==== short test summary info ====`)
+TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # pytest's and unittest's lines per test
+
+
+def after_message(line):
+    """Does this line begin what comes after an exception's message, not more of it: a new traceback, Python's chain
+    line, a test runner's rule, heading or FAILED/ERROR line (not a message's own `ERROR in field port`)?"""
+    return line.rstrip() == TRACEBACK or bool(CHAINED.match(line) or TEST_LINE.match(line) or RULE.match(line))
 
 
 def stacked_chain(lines):
@@ -404,11 +441,55 @@ def stacked_chain(lines):
             while start and lines[start - 1].strip() and not stack[start - 1]:
                 start -= 1
             statement = lines[start:i]
-            first = next((n for n, line in enumerate(statement) if NAMED.search(line)), 0)
+            named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
+            first = named_at[0] if named_at else 0
+            if not (named_at and names_error(statement[first])):  # the message may begin above a blank line
+                above = head_above(lines, stack, start)
+                if above is not None and (above[1] or not named_at):
+                    statement, first = lines[above[0]:i], 0
             if statement:
                 statements.append(statement[first:])
     errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]
     return statements[errors[-1]:] if errors else []
+
+
+ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
+RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
+MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
+
+
+def names_error(line):
+    """Does this line begin an error's message by its name: `Name: ` with an error's name (`TypeError: `, Java's
+    `java.lang.IllegalStateException: `), Elixir's `** (Name)`, Ruby's `x.rb:2:in 'f': message (Name)`?"""
+    named = NAMED.search(line)
+    return bool(named and (named[2] or ERROR_NAME.fullmatch(named[1])) or RUBY_HEAD.search(line))
+
+
+def head_above(lines, stack, start):
+    """Where the message of an error printed above its frames begins, when the lines next to the frames (from `start`)
+    name no error: in one of the 3 paragraphs above them, across blank lines (`Error: Invalid configuration`, a blank
+    line, `port: must be positive`, then the frames), not past another stack or Node's copy of the source line.
+    (its line, whether it names an error): the nearest that names an error, else the nearest `Name: `; None if none.
+    Without it the paragraph next to the frames was the whole message, and two errors that differ above a blank line
+    were one."""
+    nearest = None
+    for _ in range(3):
+        end = start
+        while start and not lines[start - 1].strip():
+            start -= 1
+        if start == end or not start or stack[start - 1] or MARKER.fullmatch(lines[start - 1]):
+            break
+        end = start
+        while start and lines[start - 1].strip() and not stack[start - 1]:
+            start -= 1
+        if start and stack[start - 1]:  # the end of an earlier stack
+            break
+        for n in range(start, end):
+            if names_error(lines[n]):
+                return n, True
+            if nearest is None and NAMED.search(lines[n]):
+                nearest = n, False
+    return nearest
 
 
 def notes(lines):

@@ -50,16 +50,18 @@ else:
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
 SAID = re.compile(rf'(?:^E\s+(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
-                  r'(?:: |\) )(?P<said>.+?)\s*$', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
-#   Elixir's `(Name) message`, and in pytest's `E   pkg.Name: message` lines a name of any form
+                  r'(?:: |\) )(?P<said>.*\S)', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
+#   Elixir's `(Name) message`, and in pytest's `E   pkg.Name: message` lines a name of any form. The message ends at
+#   the line's last non-blank (`.+?\s*$` rescanned the blanks at every step: 130,000 spaces took 80 s)
 NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name
 #   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-STACK_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in '
-                        r'|\.\.\. |--- )')  # a frame printed under its error (JavaScript, Java, C#:
-#   `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby: `from x.rb:3:in`; not a source line `at = f(x)`), or a
-#   line between frames: Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s `--- End of inner exception ...`
+FRAME_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in )')  # a
+#   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
+#   `from x.rb:3:in`; not a source line `at = f(x)`)
+BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s
+#   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
@@ -237,12 +239,17 @@ def stacked_chain(lines):
     """Errors printed above their frames (JavaScript, Java, C#, Ruby), outermost first: [statement lines, ...].
     A statement is the lines just above a block of frames, back to a blank line or another frame, from its first
     line that names something (`Name: `), so log lines printed just before it stay out. The last one not marked
-    as a cause (`Caused by:`, Node's `[cause]:`) is the failure; the cause blocks after it are its causes."""
+    as a cause (`Caused by:`, Node's `[cause]:`) is the failure; the cause blocks after it are its causes. A block
+    starts at a frame: an indented `... done` or `--- checking ---` in a log read as one, so the log line above it was
+    taken for the error, and the real one below was never looked at."""
+    stack = []  # is each line part of a stack: a frame, or a line between frames right under one
+    for i, line in enumerate(lines):
+        stack.append(bool(FRAME_LINE.match(line) or i and stack[i - 1] and BETWEEN_FRAMES.match(line)))
     statements = []
     for i in range(1, len(lines)):
-        if STACK_LINE.match(lines[i]) and not STACK_LINE.match(lines[i - 1]):
+        if stack[i] and not stack[i - 1]:
             start = i
-            while start and lines[start - 1].strip() and not STACK_LINE.match(lines[start - 1]):
+            while start and lines[start - 1].strip() and not stack[start - 1]:
                 start -= 1
             statement = lines[start:i]
             first = next((n for n, line in enumerate(statement) if NAMED.search(line)), 0)

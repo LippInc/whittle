@@ -523,6 +523,27 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(whittle.decoded(b'\x91x\x92'), b'\x91x\x92'.decode(code_page, 'replace'))
 
 
+    def test_an_indented_log_line_is_not_a_stack_frame(self):
+        # `  --- checking 3 sections ---` and `    ... done` read as lines between frames, so the line above them was
+        # taken for the error and the real one under them never looked at: a shrink kept another bug, "verified"
+        report = 'Import report\n  --- checking 3 sections ---\n{}\n'
+        self.assertEqual(whittle.signature(report.format('fatal: negative timeout not allowed')),
+                         'fatal: negative timeout not allowed')
+        self.assertNotEqual(whittle.signature(report.format('fatal: negative timeout not allowed')),
+                            whittle.signature(report.format('fatal: config value missing for key timeout')))
+        self.assertEqual(whittle.signature('job\n    ... done\nfatal: disk full\n'), 'fatal: disk full')
+        self.assertEqual(whittle.signature(JAVA_CAUSE.format(cause='ArithmeticException')),  # under a frame: still one
+                         'RuntimeException: load failed in App.main (from ArithmeticException: x)')
+
+    def test_a_long_run_of_blanks_takes_no_time(self):
+        # `Name: x` then 130,000 spaces took 80 s per fingerprint, in whittle's own process, which no --timeout stops
+        for text in ('log x ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError: a' + ' ' * 40000 + 'b\n'):
+            start = time.perf_counter()
+            self.assertEqual(whittle.signature(text).split()[:2], ['ValueError:', 'a'])
+            whittle.strict(text, 'b')
+            self.assertLess(time.perf_counter() - start, 1)
+
+
 class StrictTest(unittest.TestCase):
     """The strict fingerprint, which an answer must match too before it is called verified, and the rules around it."""
 

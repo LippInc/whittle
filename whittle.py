@@ -56,9 +56,10 @@ NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: 
 #   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-STACK_LINE = re.compile(r'\s+(?:at \S.*[(:]|from \S+:\d+:in |\.\.\. |--- )')  # a frame printed under its error
-#   (JavaScript, Java, C#, Ruby), or a line between frames: Java's `... 3 more`, Node's `... 5 lines matching cause
-#   stack trace ...`, C#'s `--- End of inner exception stack trace ---`
+STACK_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |\.\.\. |--- )')
+#   a frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`;
+#   Ruby: `from x.rb:3:in`; not a source line `at = f(x)`), or a line between frames: Java's `... 3 more`, Node's
+#   `... 5 lines matching cause stack trace ...`, C#'s `--- End of inner exception stack trace ---`
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
@@ -276,7 +277,7 @@ def error_lines(lines):
     written = [i for i, line in enumerate(lines) if line.strip()]
     if not written:
         return ['(no output)']
-    erring = [i for i in written if ERRORISH.search(mask(lines[i]))]
+    erring = [i for i in written if ERRORISH.search(lines[i]) and ERRORISH.search(mask(lines[i]))]  # mask: slow
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(mask(lines[i]))]
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (telling or erring or located or written)[-1]

@@ -23,7 +23,9 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import whittle  # noqa: E402
+from whittlelib.edits import materialize, plan, refine  # noqa: E402
+from whittlelib.fingerprint import signature  # noqa: E402
+from whittlelib.rounds import nested  # noqa: E402
 from test_core import search, textbook_ddmin  # noqa: E402  (same folder: unittest puts tests/ on the path)
 
 CASES = 300  # generated cases per property; the whole file runs in a few seconds
@@ -126,7 +128,7 @@ class StructureProperties(unittest.TestCase):
     def test_blocks_lose_no_byte_at_any_level(self):
         for seed in range(CASES):
             lines = indented_text(random.Random(seed))
-            for regroup in whittle.nested(lines):
+            for regroup in nested(lines):
                 groups = regroup(lines)
                 self.assertEqual([u for units, _ in groups for u in units], lines, f'seed {seed}')
                 self.assertTrue(all(units for units, _ in groups), f'seed {seed}: an empty group')
@@ -161,12 +163,12 @@ class DiffProperties(unittest.TestCase):
         for seed in range(CASES):
             rng = random.Random(seed)
             good, bad = text_pair(rng)
-            slots, groups = whittle.plan({'f': good}, {'f': bad})
-            edits = [line for group in groups for edit in group for line in whittle.refine(edit)]
+            slots, groups = plan({'f': good}, {'f': bad})
+            edits = [line for group in groups for edit in group for line in refine(edit)]
             for _ in range(5):
                 chosen = [e for e in edits if rng.random() < 0.5]
                 rng.shuffle(chosen)  # the order a caller lists them in must not matter
-                got = whittle.materialize(slots, chosen, {'f': good}, {'f': bad}).get('f', good)
+                got = materialize(slots, chosen, {'f': good}, {'f': bad}).get('f', good)
                 self.assertEqual(got, reference_patch(good, chosen), f'seed {seed}')
 
     def test_all_edits_give_bad_and_none_give_good_for_trees(self):
@@ -185,12 +187,12 @@ class DiffProperties(unittest.TestCase):
                     good[f'f{i}'] = g
                 else:
                     good[f'old{i}'], bad[f'new{i}'] = g * 3, g * 3 + b  # mostly the same: a rename
-            slots, groups = whittle.plan(good, bad)
-            edits = [line for group in groups for edit in group for line in whittle.refine(edit)]
+            slots, groups = plan(good, bad)
+            edits = [line for group in groups for edit in group for line in refine(edit)]
             present = lambda files: {k: v for k, v in files.items() if v is not None}
             unchanged = {k: v for k, v in good.items() if bad.get(k) == v}  # diff() leaves these out of the slots
-            self.assertEqual({**unchanged, **present(whittle.materialize(slots, edits, good, bad))}, bad, f'seed {seed}')
-            self.assertEqual({**unchanged, **present(whittle.materialize(slots, [], good, bad))}, good, f'seed {seed}')
+            self.assertEqual({**unchanged, **present(materialize(slots, edits, good, bad))}, bad, f'seed {seed}')
+            self.assertEqual({**unchanged, **present(materialize(slots, [], good, bad))}, good, f'seed {seed}')
 
 
 class SignatureProperties(unittest.TestCase):
@@ -216,10 +218,10 @@ class SignatureProperties(unittest.TestCase):
                                        hex=hex(rng.getrandbits(48)),
                                        uuid='%08x-%04x-%04x-%04x-%012x' % tuple(rng.getrandbits(b) for b in (32, 16, 16, 16, 48)),
                                        n3=rng.randint(0, 10 ** 6))
-            first = whittle.signature(output())
-            self.assertEqual({whittle.signature(output()) for _ in range(5)}, {first}, f'seed {seed}')
+            first = signature(output())
+            self.assertEqual({signature(output()) for _ in range(5)}, {first}, f'seed {seed}')
             other = 'TypeError' if exc != 'TypeError' else 'IndexError'
-            self.assertNotEqual(whittle.signature(output().replace(exc, other)), first, f'seed {seed}')
+            self.assertNotEqual(signature(output().replace(exc, other)), first, f'seed {seed}')
 
 
 if __name__ == '__main__':

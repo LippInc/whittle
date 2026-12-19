@@ -1,0 +1,124 @@
+"""The search: delta debugging (ddmin) over the units of one round, and the rounds, coarse to fine, around it."""
+import array
+import collections
+import hashlib
+import itertools
+
+from .runner import Stop
+
+
+CHECKS = {'shrink': 1, 'diff': 3}  # an answer's check, in --runs: shrink runs it; diff runs it, BAD without it, GOOD
+
+
+def search_cap(runner):
+    """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
+    every run, the first runs and the answer's check included, so the search stops where the check still fits.
+    Before, the check, and a second search's run of the original, ran on top: --max-runs 8 made 15 runs."""
+    args = runner.args
+    if not args.max_runs:
+        return None
+    return args.max_runs - CHECKS.get(getattr(args, 'mode', None), 0) * getattr(args, 'runs', 0)
+
+
+def ddmin(units, fails, runner, on_better):
+    """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
+
+    ddmin splits the units into n chunks and tests each chunk, then each complement. The first candidate that still
+    fails becomes the new set; when none fails it splits twice as fine, and it stops when no single unit can go, so
+    the answer is 1-minimal: removing any one unit makes the failure disappear. Candidates are tuples of the units'
+    original indices, so the cache knows a subset however ddmin reached it. A round's candidates run in parallel, but
+    the winner is always the first failing one in list order: the answer never depends on -j or on timing.
+    """
+    cache = {}  # key(candidate) -> does it fail?
+
+    def key(candidate):
+        """A candidate's 16-byte digest. Keeping and re-hashing the tuples themselves cost memory and time that grew
+        with the square and the cube of the input (4,000 units no run could shrink: 261 MB, 235 s of search alone)."""
+        return hashlib.blake2b(array.array('q', candidate).tobytes(), digest_size=16).digest()
+
+    def first_failing(candidates):
+        """The first candidate in order that fails, running only as many as it takes to know which: the next -j
+        untested ones at a time. Candidates are read as they are needed, so a round never holds all of them."""
+        candidates = iter(candidates)
+        ahead = collections.deque()  # (key, candidate) read but not yet known to pass, in order
+        while True:
+            while len({k for k, _ in ahead if k not in cache}) < runner.args.jobs:
+                candidate = next(candidates, None)
+                if candidate is None:
+                    break
+                ahead.append((key(candidate), candidate))
+            while ahead and ahead[0][0] in cache:
+                k, candidate = ahead.popleft()
+                if cache[k]:
+                    return candidate
+            if not ahead:
+                return None
+            cap = search_cap(runner)
+            if cap is not None and len(runner.runs) >= cap:
+                raise Stop
+            room = runner.args.jobs if cap is None else cap - len(runner.runs)
+            batch = {}
+            for k, candidate in ahead:
+                if k not in cache and len(batch) < min(room, runner.args.jobs):  # -j never runs past --max-runs
+                    batch[k] = candidate
+            cache.update(zip(batch, runner.map(fails, batch.values())))
+
+    units = tuple(units)
+    n = 2  # how many chunks the units are split into
+    while units:  # the empty set goes first in every round: tested once, then answered by the cache
+        size = len(units)
+        cuts = [i * size // n for i in range(n + 1)]
+        chunks = [units[cuts[i]:cuts[i + 1]] for i in range(n)] if size > 1 else []
+        rests = (units[:cuts[i]] + units[cuts[i + 1]:] for i in range(n) if n > 2)  # complements, made one at a time
+        hit = first_failing(itertools.chain([()], chunks, rests))
+        if hit is not None:
+            on_better(hit)
+            n = 2 if hit in chunks else max(n - 1, 2)  # after a complement, keep the granularity
+            units = hit
+        elif n < size:
+            n = min(2 * n, size)
+        else:
+            break
+    return units
+
+
+def reduce(runner, rounds, kept, fails_on, save):
+    """Run ddmin once per round and return the units kept at the end.
+
+    Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
+    lines, tokens; diff: files, hunks, blocks, lines); only removable groups can go. Every smaller failing case is
+    saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
+    """
+    def pick(chosen):
+        """The units of every fixed group and of the chosen removable ones (a set of group numbers), in order."""
+        picked = []
+        for i, (units, removable) in enumerate(groups):
+            if not removable or i in chosen:
+                picked.extend(units)
+        return picked
+
+    def fails(chosen):
+        return fails_on(pick(set(chosen)))
+
+    def better(chosen):
+        """A smaller failing case: it becomes `kept`, and is saved at once."""
+        nonlocal kept
+        kept = pick(set(chosen))
+        save(kept)
+        runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+
+    try:
+        for number, regroup in enumerate(rounds, 1):
+            runner.progress(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+            groups = regroup(kept)
+            removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
+            better(ddmin(removable, fails, runner, better))
+    except (Stop, KeyboardInterrupt) as stop:
+        runner.stopped = True
+        if isinstance(stop, KeyboardInterrupt):
+            runner.interrupted = True
+        runner.stop_all()
+        runner.progress('')
+        print('stopped early: reporting the smallest failing case found so far')
+    runner.progress('')
+    return kept

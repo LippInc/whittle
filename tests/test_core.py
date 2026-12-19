@@ -24,7 +24,18 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import whittle  # noqa: E402
+from whittlelib.cli import main, parse  # noqa: E402
+from whittlelib.edits import describe, materialize, plan, refine  # noqa: E402
+from whittlelib.files import rmtree, write_file  # noqa: E402
+from whittlelib.fingerprint import fails_otherwise, failure, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
+from whittlelib.inputs import escapes, load, read_env  # noqa: E402
+from whittlelib.masking import mask, Source, Whole  # noqa: E402
+from whittlelib.output import InputScope, MESSAGE_TAIL  # noqa: E402
+from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
+from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
+from whittlelib.runner import decoded, ends, Runner, Stop  # noqa: E402
+from whittlelib.search import ddmin, reduce  # noqa: E402
+from whittlelib.workspace import stage, survey  # noqa: E402
 
 
 def fake_runner(jobs=4, max_runs=None):
@@ -45,7 +56,7 @@ def search(units, interesting, jobs=4, max_runs=None):
             runner.runs.append(candidate)
         return interesting({units[i] for i in candidate})
     try:
-        answer = whittle.ddmin(range(len(units)), fails, runner, better.append)
+        answer = ddmin(range(len(units)), fails, runner, better.append)
     finally:
         runner.pool.shutdown()
     return [units[i] for i in answer], calls, better
@@ -133,7 +144,7 @@ class DdminTest(unittest.TestCase):
         self.assertEqual(sizes[-1], 1)
 
     def test_max_runs_stops_the_search(self):
-        with self.assertRaises(whittle.Stop):
+        with self.assertRaises(Stop):
             search(list(range(64)), lambda s: {3, 60} <= s, jobs=1, max_runs=5)
 
     def test_max_runs_is_never_passed_with_parallel_jobs(self):
@@ -146,9 +157,9 @@ class DdminTest(unittest.TestCase):
                     runner.runs.append(candidate)
                     return {3, 60} <= set(candidate)
                 with self.subTest(jobs=jobs, cap=cap):
-                    with self.assertRaises(whittle.Stop):
+                    with self.assertRaises(Stop):
                         try:
-                            whittle.ddmin(range(64), fails, runner, lambda _: None)
+                            ddmin(range(64), fails, runner, lambda _: None)
                         finally:
                             runner.pool.shutdown()
                     self.assertLessEqual(len(runner.runs), cap)
@@ -167,7 +178,7 @@ class DdminTest(unittest.TestCase):
             return 37 in units
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            kept = whittle.reduce(runner, [whittle.each], list(range(64)), fails_on, saved.append)
+            kept = reduce(runner, [each], list(range(64)), fails_on, saved.append)
         runner.pool.shutdown()
         self.assertEqual(kept, saved[-1])
         self.assertIn(37, kept)
@@ -184,7 +195,7 @@ class DdminTest(unittest.TestCase):
         tracemalloc.start()
         start = time.monotonic()
         try:
-            answer = whittle.ddmin(range(size), fails, runner, lambda better: None)
+            answer = ddmin(range(size), fails, runner, lambda better: None)
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
@@ -204,15 +215,15 @@ class SignatureTest(unittest.TestCase):
         return self.TRACE.format(path=path, line=line, func=func, hex=hex, when=when)
 
     def test_same_failure_with_different_paths_numbers_and_times(self):
-        one = whittle.signature(self.trace())
-        two = whittle.signature(self.trace(path='C:\\Users\\x\\AppData\\Local\\Temp\\whittle-9\\123', line=77,
+        one = signature(self.trace())
+        two = signature(self.trace(path='C:\\Users\\x\\AppData\\Local\\Temp\\whittle-9\\123', line=77,
                                            hex='0xdeadbeef', when='2027-01-02T03:04:05.999'))
         self.assertEqual(one, two)
         self.assertEqual(one, 'ValueError: bad value at <hex> (N-N-NTN:N:N.N) in parse_price')
 
     def test_different_message_is_a_different_failure(self):
-        self.assertNotEqual(whittle.signature(self.trace()),
-                            whittle.signature(self.trace().replace('ValueError: bad value', 'ValueError: no value')))
+        self.assertNotEqual(signature(self.trace()),
+                            signature(self.trace().replace('ValueError: bad value', 'ValueError: no value')))
 
     def test_pytest_traceback_without_function_names(self):
         # pytest prints no 'File ..., in f' lines, so the message is what tells two TypeErrors apart (pytest #15412)
@@ -221,46 +232,46 @@ class SignatureTest(unittest.TestCase):
                'src/_pytest/approx.py:452: TypeError\nFAILED testing/test_x.py::test_rel\n')
         drift = out.replace('expected value must support abs(...) when relative tolerance is used, got NoneType',
                             'ApproxScalar.__init__() takes 1 positional argument but 5 were given')
-        self.assertEqual(whittle.signature(out), 'TypeError: expected value must support abs(...) when relative '
+        self.assertEqual(signature(out), 'TypeError: expected value must support abs(...) when relative '
                          'tolerance is used, got NoneType testing/test_x.py::test_rel')
-        self.assertNotEqual(whittle.signature(out), whittle.signature(drift))
+        self.assertNotEqual(signature(out), signature(drift))
         source = out.replace('>       approx', '        at = approx(x)\n>       approx')  # a source line, no JS frame
-        self.assertEqual(whittle.signature(source), whittle.signature(out))
+        self.assertEqual(signature(source), signature(out))
         summary = out + 'FAILED testing/test_x.py::test_rel - TypeError: expected value must support abs(...) when re...\n'
-        self.assertEqual(whittle.signature(summary), whittle.signature(out))  # the E line, not the summary's cut copy
+        self.assertEqual(signature(summary), signature(out))  # the E line, not the summary's cut copy
 
     def test_quoted_values_and_module_prefix(self):
-        one = whittle.signature("json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 9 (char 8)\n")
-        two = whittle.signature('json.decoder.JSONDecodeError: Expecting "," delimiter: line 4 column 2 (char 70)\n')
+        one = signature("json.decoder.JSONDecodeError: Expecting ',' delimiter: line 1 column 9 (char 8)\n")
+        two = signature('json.decoder.JSONDecodeError: Expecting "," delimiter: line 4 column 2 (char 70)\n')
         self.assertEqual(one, two)
         self.assertEqual(one, 'JSONDecodeError: Expecting <str> delimiter: line N column N (char N)')
 
     def test_different_innermost_function_is_a_different_failure(self):
-        self.assertNotEqual(whittle.signature(self.trace()), whittle.signature(self.trace(func='load')))
+        self.assertNotEqual(signature(self.trace()), signature(self.trace(func='load')))
 
     def test_javascript_stack_names_the_first_frame(self):
         js = 'TypeError: x is undefined\n    at parsePrice (/app/p.js:3:9)\n    at main (/app/m.js:1:1)\n'
-        self.assertEqual(whittle.signature(js), 'TypeError: x is undefined in parsePrice')
+        self.assertEqual(signature(js), 'TypeError: x is undefined in parsePrice')
 
     def test_failed_tests_are_part_of_it(self):
         out = 'FAILED tests/test_a.py::test_one - AssertionError\nFAILED tests/test_b.py::test_two\n'
-        self.assertIn('tests/test_a.py::test_one', whittle.signature(out))
-        self.assertIn('tests/test_b.py::test_two', whittle.signature(out))
+        self.assertIn('tests/test_a.py::test_one', signature(out))
+        self.assertIn('tests/test_b.py::test_two', signature(out))
 
     def test_plain_output_uses_the_last_error_line_masked(self):
-        one = whittle.signature('starting\nerror: cannot open /tmp/abc/1.cfg (code 13)\nbye\n')
-        two = whittle.signature('starting\nerror: cannot open /tmp/xyz/2.cfg (code 13)\nbye\n')
+        one = signature('starting\nerror: cannot open /tmp/abc/1.cfg (code 13)\nbye\n')
+        two = signature('starting\nerror: cannot open /tmp/xyz/2.cfg (code 13)\nbye\n')
         self.assertEqual(one, two)
-        f1 = whittle.signature('starting\nfatal failure opening /tmp/abc/1.cfg (code 13)\nbye\n')
-        f2 = whittle.signature('starting\nfatal failure opening /tmp/xyz/2.cfg (code 13)\nbye\n')
+        f1 = signature('starting\nfatal failure opening /tmp/abc/1.cfg (code 13)\nbye\n')
+        f2 = signature('starting\nfatal failure opening /tmp/xyz/2.cfg (code 13)\nbye\n')
         self.assertEqual(f1, f2)
-        self.assertEqual(whittle.signature(''), '(no output)')
+        self.assertEqual(signature(''), '(no output)')
 
     def test_a_cut_message_says_so(self):
         long = 'ValueError: ' + 'word ' * 40 + 'end\n'
-        self.assertEqual(whittle.signature(long), 'ValueError: ' + ('word ' * 40)[:120] + '...')
-        self.assertEqual(whittle.signature('ValueError: short\n'), 'ValueError: short')
-        self.assertTrue(whittle.signature('error: ' + 'x' * 300).endswith('x' * 193 + '...'))
+        self.assertEqual(signature(long), 'ValueError: ' + ('word ' * 40)[:120] + '...')
+        self.assertEqual(signature('ValueError: short\n'), 'ValueError: short')
+        self.assertTrue(signature('error: ' + 'x' * 300).endswith('x' * 193 + '...'))
 
     def test_a_chained_exception_names_its_cause(self):
         # held-out attack: RuntimeError('wrapper') raised from a ValueError and from a KeyError read as one failure,
@@ -269,79 +280,79 @@ class SignatureTest(unittest.TestCase):
             return ('Traceback (most recent call last):\n  File "p.py", line 3, in <module>\n    parse()\n'
                     f'{cause}\n\n{how}\n\nTraceback (most recent call last):\n  File "p.py", line 5, in <module>\n'
                     "    raise RuntimeError('wrapper') from e\nRuntimeError: wrapper\n")
-        one = whittle.signature(chain('ValueError: inner A'))
+        one = signature(chain('ValueError: inner A'))
         self.assertEqual(one, 'RuntimeError: wrapper in <module> (from ValueError: inner A)')
-        self.assertNotEqual(one, whittle.signature(chain("KeyError: 'inner'")))
-        self.assertEqual(whittle.signature(chain('ValueError', 'During handling of the above exception, another '
+        self.assertNotEqual(one, signature(chain("KeyError: 'inner'")))
+        self.assertEqual(signature(chain('ValueError', 'During handling of the above exception, another '
                                                  'exception occurred:')), 'RuntimeError: wrapper in <module> (from ValueError)')
-        self.assertEqual(whittle.signature(chain('ValueError: inner A').replace('The above', 'Above')),
+        self.assertEqual(signature(chain('ValueError: inner A').replace('The above', 'Above')),
                          'RuntimeError: wrapper in <module>')  # no chain line, no cause
 
     def test_colour_codes_are_not_part_of_it(self):
         # held-out attack: a program that colours its error printed the target as `mValueError: bug alpham`
-        self.assertEqual(whittle.signature('\x1b[31mValueError: bug alpha\x1b[0m\n'), 'ValueError: bug alpha')
-        self.assertEqual(whittle.signature('\x1b[1;31merror:\x1b[0m cannot open \x1b]8;;file:///a\x07a\x1b]8;;\x07\n'),
+        self.assertEqual(signature('\x1b[31mValueError: bug alpha\x1b[0m\n'), 'ValueError: bug alpha')
+        self.assertEqual(signature('\x1b[1;31merror:\x1b[0m cannot open \x1b]8;;file:///a\x07a\x1b]8;;\x07\n'),
                          'error: cannot open a')
 
     def test_mask(self):
-        self.assertEqual(whittle.mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
+        self.assertEqual(mask('id 123e4567-e89b-12d3-a456-426614174000 at 0xFF in /a/b.c line 7'),
                          'id <uuid> at <hex> in <path> line N')
-        self.assertEqual(whittle.mask("can't read '1, 2' or \"3, 4\""), "can't read <str> or <str>")  # an apostrophe opens nothing
-        self.assertEqual(whittle.mask("it's 1 thing' now"), "it's N thing' now")  # nor with a stray quote after it
-        self.assertEqual(whittle.mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'price2'")  # digits stay: 'col1' drifted to 'col2'
-        self.assertEqual(whittle.mask("['git', '-C']"), "['git', <str>]")
-        self.assertEqual(whittle.mask("KeyError: 'price' in 'tmpxu30sxln'"), "KeyError: 'price' in <str>")  # a word stays
+        self.assertEqual(mask("can't read '1, 2' or \"3, 4\""), "can't read <str> or <str>")  # an apostrophe opens nothing
+        self.assertEqual(mask("it's 1 thing' now"), "it's N thing' now")  # nor with a stray quote after it
+        self.assertEqual(mask("KeyError: 'tax-rate' 'unit.price' 'price2'"), "KeyError: 'tax-rate' 'unit.price' 'price2'")  # digits stay: 'col1' drifted to 'col2'
+        self.assertEqual(mask("['git', '-C']"), "['git', <str>]")
+        self.assertEqual(mask("KeyError: 'price' in 'tmpxu30sxln'"), "KeyError: 'price' in <str>")  # a word stays
 
     def test_mask_keeps_digits_in_quoted_words(self):
-        self.assertEqual(whittle.mask("KeyError: 'col1'"), "KeyError: 'col1'")
-        self.assertNotEqual(whittle.mask("KeyError: 'col1'"), whittle.mask("KeyError: 'col2'"))
-        self.assertNotEqual(whittle.mask('KeyError: "col1"'), whittle.mask('KeyError: "col2"'))
-        self.assertEqual(whittle.mask("KeyError: 'col1' at line 42"), "KeyError: 'col1' at line N")
-        self.assertEqual(whittle.mask("tmpxu30sxln"), '<tmp>')
-        self.assertEqual(whittle.mask("KeyError: 'tmpxu30sxln'"), 'KeyError: <str>')
+        self.assertEqual(mask("KeyError: 'col1'"), "KeyError: 'col1'")
+        self.assertNotEqual(mask("KeyError: 'col1'"), mask("KeyError: 'col2'"))
+        self.assertNotEqual(mask('KeyError: "col1"'), mask('KeyError: "col2"'))
+        self.assertEqual(mask("KeyError: 'col1' at line 42"), "KeyError: 'col1' at line N")
+        self.assertEqual(mask("tmpxu30sxln"), '<tmp>')
+        self.assertEqual(mask("KeyError: 'tmpxu30sxln'"), 'KeyError: <str>')
 
     def test_mask_keeps_keys_in_any_script(self):
         # held-out attacker 6: KeyError 'žanr' and 'šokk' both read <str>, and the shrink drifted to the other key
         for a, b in (('žanr', 'šokk'), ('цена', 'имя'), ('価格', '名前')):
-            self.assertEqual(whittle.mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
-            self.assertNotEqual(whittle.mask(f"KeyError: '{a}'"), whittle.mask(f"KeyError: '{b}'"))
-        self.assertEqual(whittle.mask("KeyError: '9lives'"), 'KeyError: <str>')  # a digit first is a value, not a key
+            self.assertEqual(mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
+            self.assertNotEqual(mask(f"KeyError: '{a}'"), mask(f"KeyError: '{b}'"))
+        self.assertEqual(mask("KeyError: '9lives'"), 'KeyError: <str>')  # a digit first is a value, not a key
 
     def test_mask_keeps_short_spaced_quoted_keys(self):
-        self.assertEqual(whittle.mask("KeyError: 'first name'"), "KeyError: 'first name'")
-        self.assertNotEqual(whittle.mask("KeyError: 'first name'"), whittle.mask("KeyError: 'last name'"))
-        self.assertNotEqual(whittle.mask('KeyError: "first name"'), whittle.mask('KeyError: "last name"'))
-        self.assertEqual(whittle.mask("KeyError: 'user-name' 'db.host'"), "KeyError: 'user-name' 'db.host'")
-        self.assertEqual(whittle.mask("ValueError: 'this quoted sentence is definitely longer than forty characters'"),
+        self.assertEqual(mask("KeyError: 'first name'"), "KeyError: 'first name'")
+        self.assertNotEqual(mask("KeyError: 'first name'"), mask("KeyError: 'last name'"))
+        self.assertNotEqual(mask('KeyError: "first name"'), mask('KeyError: "last name"'))
+        self.assertEqual(mask("KeyError: 'user-name' 'db.host'"), "KeyError: 'user-name' 'db.host'")
+        self.assertEqual(mask("ValueError: 'this quoted sentence is definitely longer than forty characters'"),
                          'ValueError: <str>')
-        self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 19}'"), f"KeyError: '{'a' * 20} {'b' * 19}'")
-        self.assertEqual(whittle.mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
-        self.assertEqual(whittle.mask("KeyError: 'first  name' '1 x' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
+        self.assertEqual(mask(f"KeyError: '{'a' * 20} {'b' * 19}'"), f"KeyError: '{'a' * 20} {'b' * 19}'")
+        self.assertEqual(mask(f"KeyError: '{'a' * 20} {'b' * 20}'"), 'KeyError: <str>')
+        self.assertEqual(mask("KeyError: 'first  name' '1 x' 'my tmpxu30sxln'"), 'KeyError: <str> <str> <str>')
 
     def test_mask_keeps_stray_nul_tags_in_the_input(self):
         # mask() hides kept quoted words behind '<\x00>' while masking paths and numbers; when the input already holds
         # that tag (or a longer one), it picks a longer tag so nothing in the input is lost or doubled
         plain = "before  KeyError: 'price' and 'bad, value 123' after  'col1' in /tmp/a line 42"
         tagged = "before <\x00> KeyError: 'price' and 'bad, value 123' after <\x00\x00> 'col1' in /tmp/a line 42"
-        self.assertEqual(whittle.mask(plain), "before  KeyError: 'price' and <str> after  'col1' in <path> line N")
-        self.assertEqual(whittle.mask(tagged),
+        self.assertEqual(mask(plain), "before  KeyError: 'price' and <str> after  'col1' in <path> line N")
+        self.assertEqual(mask(tagged),
                          "before <\x00> KeyError: 'price' and <str> after <\x00\x00> 'col1' in <path> line N")
-        self.assertEqual(whittle.mask(tagged).replace('<\x00\x00>', '').replace('<\x00>', ''), whittle.mask(plain))
+        self.assertEqual(mask(tagged).replace('<\x00\x00>', '').replace('<\x00>', ''), mask(plain))
 
     def test_mask_keeps_a_stray_slot_tag_in_the_input(self):
         # round 3 (C1): the strict mask's second tag, '<\x01>' (where a copy of the input goes), had no test; an output
         # holding it keeps it as it is, and a copy of the input still reads <in>
         source = 'price col1 value'
         for tagged in ("KeyError: <\x01> 'col1' and <\x01\x01> 'zebra'", "<\x01>'col1'<\x01>"):
-            whole = whittle.mask(tagged, whittle.Source(source), 2000)
+            whole = mask(tagged, Source(source), 2000)
             self.assertEqual(whole.count('<in>'), tagged.count("'col1'"), whole)
             self.assertEqual(whole.replace('<in>', "'col1'"), tagged, whole)
             self.assertEqual(whole.echoes, ('col1',) * tagged.count("'col1'"))
-        self.assertEqual(whittle.mask("KeyError: <\x01> 'col1'"), "KeyError: <\x01> 'col1'")
+        self.assertEqual(mask("KeyError: <\x01> 'col1'"), "KeyError: <\x01> 'col1'")
 
     def test_the_cache_of_searched_pieces_stays_bounded_and_right(self):
         # round 3 (C2): the cache of pieces searched for in the input is emptied at 4,096 entries; no test reached it
-        source = whittle.Source('alpha beta ' + ''.join(f'x{i}y' for i in range(5000)))
+        source = Source('alpha beta ' + ''.join(f'x{i}y' for i in range(5000)))
         for i in range(5000):
             self.assertTrue(source.holds(f'{i}y', [1]))
             self.assertLessEqual(len(source.searched), 4096)
@@ -357,35 +368,35 @@ class SignatureTest(unittest.TestCase):
                  'C:\\Users\\x\\repro.c:9:1: error: cascading noise\n'
                  '2 errors generated.\n')
         moved = 'repro.c:1:2: error: internal compiler codegen failure\n1 error generated.\n'
-        self.assertEqual(whittle.signature(clang), 'error: internal compiler codegen failure')
-        self.assertEqual(whittle.signature(clang), whittle.signature(moved))
-        self.assertEqual(whittle.signature('a.c:4:1: fatal error: missing.h: No such file\n1 error generated.\n'),
+        self.assertEqual(signature(clang), 'error: internal compiler codegen failure')
+        self.assertEqual(signature(clang), signature(moved))
+        self.assertEqual(signature('a.c:4:1: fatal error: missing.h: No such file\n1 error generated.\n'),
                          'fatal error: missing.h: No such file')
-        self.assertEqual(whittle.signature('src/a.py:12: error: Incompatible types\nFound 1 error in 1 file\n'),
+        self.assertEqual(signature('src/a.py:12: error: Incompatible types\nFound 1 error in 1 file\n'),
                          'error: Incompatible types')
         rustc = ('error[E0308]: mismatched types\n  --> src/main.rs:3:14\n'
                  'error: aborting due to 1 previous error\n')
-        self.assertEqual(whittle.signature(rustc), 'error[E0308]: mismatched types')
+        self.assertEqual(signature(rustc), 'error[E0308]: mismatched types')
         # a plain `error:` line with no location and no code uses the last-error-line fallback, which passes over a
         # count of errors (it read the same for every error, so a shrink drifted to the easiest one)
-        self.assertEqual(whittle.signature('error: first plain\nerror: aborting due to 1 previous error\n'),
+        self.assertEqual(signature('error: first plain\nerror: aborting due to 1 previous error\n'),
                          'error: first plain')
-        self.assertEqual(whittle.signature('error: aborting due to 1 previous error\n'),
+        self.assertEqual(signature('error: aborting due to 1 previous error\n'),
                          'error: aborting due to N previous error')  # a count alone is still something
         # a Python exception still takes precedence over a compiler-style diagnostic
         mixed = 'repro.c:1:1: error: bad\nRuntimeError: wrapper failed\n'
-        self.assertEqual(whittle.signature(mixed), 'RuntimeError: wrapper failed')
+        self.assertEqual(signature(mixed), 'RuntimeError: wrapper failed')
 
     def test_mask_keeps_backslash_escapes_and_masks_real_paths(self):
         # held-out attack: `\z` and `\q` both matched the path rule and became `<path>`, shrinking patterns.txt to 0 bytes
-        self.assertEqual(whittle.mask(r'PatternError: bad escape \z at position 0'),
+        self.assertEqual(mask(r'PatternError: bad escape \z at position 0'),
                          r'PatternError: bad escape \z at position N')
-        self.assertNotEqual(whittle.mask(r'bad escape \z at position 0'), whittle.mask(r'bad escape \q at position 0'))
+        self.assertNotEqual(mask(r'bad escape \z at position 0'), mask(r'bad escape \q at position 0'))
         for esc in (r'\x81', r'\u00e9', r'\U0001f600', r'\N{LATIN SMALL LETTER A}', r'\N{FOO}'):
-            self.assertEqual(whittle.mask(f'bad escape {esc} at position 3'), f'bad escape {esc} at position N')
-        self.assertNotEqual(whittle.mask(r'bad escape \x81'), whittle.mask(r'bad escape \x82'))
+            self.assertEqual(mask(f'bad escape {esc} at position 3'), f'bad escape {esc} at position N')
+        self.assertNotEqual(mask(r'bad escape \x81'), mask(r'bad escape \x82'))
         for path in (r'C:\Users\x\a.py', r'C:\z', r'\\server\share\f', r'\Temp\tmp1\f.txt', r'\x\y', r'\z/a', '/tmp/x'):
-            self.assertEqual(whittle.mask(f'in {path} line 7'), 'in <path> line N', path)
+            self.assertEqual(mask(f'in {path} line 7'), 'in <path> line N', path)
 
 
 PY_TRACE = ('Traceback (most recent call last):\n  File "C:\\app\\balances.py", line 23, in <module>\n'
@@ -412,33 +423,33 @@ class FormatsTest(unittest.TestCase):
 
     def test_an_exception_of_any_name_keeps_its_message(self):
         # NegativeBalance(Exception) and JavaScript's plain Error: the name matched no *Error/*Exception pattern
-        negative = whittle.signature(PY_TRACE.format(said='NegativeBalance: negative balance not allowed: -50'))
+        negative = signature(PY_TRACE.format(said='NegativeBalance: negative balance not allowed: -50'))
         self.assertEqual(negative, 'NegativeBalance: negative balance not allowed: -N in validate')
-        self.assertNotEqual(negative, whittle.signature(PY_TRACE.format(said='EmptyPayload: file has zero rows')))
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='EmptyPayload')), 'EmptyPayload in validate')
-        node = whittle.signature(NODE.format(said='Error: Negative amount forbidden by ledger rule'))
+        self.assertNotEqual(negative, signature(PY_TRACE.format(said='EmptyPayload: file has zero rows')))
+        self.assertEqual(signature(PY_TRACE.format(said='EmptyPayload')), 'EmptyPayload in validate')
+        node = signature(NODE.format(said='Error: Negative amount forbidden by ledger rule'))
         self.assertEqual(node, 'Error: Negative amount forbidden by ledger rule in validateCsv')
-        self.assertNotEqual(node, whittle.signature(NODE.format(said='Error: CSV file is empty: missing header row')))
+        self.assertNotEqual(node, signature(NODE.format(said='Error: CSV file is empty: missing header row')))
         csharp = 'Unhandled exception. System.InvalidOperationException: {}\n   at Program.Main(String[] args) in C:\\a\\P.cs:line 5\n'
-        self.assertEqual(whittle.signature(csharp.format('Sequence contains no elements')),
+        self.assertEqual(signature(csharp.format('Sequence contains no elements')),
                          'InvalidOperationException: Sequence contains no elements in Program.Main')
         ruby = "x.rb:3:in 'validate': {} (NegativeBalance)\n\tfrom x.rb:7:in '<main>'\n"
-        self.assertNotEqual(whittle.signature(ruby.format('negative balance')), whittle.signature(ruby.format('empty file')))
+        self.assertNotEqual(signature(ruby.format('negative balance')), signature(ruby.format('empty file')))
 
     def test_java_and_node_exceptions_keep_their_messages(self):
-        java = whittle.signature(JAVA.format(said='Negative inventory quantity prohibited'))
+        java = signature(JAVA.format(said='Negative inventory quantity prohibited'))
         self.assertEqual(java, 'IllegalArgumentException: Negative inventory quantity prohibited in Inventory.process')
-        self.assertNotEqual(java, whittle.signature(JAVA.format(said='Empty CSV input')))
-        self.assertEqual(java, whittle.signature('loading rows 1..5\n' + JAVA.format(said='Negative inventory quantity '
+        self.assertNotEqual(java, signature(JAVA.format(said='Empty CSV input')))
+        self.assertEqual(java, signature('loading rows 1..5\n' + JAVA.format(said='Negative inventory quantity '
                                                                                     'prohibited')))  # a log line above
-        node = whittle.signature(NODE_ASSERT.format(said='Amount must be non-negative'))
+        node = signature(NODE_ASSERT.format(said='Amount must be non-negative'))
         self.assertEqual(node, 'AssertionError [ERR_ASSERTION]: Amount must be non-negative in Object.<anonymous>')
-        self.assertNotEqual(node, whittle.signature(NODE_ASSERT.format(said='File must not be empty')))
-        self.assertEqual(whittle.signature(JAVA_CAUSE.format(cause='ArithmeticException')),
+        self.assertNotEqual(node, signature(NODE_ASSERT.format(said='File must not be empty')))
+        self.assertEqual(signature(JAVA_CAUSE.format(cause='ArithmeticException')),
                          'RuntimeException: load failed in App.main (from ArithmeticException: x)')
-        self.assertEqual(whittle.signature(NODE_CAUSE.format(cause='TypeError')), 'Error: outer (from TypeError: inner)')
-        self.assertNotEqual(whittle.signature(NODE_CAUSE.format(cause='TypeError')),
-                            whittle.signature(NODE_CAUSE.format(cause='RangeError')))
+        self.assertEqual(signature(NODE_CAUSE.format(cause='TypeError')), 'Error: outer (from TypeError: inner)')
+        self.assertNotEqual(signature(NODE_CAUSE.format(cause='TypeError')),
+                            signature(NODE_CAUSE.format(cause='RangeError')))
 
     def test_a_chained_cause_survives_windows_line_ends(self):
         # Python on Windows ends every line in \r\n, and the chain line (`... the following exception:`) then never
@@ -447,65 +458,65 @@ class FormatsTest(unittest.TestCase):
                  'The above exception was the direct cause of the following exception:\n\n'
                  'Traceback (most recent call last):\n  File "c.py", line 13, in load\n'
                  "    raise RuntimeError('failed to load file') from e\nRuntimeError: failed to load file\n")
-        zero = whittle.signature(chain.format(cause='ZeroDivisionError: division by zero').replace('\n', '\r\n'))
+        zero = signature(chain.format(cause='ZeroDivisionError: division by zero').replace('\n', '\r\n'))
         self.assertEqual(zero, 'RuntimeError: failed to load file in load (from ZeroDivisionError: division by zero)')
-        self.assertNotEqual(zero, whittle.signature(chain.format(cause="KeyError: 'missing_header_key'").replace('\n', '\r\n')))
+        self.assertNotEqual(zero, signature(chain.format(cause="KeyError: 'missing_header_key'").replace('\n', '\r\n')))
 
     def test_every_line_of_a_message_counts(self):
-        reason = whittle.signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n  - rows[15].tax must be >= 0'))
+        reason = signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n  - rows[15].tax must be >= 0'))
         self.assertEqual(reason, 'ValueError: Schema validation failed: - rows[N].tax must be >= N in validate')
-        self.assertNotEqual(reason, whittle.signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n'
+        self.assertNotEqual(reason, signature(PY_TRACE.format(said='ValueError: Schema validation failed:\n'
                                                                            '  - document is empty')))
-        self.assertEqual(whittle.signature(NODE.format(said='Error: first line\nsecond line')),
+        self.assertEqual(signature(NODE.format(said='Error: first line\nsecond line')),
                          'Error: first line second line in validateCsv')
 
     def test_a_count_of_errors_is_not_the_error(self):
         # ESLint prints the error, then `✖ 1 problem (1 error, 0 warnings)`: the first error without its place wins;
         # for plain error lines, the count is passed over, and a place like `21:1` before `error` is not a count
         lint = 'C:\\app\\src.js\n  {}:1  error  {}\n\n\u2716 1 problem (1 error, 0 warnings)\n'
-        found = whittle.signature(lint.format(21, 'eval can be harmful  no-eval'))
+        found = signature(lint.format(21, 'eval can be harmful  no-eval'))
         self.assertEqual(found, 'error: eval can be harmful  no-eval')
-        self.assertNotEqual(found, whittle.signature(lint.format(1, 'Empty source file  no-empty-file')))
-        self.assertEqual(whittle.signature('Fatal: config broken\nFound 2 errors in 1 file\n'), 'Fatal: config broken')
-        self.assertEqual(whittle.signature('src.js 21:1 error happened\n1 error found\n'), 'src.js N:N error happened')
+        self.assertNotEqual(found, signature(lint.format(1, 'Empty source file  no-empty-file')))
+        self.assertEqual(signature('Fatal: config broken\nFound 2 errors in 1 file\n'), 'Fatal: config broken')
+        self.assertEqual(signature('src.js 21:1 error happened\n1 error found\n'), 'src.js N:N error happened')
 
     def test_what_a_compiler_prints_under_its_error_counts(self):
         rustc = 'error[E0308]: mismatched types\n --> {path}:12:18\n   |\n12 |     let x: i32 = 3.14;\n   |      {mark}\n\n' \
                 'error: aborting due to 1 previous error\n'
-        floating = whittle.signature(rustc.format(path='/t/a.rs', mark='^^^^ expected `i32`, found floating-point number'))
+        floating = signature(rustc.format(path='/t/a.rs', mark='^^^^ expected `i32`, found floating-point number'))
         self.assertEqual(floating, 'error[E0308]: mismatched types expected `i32`, found floating-point number')
         empty = ('error[E0308]: mismatched types\n --> /t/a.rs:1:1\n  |\n  = note: expected `main`, found empty crate\n\n'
                  'error: aborting due to 1 previous error\n')
-        self.assertNotEqual(floating, whittle.signature(empty))
+        self.assertNotEqual(floating, signature(empty))
         gcc = 'repro.c:3:5: error: x undeclared\n    3 |     {line}\n      |     ^\n1 error generated.\n'
-        self.assertEqual(whittle.signature(gcc.format(line='x = 1;')), 'error: x undeclared')  # the copied source line
-        self.assertEqual(whittle.signature(gcc.format(line='x=1;')), 'error: x undeclared')    # shrinks with the input
+        self.assertEqual(signature(gcc.format(line='x = 1;')), 'error: x undeclared')  # the copied source line
+        self.assertEqual(signature(gcc.format(line='x=1;')), 'error: x undeclared')    # shrinks with the input
 
     def test_a_message_under_a_line_that_ends_in_a_colon_counts(self):
         panic = ("thread 'main' panicked at src/main.rs:2:5:\n{}\n"
                  'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n')
-        bounds = whittle.signature(panic.format('index out of bounds: the len is 3 but the index is 5'))
+        bounds = signature(panic.format('index out of bounds: the len is 3 but the index is 5'))
         self.assertIn('index out of bounds', bounds)
-        self.assertNotEqual(bounds, whittle.signature(panic.format('attempt to divide by zero')))
+        self.assertNotEqual(bounds, signature(panic.format('attempt to divide by zero')))
 
     def test_an_exit_status_in_a_message_is_kept(self):
         called = ("subprocess.CalledProcessError: Command '['C:\\\\py\\\\python.exe', 'tool.py', 'C:\\\\t\\\\1\\\\ice.txt']' "
                   'returned non-zero exit status {}.\n')
-        crash = whittle.signature(called.format(99))
+        crash = signature(called.format(99))
         self.assertEqual(crash, "CalledProcessError: Command '[<str>, 'tool.py', <str>]' returned non-zero exit status 99.")
-        self.assertNotEqual(crash, whittle.signature(called.format(2)))
-        self.assertEqual(whittle.mask('exit code 3 after 12 s, errno 13, signal 11'), 'exit code 3 after N s, errno 13, signal 11')
+        self.assertNotEqual(crash, signature(called.format(2)))
+        self.assertEqual(mask('exit code 3 after 12 s, errno 13, signal 11'), 'exit code 3 after N s, errno 13, signal 11')
 
     def test_ids_without_0x_do_not_split_a_failure(self):
-        ids = {whittle.signature(f'RuntimeError: trace {i} failed\n') for i in ('d4c3cd8c91a0', '9f1e22ab03c4', '123456789012')}
+        ids = {signature(f'RuntimeError: trace {i} failed\n') for i in ('d4c3cd8c91a0', '9f1e22ab03c4', '123456789012')}
         self.assertEqual(ids, {'RuntimeError: trace N failed'})
-        self.assertEqual(whittle.mask('commit e3c1732, see deadbeef'), 'commit N, see deadbeef')  # no digit: a word
+        self.assertEqual(mask('commit e3c1732, see deadbeef'), 'commit N, see deadbeef')  # no digit: a word
 
     def test_curly_quotes_and_backticks_are_quoted_values(self):
         payload = 'hello ' * 10 + 'BAD'
         for start, end in ('\u2018\u2019', '\u201c\u201d', '``', '\u00ab\u00bb'):
-            self.assertEqual(whittle.mask(f'unexpected token {start}{payload}{end} in input'), 'unexpected token <str> in input')
-            self.assertEqual(whittle.mask(f'expected {start}i32{end}'), f'expected {start}i32{end}')  # a short one stays
+            self.assertEqual(mask(f'unexpected token {start}{payload}{end} in input'), 'unexpected token <str> in input')
+            self.assertEqual(mask(f'expected {start}i32{end}'), f'expected {start}i32{end}')  # a short one stays
 
     def test_other_languages_and_tools_keep_their_message(self):
         # beyond the tester's cases: each pair is two bugs, and the second line of a pair names the first bug again
@@ -539,14 +550,14 @@ class FormatsTest(unittest.TestCase):
              'panic: runtime error: index out of range [7] with length 2\n\ngoroutine 1 [running]:\nmain.main()\n'),
         ]
         for one, other, again in pairs:
-            self.assertNotEqual(whittle.signature(one), whittle.signature(other), one)
-            self.assertEqual(whittle.signature(one), whittle.signature(again), one)
+            self.assertNotEqual(signature(one), signature(other), one)
+            self.assertEqual(signature(one), signature(again), one)
 
     def test_output_in_the_windows_code_page_is_read(self):
         # Python on Windows writes to a pipe in cp1252: ‘ arrived as byte 0x91, U+FFFD in UTF-8, and no longer paired
-        self.assertEqual(whittle.decoded('\u2018caf\u00e9\u2019'.encode()), '\u2018caf\u00e9\u2019')
-        with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):  # as on Windows
-            self.assertEqual(whittle.decoded(b'\x91x\x92'), '\u2018x\u2019')
+        self.assertEqual(decoded('\u2018caf\u00e9\u2019'.encode()), '\u2018caf\u00e9\u2019')
+        with mock.patch.object(locale, 'getpreferredencoding', return_value='cp1252'):  # as on Windows
+            self.assertEqual(decoded(b'\x91x\x92'), '\u2018x\u2019')
 
     def test_a_utf8_output_cut_inside_a_character_is_still_utf8(self):
         # past 128 KB the first and last 64 KB are read; a cut inside a Cyrillic letter made that part fail as UTF-8,
@@ -558,33 +569,33 @@ class FormatsTest(unittest.TestCase):
                            + 'ж' * 70000):
                 with tempfile.TemporaryFile() as out:
                     out.write(output.encode())
-                    with mock.patch.object(whittle.locale, 'getpreferredencoding', return_value='cp1252'):
-                        found.add(whittle.signature(whittle.ends(out)).replace(' in load', ''))
+                    with mock.patch.object(locale, 'getpreferredencoding', return_value='cp1252'):
+                        found.add(signature(ends(out)).replace(' in load', ''))
         self.assertEqual(found, {'ValueError: неверная цена в строке'})
 
     def test_an_indented_log_line_is_not_a_stack_frame(self):
         # `  --- checking 3 sections ---` and `    ... done` read as lines between frames, so the line above them was
         # taken for the error and the real one under them never looked at: a shrink kept another bug, "verified"
         report = 'Import report\n  --- checking 3 sections ---\n{}\n'
-        self.assertEqual(whittle.signature(report.format('fatal: negative timeout not allowed')),
+        self.assertEqual(signature(report.format('fatal: negative timeout not allowed')),
                          'fatal: negative timeout not allowed')
-        self.assertNotEqual(whittle.signature(report.format('fatal: negative timeout not allowed')),
-                            whittle.signature(report.format('fatal: config value missing for key timeout')))
-        self.assertEqual(whittle.signature('job\n    ... done\nfatal: disk full\n'), 'fatal: disk full')
-        self.assertEqual(whittle.signature(JAVA_CAUSE.format(cause='ArithmeticException')),  # under a frame: still one
+        self.assertNotEqual(signature(report.format('fatal: negative timeout not allowed')),
+                            signature(report.format('fatal: config value missing for key timeout')))
+        self.assertEqual(signature('job\n    ... done\nfatal: disk full\n'), 'fatal: disk full')
+        self.assertEqual(signature(JAVA_CAUSE.format(cause='ArithmeticException')),  # under a frame: still one
                          'RuntimeException: load failed in App.main (from ArithmeticException: x)')
 
     def test_what_python_prints_after_its_message_is_not_part_of_it(self):
         # an atexit handler printed `cleanup: released lock of job <6 random letters>` under the traceback, which ran
         # on to the next blank line: a stable failure read as flaky, and whittle refused it
-        after = [whittle.signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job ' + job))
-                 for job in ('kbcebq', 'qwerty')] + [whittle.signature(PY_TRACE.format(said='ValueError: negative amount\n'
+        after = [signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job ' + job))
+                 for job in ('kbcebq', 'qwerty')] + [signature(PY_TRACE.format(said='ValueError: negative amount\n'
                                                                                       'make: *** [Makefile:3: all] Error 1'))]
         self.assertEqual(set(after), {'ValueError: negative amount in validate'})
         pydantic = 'ValidationError: 1 validation error for Model\n{}\n  Input should be a valid integer\n'
-        self.assertNotEqual(whittle.signature(PY_TRACE.format(said=pydantic.format('price'))),  # a line heading
-                            whittle.signature(PY_TRACE.format(said=pydantic.format('count'))))  # indented ones goes on
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: bad rows:\nrow 3')),
+        self.assertNotEqual(signature(PY_TRACE.format(said=pydantic.format('price'))),  # a line heading
+                            signature(PY_TRACE.format(said=pydantic.format('count'))))  # indented ones goes on
+        self.assertEqual(signature(PY_TRACE.format(said='ValueError: bad rows:\nrow 3')),
                          'ValueError: bad rows: row N in validate')  # after a colon too
 
     def test_a_long_run_of_blanks_takes_no_time(self):
@@ -594,83 +605,83 @@ class FormatsTest(unittest.TestCase):
                            ('ValueError: a' + ' ' * 40000 + 'b\n', 'ValueError:'),
                            ('a.c:1:1: error: a' + ' ' * 40000 + 'b\n', 'error:')):
             start = time.perf_counter()
-            self.assertEqual(whittle.signature(text).split()[:2], [name, 'a'])
-            whittle.strict(text, 'b')
+            self.assertEqual(signature(text).split()[:2], [name, 'a'])
+            strict(text, 'b')
             self.assertLess(time.perf_counter() - start, 1)
 
     def test_mask_keeps_spaced_keys_with_digits(self):
         # quoted keys with both a space and a digit token ('item 1' vs 'item 2') became <str> in signature() and
         # collapsed to 'item N' in strict() when uncopied
         for a, b in (('item 1', 'item 2'), ('row 10', 'row 20'), ('café 1', 'café 2')):
-            self.assertEqual(whittle.mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
-            self.assertNotEqual(whittle.mask(f"KeyError: '{a}'"), whittle.mask(f"KeyError: '{b}'"))
-            self.assertEqual(whittle.strict(f"KeyError: '{a}'\n", ''), f"KeyError: '{a}'")
-            self.assertNotEqual(whittle.strict(f"KeyError: '{a}'\n", ''), whittle.strict(f"KeyError: '{b}'\n", ''))
-        self.assertEqual(whittle.mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
+            self.assertEqual(mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
+            self.assertNotEqual(mask(f"KeyError: '{a}'"), mask(f"KeyError: '{b}'"))
+            self.assertEqual(strict(f"KeyError: '{a}'\n", ''), f"KeyError: '{a}'")
+            self.assertNotEqual(strict(f"KeyError: '{a}'\n", ''), strict(f"KeyError: '{b}'\n", ''))
+        self.assertEqual(mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
 
     def test_output_that_is_not_utf8_keeps_its_bytes_apart(self):
         # round 3 (L6): on Linux the fallback code page is UTF-8 too, and every byte it cannot read became U+FFFD:
         # `caf\xe9` and `caf\xe8` (Latin-1) were one failure
         with mock.patch.object(locale, 'getpreferredencoding', lambda *_: 'UTF-8'):
-            one, other = whittle.decoded(b'Error: bad value caf\xe9\n'), whittle.decoded(b'Error: bad value caf\xe8\n')
-        self.assertNotEqual(whittle.signature(one), whittle.signature(other))
-        self.assertEqual(whittle.signature(one), 'Error: bad value caf\\xe9')
+            one, other = decoded(b'Error: bad value caf\xe9\n'), decoded(b'Error: bad value caf\xe8\n')
+        self.assertNotEqual(signature(one), signature(other))
+        self.assertEqual(signature(one), 'Error: bad value caf\\xe9')
 
     def test_an_escape_before_a_path_keeps_two_failures_apart(self):
         # cross-test with fix/r2-opus, which masks `\x81\foo` whole as a path: `\x81` and `\x82` then read alike, and
         # two bugs became one, the worst outcome. Here the escape stays and only the path after it is masked.
-        self.assertEqual(whittle.mask(r'in \x81\foo now'), r'in \x81<path> now')
-        self.assertNotEqual(whittle.signature(r'ValueError: bad byte \x81\foo'), whittle.signature(r'ValueError: bad byte \x82\foo'))
-        self.assertEqual(whittle.signature(r'ValueError: bad byte \x81\foo'), whittle.signature(r'ValueError: bad byte \x81\bar'))
+        self.assertEqual(mask(r'in \x81\foo now'), r'in \x81<path> now')
+        self.assertNotEqual(signature(r'ValueError: bad byte \x81\foo'), signature(r'ValueError: bad byte \x82\foo'))
+        self.assertEqual(signature(r'ValueError: bad byte \x81\foo'), signature(r'ValueError: bad byte \x81\bar'))
 
     def test_an_input_quoted_through_json_escapes_is_one_quoted_value(self):
         # round 3 (N2): JSON.stringify(raw) and json.dumps(raw) escape every " of a JSON input as \"; the quote ended at
         # the first one and the keys stayed in the fingerprint (5f78182 stalled at 72 of 93 bytes)
         raw = '{"alpha": "hello world", "culprit": "BAD"}'
         for said in ('Error: Rejected payload: ' + json.dumps(raw), "ValueError: Rejected payload: " + json.dumps(raw)):
-            self.assertEqual(whittle.mask(said).split(': ', 1)[1], 'Rejected payload: <str>')
-            self.assertTrue(whittle.whole_alike(whittle.strict(said + '\n', raw), whittle.strict(said.split('"')[0] + '"BAD"\n', raw)))
+            self.assertEqual(mask(said).split(': ', 1)[1], 'Rejected payload: <str>')
+            self.assertTrue(whole_alike(strict(said + '\n', raw), strict(said.split('"')[0] + '"BAD"\n', raw)))
 
     def test_mask_keeps_octal_consecutive_and_punctuation_escapes(self):
         # octal escapes (\777, \033, \0), consecutive escapes (\x81\x82), punctuation escapes (\\, \*), and escapes
         # before word characters (\u00e9clair) became <path> (or had octal digits masked to N)
         for esc in (r'\777', r'\444', r'\033', r'\0', r'\x81\x82', r'\033\034', r'\\', r'\*', r'\+', r'\u00e9clair'):
-            self.assertEqual(whittle.mask(f'bad escape {esc} at position 0'), f'bad escape {esc} at position N', esc)
-            self.assertEqual(whittle.strict(f'bad escape {esc} at position 0\n', ''), f'bad escape {esc} at position N', esc)
-        self.assertNotEqual(whittle.signature(r're.PatternError: octal escape value \777 outside of range 0-0o377 at position 0'),
-                            whittle.signature(r're.PatternError: octal escape value \444 outside of range 0-0o377 at position 0'))
-        self.assertNotEqual(whittle.mask(r'bad sequence \x81\x82 in stream'), whittle.mask(r'bad sequence \x91\x92 in stream'))
+            self.assertEqual(mask(f'bad escape {esc} at position 0'), f'bad escape {esc} at position N', esc)
+            self.assertEqual(strict(f'bad escape {esc} at position 0\n', ''), f'bad escape {esc} at position N', esc)
+        self.assertNotEqual(signature(r're.PatternError: octal escape value \777 outside of range 0-0o377 at position 0'),
+                            signature(r're.PatternError: octal escape value \444 outside of range 0-0o377 at position 0'))
+        self.assertNotEqual(mask(r'bad sequence \x81\x82 in stream'), mask(r'bad sequence \x91\x92 in stream'))
         for path in (r'C:\Users\x\a.py', r'C:\z', r'\\server\share\f', r'\Temp\tmp1\f.txt', r'\x\y', r'\z/a', r'\.env', r'\.git\config', '/tmp/x'):
-            self.assertEqual(whittle.mask(f'in {path} line 7'), 'in <path> line N', path)
+            self.assertEqual(mask(f'in {path} line 7'), 'in <path> line N', path)
 
     def test_mask_handles_escaped_quotes_in_quoted_values(self):
         # Python's repr(t) escapes inner single quotes as \' when t holds both ' and "; QUOTED stopped early and left
         # the prefix unmasked
         payload = 'x' * 50 + "'" + 'BAD' + '"' + 'y' * 50
         msg = f'ValueError: bad payload: {payload!r}\n'
-        self.assertEqual(whittle.signature(msg), 'ValueError: bad payload: <str>')
-        self.assertEqual(whittle.strict(msg, payload), 'ValueError: bad payload: <in>')
-        self.assertTrue(whittle.whole_alike(whittle.strict(msg, payload), whittle.strict("ValueError: bad payload: 'BAD'\n", payload)))
+        self.assertEqual(signature(msg), 'ValueError: bad payload: <str>')
+        self.assertEqual(strict(msg, payload), 'ValueError: bad payload: <in>')
+        self.assertTrue(whole_alike(strict(msg, payload), strict("ValueError: bad payload: 'BAD'\n", payload)))
         start = time.perf_counter()
-        whittle.mask("'" + r"\'a" * 10000)
+        mask("'" + r"\'a" * 10000)
         self.assertLess(time.perf_counter() - start, 0.5)
 
     def test_relative_paths_that_change_first_folder_stay_one_failure(self):
         # relative paths whose leading folder changes per run (work_a/sub/f vs work_b/sub/f; build_a\out vs build_b\out)
         # left the first segment unmasked and split a stable failure
-        self.assertEqual(whittle.mask('cannot read work_a/sub/file.dat'), 'cannot read <path>')
-        self.assertEqual(whittle.mask('cannot read work_b/sub/file.dat'), 'cannot read <path>')
-        self.assertEqual(whittle.mask('cannot read work_a/file.dat'), 'cannot read <path>')
-        self.assertEqual(whittle.mask('cannot read ./work_a/out'), 'cannot read <path>')
-        self.assertEqual(whittle.mask('cannot read ../work_b/out'), 'cannot read <path>')
-        self.assertEqual(whittle.mask(r'cannot read build_a\out'), 'cannot read <path>')
-        self.assertEqual(whittle.mask(r'cannot read build_b\out\file.obj'), 'cannot read <path>')
-        self.assertNotEqual(whittle.mask('expected int/float'), whittle.mask('expected str/bytes'))
-        self.assertNotEqual(whittle.mask('mode read/write'), whittle.mask('mode open/close'))
-        self.assertEqual(whittle.mask('1 / 0'), 'N / N')
-        self.assertEqual(whittle.mask(r'foo\u00e9clair'), r'foo\u00e9clair')
+        self.assertEqual(mask('cannot read work_a/sub/file.dat'), 'cannot read <path>')
+        self.assertEqual(mask('cannot read work_b/sub/file.dat'), 'cannot read <path>')
+        self.assertEqual(mask('cannot read work_a/file.dat'), 'cannot read <path>')
+        self.assertEqual(mask('cannot read ./work_a/out'), 'cannot read <path>')
+        self.assertEqual(mask('cannot read ../work_b/out'), 'cannot read <path>')
+        self.assertEqual(mask(r'cannot read build_a\out'), 'cannot read <path>')
+        self.assertEqual(mask(r'cannot read build_b\out\file.obj'), 'cannot read <path>')
+        self.assertNotEqual(mask('expected int/float'), mask('expected str/bytes'))
+        self.assertNotEqual(mask('mode read/write'), mask('mode open/close'))
+        self.assertEqual(mask('1 / 0'), 'N / N')
+        self.assertEqual(mask(r'foo\u00e9clair'), r'foo\u00e9clair')
         start = time.perf_counter()
-        whittle.mask('.' * 20000 + ' ' + '-' * 20000)
+        mask('.' * 20000 + ' ' + '-' * 20000)
         self.assertLess(time.perf_counter() - start, 0.5)
 
     def test_a_linter_takes_the_first_error_without_its_place(self):
@@ -684,10 +695,10 @@ class FormatsTest(unittest.TestCase):
                  '  9:5  error  eval can be harmful  no-eval\n'
                  '  12:1  warning  unused var  no-unused-vars\n\n'
                  '\u2716 2 problems (1 error, 1 warning)\n')
-        self.assertEqual(whittle.signature(eslint), 'error: eval can be harmful  no-eval')
-        self.assertEqual(whittle.signature(eslint), whittle.signature(moved))
+        self.assertEqual(signature(eslint), 'error: eval can be harmful  no-eval')
+        self.assertEqual(signature(eslint), signature(moved))
         start = time.perf_counter()
-        self.assertEqual(whittle.signature('  1:1  error  a' + ' ' * 40000 + 'b\n').split()[:2], ['error:', 'a'])
+        self.assertEqual(signature('  1:1  error  a' + ' ' * 40000 + 'b\n').split()[:2], ['error:', 'a'])
         self.assertLess(time.perf_counter() - start, 1)
 
     def test_an_elixir_custom_exception_keeps_its_message(self):
@@ -699,25 +710,25 @@ class FormatsTest(unittest.TestCase):
         empty = ('** (EmptyPayload) file has zero rows\n'
                  '    balances.exs:5: Balances.validate/1\n'
                  '    balances.exs:12: (file)\n')
-        self.assertEqual(whittle.signature(neg), 'NegativeBalance: negative balance not allowed: -N in Balances.validate/1')
-        self.assertNotEqual(whittle.signature(neg), whittle.signature(empty))
-        self.assertEqual(whittle.signature('** (MyApp.NegativeBalance) bad -1\n    (my_app 0.1.0) lib/b.ex:8: Balances.validate/1\n'),
+        self.assertEqual(signature(neg), 'NegativeBalance: negative balance not allowed: -N in Balances.validate/1')
+        self.assertNotEqual(signature(neg), signature(empty))
+        self.assertEqual(signature('** (MyApp.NegativeBalance) bad -1\n    (my_app 0.1.0) lib/b.ex:8: Balances.validate/1\n'),
                          'NegativeBalance: bad -N in Balances.validate/1')
-        self.assertEqual(whittle.signature('** (NegativeBalance) no frames here\n'), 'NegativeBalance: no frames here')
-        self.assertEqual(whittle.signature('** (EmptyPayload)\n    balances.exs:5: Balances.validate/1\n'),
+        self.assertEqual(signature('** (NegativeBalance) no frames here\n'), 'NegativeBalance: no frames here')
+        self.assertEqual(signature('** (EmptyPayload)\n    balances.exs:5: Balances.validate/1\n'),
                          'EmptyPayload in Balances.validate/1')
 
     def test_a_python_message_with_a_blank_line_keeps_its_detail(self):
         # a blank line inside a Python exception message cut off the reason below it in both signature() and strict()
         fee = PY_TRACE.format(said='ValueError: Schema validation failed:\n\n  - items[1].fee must be >= 0')
         empty = PY_TRACE.format(said='ValueError: Schema validation failed:\n\n  - document is empty')
-        self.assertEqual(whittle.signature(fee), 'ValueError: Schema validation failed: - items[N].fee must be >= N in validate')
-        self.assertNotEqual(whittle.signature(fee), whittle.signature(empty))
-        self.assertNotEqual(whittle.strict(fee, ''), whittle.strict(empty, ''))
-        self.assertIn('detail', whittle.signature(PY_TRACE.format(said='ValueError: Schema failed\n\n  - detail')))
-        self.assertIn('row N', whittle.signature(PY_TRACE.format(said='ValueError: bad rows:\n\nrow 3')))
+        self.assertEqual(signature(fee), 'ValueError: Schema validation failed: - items[N].fee must be >= N in validate')
+        self.assertNotEqual(signature(fee), signature(empty))
+        self.assertNotEqual(strict(fee, ''), strict(empty, ''))
+        self.assertIn('detail', signature(PY_TRACE.format(said='ValueError: Schema failed\n\n  - detail')))
+        self.assertIn('row N', signature(PY_TRACE.format(said='ValueError: bad rows:\n\nrow 3')))
         # what a test runner prints after the traceback, under a rule or a heading, stays out
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: bad:\n\n------\nRan 1 test')),
+        self.assertEqual(signature(PY_TRACE.format(said='ValueError: bad:\n\n------\nRan 1 test')),
                          'ValueError: bad: in validate')
 
     def test_a_python_message_runs_on_past_a_blank_line_in_any_wording(self):
@@ -733,26 +744,26 @@ class FormatsTest(unittest.TestCase):
                             ('ValueError: x\n\nlater output\n  under a heading', 'ValueError: x\n\nlater output\n  under b'),
                             ('ValueError: x\n\nlater output at the margin', 'ValueError: x')):
             for text in (said, said + '\n\n----------\nRan 1 test in 0.001s\n\nFAILED (errors=1)'):
-                self.assertNotEqual(whittle.signature(PY_TRACE.format(said=text)),
-                                    whittle.signature(PY_TRACE.format(said=other)), text)
-                self.assertNotEqual(whittle.strict(PY_TRACE.format(said=text), ''),
-                                    whittle.strict(PY_TRACE.format(said=other), ''), text)
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='ConfigError: Invalid configuration\n\nport: must be positive')),
+                self.assertNotEqual(signature(PY_TRACE.format(said=text)),
+                                    signature(PY_TRACE.format(said=other)), text)
+                self.assertNotEqual(strict(PY_TRACE.format(said=text), ''),
+                                    strict(PY_TRACE.format(said=other), ''), text)
+        self.assertEqual(signature(PY_TRACE.format(said='ConfigError: Invalid configuration\n\nport: must be positive')),
                          'ConfigError: Invalid configuration port: must be positive in validate')
         for after in ('\n\n=========== short test summary info ===========\nFAILED t.py::a - ConfigError: x',
                       '\n\n___________ test_b ___________\n', '\n\nTraceback (most recent call last):\n  File "x"\nKeyError: 1'):
-            self.assertNotIn('summary', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
-            self.assertNotIn('test_b', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
+            self.assertNotIn('summary', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
+            self.assertNotIn('test_b', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + after))
         start = time.perf_counter()  # a long output after the blank line costs no time: MESSAGE_TAIL of it is read
         long = PY_TRACE.format(said='ValueError: x\n\n' + 'y 1234 /tmp/a.txt\n' * 20000)
-        self.assertTrue(whittle.signature(long).startswith('ValueError: x y N <path> y N <path>'))
-        whittle.strict(long, '')
+        self.assertTrue(signature(long).startswith('ValueError: x y N <path> y N <path>'))
+        strict(long, '')
         self.assertLess(time.perf_counter() - start, 1)
-        self.assertLess(sum(len(line) for line in whittle.failure(long)[0]), whittle.MESSAGE_TAIL + 100)
+        self.assertLess(sum(len(line) for line in failure(long)[0]), MESSAGE_TAIL + 100)
         for runner in ('\n\nFAILED t.py::test_a - ConfigError: x', '\n\nFAIL: test_a (t.Case)\n'):  # no rule above
-            self.assertNotIn('FAIL', whittle.signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
+            self.assertNotIn('FAIL', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
         # what the program prints right under the message, with no blank line, is still not part of it (row r6)
-        self.assertEqual(whittle.signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job abcdef')),
+        self.assertEqual(signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job abcdef')),
                          'ValueError: negative amount in validate')
 
     def test_a_message_over_a_blank_line_counts_in_other_languages(self):
@@ -760,8 +771,8 @@ class FormatsTest(unittest.TestCase):
         # whole message, so two errors that differ only above the blank line were one; pytest's E lines and PHP's
         # Uncaught too
         def pair(form, one, other):
-            self.assertNotEqual(whittle.signature(form(one)), whittle.signature(form(other)), form(one))
-            self.assertNotEqual(whittle.strict(form(one), ''), whittle.strict(form(other), ''), form(one))
+            self.assertNotEqual(signature(form(one)), signature(form(other)), form(one))
+            self.assertNotEqual(strict(form(one), ''), strict(form(other), ''), form(one))
         node = lambda said: NODE.format(said=said)
         java = lambda said: JAVA.format(said=said)
         csharp = lambda said: f'Unhandled exception. System.InvalidOperationException: {said}\n   at Program.Check(String t) in /x/Program.cs:line 5\n'
@@ -775,85 +786,85 @@ class FormatsTest(unittest.TestCase):
                  'Error: host invalid\n\nsee the docs' if form is node else 'host invalid\n\nsee the docs')
             pair(form, 'Error: Invalid configuration\n\nPort: must be positive' if form is node else 'Invalid configuration\n\nPort: must be positive',
                  'Error: Invalid configuration\n\nHost: missing' if form is node else 'Invalid configuration\n\nHost: missing')
-        self.assertEqual(whittle.signature(node('Error: Invalid configuration\n\nport: must be positive')),
+        self.assertEqual(signature(node('Error: Invalid configuration\n\nport: must be positive')),
                          'Error: Invalid configuration port: must be positive in validateCsv')
-        self.assertEqual(whittle.signature(java('Invalid configuration\n\nport: must be positive')),
+        self.assertEqual(signature(java('Invalid configuration\n\nport: must be positive')),
                          'IllegalArgumentException: Invalid configuration port: must be positive in Inventory.process')
         pair(pytest, 'ValueError: Invalid configuration\n\nport: must be positive', 'ValueError: Invalid configuration\n\nhost: missing')
         pair(pytest, 'ValueError: Invalid configuration\n\nPort: must be positive', 'ValueError: Invalid configuration\n\nHost: missing')
-        self.assertEqual(whittle.signature(pytest('ValueError: Invalid configuration\n\nPort: must be positive')),
+        self.assertEqual(signature(pytest('ValueError: Invalid configuration\n\nPort: must be positive')),
                          'ValueError: Invalid configuration Port: must be positive test_a.py::test_a')
         pair(php, 'Invalid configuration\n\nport: must be positive', 'Invalid configuration\n\nhost: missing')
         # a log line above, past a blank line, is not taken for the message of an error named as one, even when it
         # names an error itself; nor is Node's copy of the source line above the ^ (the program's text)
         for log in ('Note: loading config', 'Error: retrying'):
-            self.assertEqual(whittle.signature(NODE.format(said='TypeError: x is not a function').replace(
+            self.assertEqual(signature(NODE.format(said='TypeError: x is not a function').replace(
                 'C:\\app\\ledger.js:8\n    throw new Error("...");\n    ^\n\n', log + '\n\n')),
                 'TypeError: x is not a function in validateCsv')
         thrown = NODE.format(said='port invalid\n\nsee the docs').replace('throw new Error("...");',
                                                                              'console.log("TypeError: " + x); throw x;')
-        self.assertEqual(whittle.signature(thrown), 'see the docs in validateCsv')
+        self.assertEqual(signature(thrown), 'see the docs in validateCsv')
 
 
 class StrictTest(unittest.TestCase):
     """The strict fingerprint, which an answer must match too before it is called verified, and the rules around it."""
 
     def outcome(self, text, source, code=1):
-        found = whittle.Outcome(f'exit {code}: {whittle.signature(text)}')
-        full = whittle.strict(text, source)
-        found.full = whittle.Whole(f'exit {code}: {full}', full.echoes)
+        found = Outcome(f'exit {code}: {signature(text)}')
+        full = strict(text, source)
+        found.full = Whole(f'exit {code}: {full}', full.echoes)
         return found
 
     def test_strict_keeps_what_the_signature_cuts(self):
         # non-key quoted values of 46 characters read `<str>` both; a 0-byte answer failed on the other, "verified"
         source = 'n1=1\nalpha_' + 'k' * 40 + '=1\n'
         beta, alpha = "ValueError: bad entry 'beta_{}'\n".format('k' * 40), "ValueError: bad entry 'alpha_{}'\n".format('k' * 40)
-        self.assertEqual(whittle.signature(beta), whittle.signature(alpha))
-        self.assertEqual(whittle.strict(beta, source), "ValueError: bad entry 'beta_{}'".format('k' * 40))
-        self.assertEqual(whittle.strict(alpha, source), 'ValueError: bad entry <in>')  # copied from the input
+        self.assertEqual(signature(beta), signature(alpha))
+        self.assertEqual(strict(beta, source), "ValueError: bad entry 'beta_{}'".format('k' * 40))
+        self.assertEqual(strict(alpha, source), 'ValueError: bad entry <in>')  # copied from the input
         long = 'ValueError: ' + 'word ' * 30
-        self.assertEqual(whittle.signature(long + 'one\n'), whittle.signature(long + 'two\n'))  # past 120 characters
-        self.assertNotEqual(whittle.strict(long + 'one\n', ''), whittle.strict(long + 'two\n', ''))
+        self.assertEqual(signature(long + 'one\n'), signature(long + 'two\n'))  # past 120 characters
+        self.assertNotEqual(strict(long + 'one\n', ''), strict(long + 'two\n', ''))
         chain = ('Traceback (most recent call last):\n  File "p.py", line 1, in f\n{}\n\n'
                  'During handling of the above exception, another exception occurred:\n\n')
         three = chain.format('KeyError: 1') + chain.format('{}') + 'Traceback (most recent call last):\n' \
             '  File "p.py", line 5, in g\nRuntimeError: outer\n'
-        self.assertEqual(whittle.signature(three.format('OSError: a')), whittle.signature(three.format('OSError: b')))
-        self.assertEqual(whittle.strict(three.format('OSError: a'), ''),
+        self.assertEqual(signature(three.format('OSError: a')), signature(three.format('OSError: b')))
+        self.assertEqual(strict(three.format('OSError: a'), ''),
                          'RuntimeError: outer in g (from OSError: a) (from KeyError: N)')  # every link, nearest first
 
     def test_strict_masks_text_copied_from_the_input(self):
         source = 'a' * 50 + 'BAD' + 'b' * 50
-        self.assertEqual(whittle.strict(f"ValueError: invalid payload '{source}'\n", source),
-                         whittle.strict("ValueError: invalid payload 'BAD'\n", source))
-        self.assertEqual(whittle.strict("ValueError: bad payload: 'tok tok\\nTRIGGER\\n'\n", 'tok tok\nTRIGGER\n'),
+        self.assertEqual(strict(f"ValueError: invalid payload '{source}'\n", source),
+                         strict("ValueError: invalid payload 'BAD'\n", source))
+        self.assertEqual(strict("ValueError: bad payload: 'tok tok\\nTRIGGER\\n'\n", 'tok tok\nTRIGGER\n'),
                          'ValueError: bad payload: <in>')  # repr's escapes are undone first
-        self.assertEqual(whittle.strict("ValueError: no 'GOOD' in C:\\t\\x.txt at 12:30\n", 'BAD'),
+        self.assertEqual(strict("ValueError: no 'GOOD' in C:\\t\\x.txt at 12:30\n", 'BAD'),
                          "ValueError: no 'GOOD' in <path> at N:N")  # not copied: stays; paths and numbers do not
-        self.assertEqual(whittle.strict('error: exit status 99\n', ''), 'error: exit status 99')
+        self.assertEqual(strict('error: exit status 99\n', ''), 'error: exit status 99')
         words = 'hello ' * 20 + 'BAD world'
-        self.assertEqual(whittle.strict(f'ValueError: bad input: {words} (line 3)\n', words),
+        self.assertEqual(strict(f'ValueError: bad input: {words} (line 3)\n', words),
                          'ValueError: bad input: <in> (line N)')  # unquoted, word by word: one copy
-        self.assertEqual(whittle.strict('ValueError: bad input: BAD (line 1)\n', words), 'ValueError: bad input: <in> (line N)')
+        self.assertEqual(strict('ValueError: bad input: BAD (line 1)\n', words), 'ValueError: bad input: <in> (line N)')
 
     def test_same_lets_a_long_quoted_value_shrink(self):
         # an echo of 41 characters or more read <str>, of 40 or fewer a key: the shrink stopped at 41 bytes
         target = 'exit 1: ValueError: invalid payload <str> in <module>'
-        self.assertTrue(whittle.same(target, "exit 1: ValueError: invalid payload 'BAD' in <module>"))
-        self.assertTrue(whittle.same(target, target))
-        self.assertFalse(whittle.same(target, 'exit 1: ValueError: invalid payload in <module>'))
-        self.assertFalse(whittle.same("exit 1: KeyError: 'price' in total", "exit 1: KeyError: 'name' in total"))
+        self.assertTrue(same(target, "exit 1: ValueError: invalid payload 'BAD' in <module>"))
+        self.assertTrue(same(target, target))
+        self.assertFalse(same(target, 'exit 1: ValueError: invalid payload in <module>'))
+        self.assertFalse(same("exit 1: KeyError: 'price' in total", "exit 1: KeyError: 'name' in total"))
 
     def test_the_check_searches_again_only_when_each_run_differs_in_full_alone(self):
         source = 'alpha_' + 'k' * 40 + '=1'
         target = self.outcome("ValueError: bad entry 'beta_{}'\n".format('k' * 40), source)
         drifted = self.outcome("ValueError: bad entry 'alpha_{}'\n".format('k' * 40), source)
-        self.assertIs(whittle.fails_otherwise(target, [target, drifted, target]), drifted)
-        self.assertIsNone(whittle.fails_otherwise(target, [target, target]))  # verified
-        self.assertIsNone(whittle.fails_otherwise(target, [drifted, 'pass']))  # flaky: no second search
-        self.assertTrue(whittle.same_in_full(target, target))
-        self.assertFalse(whittle.same_in_full(target, drifted))
-        self.assertIn('original: exit 1: ValueError', whittle.two_errors(target, drifted))
+        self.assertIs(fails_otherwise(target, [target, drifted, target]), drifted)
+        self.assertIsNone(fails_otherwise(target, [target, target]))  # verified
+        self.assertIsNone(fails_otherwise(target, [drifted, 'pass']))  # flaky: no second search
+        self.assertTrue(same_in_full(target, target))
+        self.assertFalse(same_in_full(target, drifted))
+        self.assertIn('original: exit 1: ValueError', two_errors(target, drifted))
 
 
     def test_a_copy_of_the_input_must_be_what_is_left_of_the_targets(self):
@@ -863,35 +874,35 @@ class StrictTest(unittest.TestCase):
         source = f'n1=1\nalpha_{key}=1\nsee=beta_{key}\n'
         target = self.outcome(f"ValueError: bad entry 'beta_{key}'\n", source)
         self.assertEqual(target.full, 'exit 1: ValueError: bad entry <in>')
-        self.assertFalse(whittle.same_in_full(target, self.outcome(f"ValueError: bad entry 'alpha_{key}'\n", source)))
-        self.assertTrue(whittle.same_in_full(target, self.outcome(f"ValueError: bad entry 'beta_{key}'\n", source)))
+        self.assertFalse(same_in_full(target, self.outcome(f"ValueError: bad entry 'alpha_{key}'\n", source)))
+        self.assertTrue(same_in_full(target, self.outcome(f"ValueError: bad entry 'beta_{key}'\n", source)))
         echo = 'a' * 50 + 'BAD' + 'b' * 50  # an echo that shrank with the input still matches, quoted or not
         quoted = self.outcome(f"ValueError: invalid payload '{echo}'\n", echo)
-        self.assertTrue(whittle.same_in_full(quoted, self.outcome("ValueError: invalid payload 'aBADb'\n", echo)))
-        self.assertFalse(whittle.same_in_full(quoted, self.outcome("ValueError: invalid payload 'DAB'\n", echo)))
+        self.assertTrue(same_in_full(quoted, self.outcome("ValueError: invalid payload 'aBADb'\n", echo)))
+        self.assertFalse(same_in_full(quoted, self.outcome("ValueError: invalid payload 'DAB'\n", echo)))
         words = 'one two BAD three'  # unquoted (the signature keeps 120 characters of it; this check, all)
-        self.assertTrue(whittle.whole_alike(whittle.strict(f'ValueError: at {words}; here\n', words),
-                                            whittle.strict('ValueError: at one BAD; here\n', words)))
-        self.assertFalse(whittle.whole_alike(whittle.strict(f'ValueError: at {words}; here\n', words),
-                                             whittle.strict('ValueError: at three one; here\n', words)))
+        self.assertTrue(whole_alike(strict(f'ValueError: at {words}; here\n', words),
+                                            strict('ValueError: at one BAD; here\n', words)))
+        self.assertFalse(whole_alike(strict(f'ValueError: at {words}; here\n', words),
+                                             strict('ValueError: at three one; here\n', words)))
         code = "try:\n    f()\nexcept (TypeError, ValueError):\n    pass\n"  # an exception's name in the code
-        self.assertFalse(whittle.whole_alike(whittle.strict('TypeError: bad\n', code), whittle.strict('ValueError: bad\n', code)))
+        self.assertFalse(whole_alike(strict('TypeError: bad\n', code), strict('ValueError: bad\n', code)))
 
     def test_a_big_input_and_a_long_message_stay_quick(self):
         # each word of a message was searched for in the whole input: 3,000 new words on 20 MB took 60 s per run;
         # and a cache of every quoted value (up to 64 KB each) held 240 MB after 4,096 runs
         letters = 'abcdefghijklm'
-        source = whittle.Source(''.join(letters[i * 7 % 13] for i in range(4_000_000)))  # 4 MB, one word
+        source = Source(''.join(letters[i * 7 % 13] for i in range(4_000_000)))  # 4 MB, one word
         new = ' '.join('zq' + ''.join(letters[int(d)] for d in str(i)) for i in range(3000))
         start = time.perf_counter()
         for _ in range(2):
-            whittle.strict(f'ValueError: {new}\n', source)
+            strict(f'ValueError: {new}\n', source)
         self.assertLess(time.perf_counter() - start, 2)
         echo = source.text[:60000]
         tracemalloc.start()
         try:
             for i in range(200):
-                whittle.strict(f"ValueError: invalid payload '{echo[i:]}'\n", source)
+                strict(f"ValueError: invalid payload '{echo[i:]}'\n", source)
             held = tracemalloc.get_traced_memory()[0]
         finally:
             tracemalloc.stop()
@@ -924,17 +935,17 @@ class Round4FormatsTest(unittest.TestCase):
             '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  \n  0 !== undefined\n  \n'
             '      at TestContext.<anonymous> (C:\\proj\\sum.test.js:12:12)\n'
         )
-        self.assertEqual(whittle.signature(nt_orig), whittle.signature(nt_same))
-        self.assertNotEqual(whittle.signature(nt_orig), whittle.signature(nt_other))
-        self.assertIn('case 4', whittle.signature(nt_orig))
-        self.assertIn('case 13', whittle.signature(nt_orig))
+        self.assertEqual(signature(nt_orig), signature(nt_same))
+        self.assertNotEqual(signature(nt_orig), signature(nt_other))
+        self.assertIn('case 4', signature(nt_orig))
+        self.assertIn('case 13', signature(nt_orig))
         # node --test TAP reporter
         tap_a = ('TAP version 13\nok 1 - case 0\nnot ok 2 - case 4\n  ---\n  duration_ms: 0.6405\n'
                  '  error: |-\n    111 !== 12\n  code: \'ERR_ASSERTION\'\n  ...\n1..2\n')
         tap_b = tap_a.replace('0.6405', '9.1234')
         tap_c = tap_a.replace('case 4', 'case 0').replace('111 !== 12', '0 !== undefined')
-        self.assertEqual(whittle.signature(tap_a), whittle.signature(tap_b))
-        self.assertNotEqual(whittle.signature(tap_a), whittle.signature(tap_c))
+        self.assertEqual(signature(tap_a), signature(tap_b))
+        self.assertNotEqual(signature(tap_a), signature(tap_c))
 
         # 2. unittest with several failing tests (t09): changing test_row_13 ValueError -> KeyError is another failure
         ut_base = (
@@ -955,10 +966,10 @@ class Round4FormatsTest(unittest.TestCase):
         ut_noise = ut_base.format(err13="ValueError: invalid literal for int() with base 10: 'abc'", name4='test_row_4', count=14, dur='0.015')
         ut_key = ut_base.format(err13="KeyError: 'items'", name4='test_row_4', count=14, dur='0.001')
         ut_other = ut_base.format(err13="ValueError: invalid literal for int() with base 10: 'abc'", name4='test_row_5', count=40, dur='0.002')
-        self.assertEqual(whittle.signature(ut_orig), whittle.signature(ut_noise))
-        self.assertNotIn('(failures=', whittle.signature(ut_orig))
-        self.assertNotEqual(whittle.signature(ut_orig), whittle.signature(ut_key))
-        self.assertNotEqual(whittle.signature(ut_orig), whittle.signature(ut_other))
+        self.assertEqual(signature(ut_orig), signature(ut_noise))
+        self.assertNotIn('(failures=', signature(ut_orig))
+        self.assertNotEqual(signature(ut_orig), signature(ut_key))
+        self.assertNotEqual(signature(ut_orig), signature(ut_other))
 
         # 3. cargo test (t19): real panic, thread id & duration noise ignored, summary line ignored, order-independent
         cargo = (
@@ -975,17 +986,17 @@ class Round4FormatsTest(unittest.TestCase):
         c_orig = cargo.format(t1='0.04', tid='80640', line='18:13', msg='assertion `left == right` failed: case 20\n  left: 137\n right: 100', t2='0.00')
         c_noise = cargo.format(t1='0.19', tid='96016', line='18:13', msg='assertion `left == right` failed: case 0\n  left: 137\n right: 100', t2='0.05')
         c_unwrap = cargo.format(t1='0.03', tid='208004', line='17:44', msg='called `Option::unwrap()` on a `None` value', t2='0.00')
-        self.assertEqual(whittle.signature(c_orig), whittle.signature(c_noise))
-        self.assertNotEqual(whittle.signature(c_orig), whittle.signature(c_unwrap))
-        self.assertNotIn('to rerun pass', whittle.signature(c_orig))
+        self.assertEqual(signature(c_orig), signature(c_noise))
+        self.assertNotEqual(signature(c_orig), signature(c_unwrap))
+        self.assertNotIn('to rerun pass', signature(c_orig))
         c_two_ab = ('---- tests::a stdout ----\nthread \'tests::a\' (11) panicked at src/lib.rs:5:1:\nerr a\n\n'
                     '---- tests::b stdout ----\nthread \'tests::b\' (12) panicked at src/lib.rs:9:1:\nerr b\n\n'
                     'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
         c_two_ba = ('---- tests::b stdout ----\nthread \'tests::b\' (99) panicked at src/lib.rs:9:1:\nerr b\n\n'
                     '---- tests::a stdout ----\nthread \'tests::a\' (88) panicked at src/lib.rs:5:1:\nerr a\n\n'
                     'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
-        self.assertEqual(whittle.signature(c_two_ab), whittle.signature(c_two_ba))
-        self.assertNotEqual(whittle.signature(c_two_ab), whittle.signature(c_two_ab.replace('err a', 'err c')))
+        self.assertEqual(signature(c_two_ab), signature(c_two_ba))
+        self.assertNotEqual(signature(c_two_ab), signature(c_two_ab.replace('err a', 'err c')))
 
         # 4. pytest with multiple failing tests and plain E assert lines
         pt_a = ('================================== FAILURES ===================================\n'
@@ -998,39 +1009,39 @@ class Round4FormatsTest(unittest.TestCase):
                 '=========================== short test summary info ===========================\n'
                 'FAILED test_fib.py::test_one - assert 6765 == 100\n'
                 'FAILED test_fib.py::test_two - ValueError: bad token\n2 failed in 0.14s\n')
-        self.assertEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('0.14s', '1.92s')))
-        self.assertNotEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('ValueError: bad token', "KeyError: 'x'")))
-        self.assertNotEqual(whittle.signature(pt_a), whittle.signature(pt_a.replace('assert 6765 == 100', 'assert len(rows) > 0')))
+        self.assertEqual(signature(pt_a), signature(pt_a.replace('0.14s', '1.92s')))
+        self.assertNotEqual(signature(pt_a), signature(pt_a.replace('ValueError: bad token', "KeyError: 'x'")))
+        self.assertNotEqual(signature(pt_a), signature(pt_a.replace('assert 6765 == 100', 'assert len(rows) > 0')))
 
         # 5. Jest and Vitest
         jest_a = (' FAIL  src/calc.test.js\n  ● Calc › adds\n\n    expect(received).toBe(expected)\n\n'
                   '    Expected: 4\n    Received: 5\n\n      at Object.toBe (src/calc.test.js:13:23)\n\n'
                   '  ● Calc › divides\n\n    RangeError: division by zero\n\n'
                   '      at divide (src/calc.js:8:11)\n\nTest Suites: 1 failed, 1 total\nTime:        0.842 s\n')
-        self.assertEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('0.842 s', '3.110 s')))
-        self.assertNotEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('RangeError: division by zero', 'TypeError: bad')))
-        self.assertNotEqual(whittle.signature(jest_a), whittle.signature(jest_a.replace('Calc › adds', 'Calc › subs')))
+        self.assertEqual(signature(jest_a), signature(jest_a.replace('0.842 s', '3.110 s')))
+        self.assertNotEqual(signature(jest_a), signature(jest_a.replace('RangeError: division by zero', 'TypeError: bad')))
+        self.assertNotEqual(signature(jest_a), signature(jest_a.replace('Calc › adds', 'Calc › subs')))
         vitest_a = (' FAIL  tests/calc.test.ts > Calc > adds\nAssertionError: expected 5 to be 4\n'
                     ' ❯ tests/calc.test.ts:13:23\n⎯⎯⎯⎯⎯⎯⎯⎯\n FAIL  tests/calc.test.ts > Calc > divides\n'
                     'RangeError: zero\n ❯ src/calc.ts:8:11\n⎯⎯⎯⎯⎯⎯⎯⎯\nTest Files  1 failed (1)\n')
-        self.assertNotEqual(whittle.signature(vitest_a), whittle.signature(vitest_a.replace('RangeError: zero', 'TypeError: nil')))
+        self.assertNotEqual(signature(vitest_a), signature(vitest_a.replace('RangeError: zero', 'TypeError: nil')))
 
         # 6. Mocha
         mocha_a = ('  1 passing (12ms)\n  2 failing\n\n  1) Calc\n       adds:\n\n'
                    '      AssertionError: expected 5 to equal 3\n      at Context.<anonymous> (test/calc.spec.js:14:14)\n\n'
                    '  2) Calc\n       divides:\n     TypeError: bad divisor\n'
                    '      at divide (src/calc.js:5:12)\n')
-        self.assertEqual(whittle.signature(mocha_a), whittle.signature(mocha_a.replace('12ms', '99ms')))
-        self.assertNotEqual(whittle.signature(mocha_a), whittle.signature(mocha_a.replace('TypeError: bad divisor', 'RangeError: zero')))
+        self.assertEqual(signature(mocha_a), signature(mocha_a.replace('12ms', '99ms')))
+        self.assertNotEqual(signature(mocha_a), signature(mocha_a.replace('TypeError: bad divisor', 'RangeError: zero')))
 
         # 7. go test (with nested subtest and durations)
         go_a = ('--- FAIL: TestSum (0.00s)\n    sum_test.go:18: got 111, want 12\n'
                 '--- FAIL: TestParse (0.01s)\n    --- FAIL: TestParse/case_13 (0.00s)\n'
                 '        parse_test.go:42: unexpected token \'abc\'\n'
                 'FAIL\nFAIL\texample.com/sums\t0.214s\n')
-        self.assertEqual(whittle.signature(go_a), whittle.signature(go_a.replace('0.00s', '0.07s').replace('0.214s', '1.999s')))
-        self.assertNotEqual(whittle.signature(go_a), whittle.signature(go_a.replace("unexpected token 'abc'", 'missing key')))
-        self.assertNotEqual(whittle.signature(go_a), whittle.signature(go_a.replace('TestParse/case_13', 'TestParse/case_0')))
+        self.assertEqual(signature(go_a), signature(go_a.replace('0.00s', '0.07s').replace('0.214s', '1.999s')))
+        self.assertNotEqual(signature(go_a), signature(go_a.replace("unexpected token 'abc'", 'missing key')))
+        self.assertNotEqual(signature(go_a), signature(go_a.replace('TestParse/case_13', 'TestParse/case_0')))
 
         # 8. RSpec
         rspec_a = ('Failures:\n\n  1) Calc#sum rejects negative\n     Failure/Error: expect(sum([-1])).to eq(0)\n\n'
@@ -1038,25 +1049,25 @@ class Round4FormatsTest(unittest.TestCase):
                    '  2) Calc#lookup finds key\n     Failure/Error: fetch(key)\n\n'
                    '     KeyError:\n       key not found: "alpha.key"\n     # ./spec/calc_spec.rb:19:in `fetch\'\n\n'
                    'Finished in 0.01234 seconds\n2 examples, 2 failures\n')
-        self.assertEqual(whittle.signature(rspec_a), whittle.signature(rspec_a.replace('0.01234', '0.98765')))
-        self.assertNotEqual(whittle.signature(rspec_a), whittle.signature(rspec_a.replace('"alpha.key"', '"beta.key"')))
+        self.assertEqual(signature(rspec_a), signature(rspec_a.replace('0.01234', '0.98765')))
+        self.assertNotEqual(signature(rspec_a), signature(rspec_a.replace('"alpha.key"', '"beta.key"')))
 
         # 9. JUnit / Maven / Gradle
         maven_a = ('[ERROR] Failures:\n[ERROR]   OrderTest.testDiscount:42 expected: <12> but was: <111>\n'
                    '[ERROR] Errors:\n[ERROR]   OrderTest.testParse:55 » NumberFormat For input string: "abc"\n'
                    '[INFO]\n[ERROR] Tests run: 10, Failures: 1, Errors: 1\n')
-        self.assertNotEqual(whittle.signature(maven_a), whittle.signature(maven_a.replace('NumberFormat', 'NullPointer')))
+        self.assertNotEqual(signature(maven_a), signature(maven_a.replace('NumberFormat', 'NullPointer')))
         gradle_a = ('OrderTest > testDiscount() FAILED\n    org.opentest4j.AssertionFailedError at OrderTest.java:42\n'
                     '        expected: <12> but was: <111>\n\n'
                     'OrderTest > testParse() FAILED\n    java.lang.NumberFormatException at OrderTest.java:55\n'
                     '        For input string: "abc"\n\n10 tests completed, 2 failed\nBUILD FAILED in 2s\n')
-        self.assertEqual(whittle.signature(gradle_a), whittle.signature(gradle_a.replace('in 2s', 'in 9s')))
-        self.assertNotEqual(whittle.signature(gradle_a), whittle.signature(gradle_a.replace('For input string: "abc"', 'empty string')))
+        self.assertEqual(signature(gradle_a), signature(gradle_a.replace('in 2s', 'in 9s')))
+        self.assertNotEqual(signature(gradle_a), signature(gradle_a.replace('For input string: "abc"', 'empty string')))
         junit_a = ('Failures (2):\n  JUnit Jupiter:OrderTest:testDiscount()\n'
                    '    => org.opentest4j.AssertionFailedError: expected: <12> but was: <111>\n'
                    '  JUnit Jupiter:OrderTest:testParse()\n'
                    '    => java.lang.NumberFormatException: For input string: "abc"\n')
-        self.assertNotEqual(whittle.signature(junit_a), whittle.signature(junit_a.replace('NumberFormatException', 'NullPointerException')))
+        self.assertNotEqual(signature(junit_a), signature(junit_a.replace('NumberFormatException', 'NullPointerException')))
 
         # 10. dotnet test
         dotnet_a = ('  Failed OrderTests.TestDiscount [12 ms]\n  Error Message:\n'
@@ -1066,18 +1077,18 @@ class Round4FormatsTest(unittest.TestCase):
                     "   System.Collections.Generic.KeyNotFoundException : The given key 'a.b.c' was not present.\n"
                     '  Stack Trace:\n     at OrderTests.TestLookup() in C:\\p\\OrderTests.cs:line 55\n\n'
                     'Failed!  - Failed:     2, Passed:     8, Duration: 45 ms\n')
-        self.assertEqual(whittle.signature(dotnet_a), whittle.signature(dotnet_a.replace('[12 ms]', '[99 ms]').replace('45 ms', '200 ms')))
-        self.assertNotEqual(whittle.signature(dotnet_a), whittle.signature(dotnet_a.replace("'a.b.c'", "'x.y.z'")))
+        self.assertEqual(signature(dotnet_a), signature(dotnet_a.replace('[12 ms]', '[99 ms]').replace('45 ms', '200 ms')))
+        self.assertNotEqual(signature(dotnet_a), signature(dotnet_a.replace("'a.b.c'", "'x.y.z'")))
 
         # 11. PHPUnit
         php_a = ('There were 2 failures:\n\n1) OrderTest::testDiscount\n'
                  'Failed asserting that 111 matches expected 12.\n\n/app/tests/OrderTest.php:42\n\n'
                  '2) OrderTest::testLookup\nFailed asserting that false is true.\n\n/app/tests/OrderTest.php:55\n\n'
                  'FAILURES!\nTests: 10, Assertions: 12, Failures: 2.\n')
-        self.assertNotEqual(whittle.signature(php_a), whittle.signature(php_a.replace('false is true', 'null is not null')))
-        self.assertNotEqual(whittle.signature(php_a), whittle.signature(php_a.replace('testLookup', 'testOther')))
+        self.assertNotEqual(signature(php_a), signature(php_a.replace('false is true', 'null is not null')))
+        self.assertNotEqual(signature(php_a), signature(php_a.replace('testLookup', 'testOther')))
         # A bare unittest summary line `FAILED (failures=1)` must never be parsed as a test name
-        self.assertNotIn('(failures=', whittle.signature(
+        self.assertNotIn('(failures=', signature(
             'Traceback (most recent call last):\n  File "t.py", line 1, in f\nValueError: bad\nFAILED (failures=1)\n'))
 
     def test_compiler_first_error_counts_without_a_code(self):
@@ -1092,21 +1103,21 @@ class Round4FormatsTest(unittest.TestCase):
                         ' --> src\\lib.rs:2:16\n  |\n2 |     let line = customer_shipping_address_line_one;\n'
                         '  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope\n\n'
                         'error: could not compile `orders` (lib) due to 2 previous errors\n')
-        self.assertNotEqual(whittle.signature(orig), whittle.signature(syntax_first))
-        self.assertTrue(whittle.signature(syntax_first).startswith('error: expected one of'))
+        self.assertNotEqual(signature(orig), signature(syntax_first))
+        self.assertTrue(signature(syntax_first).startswith('error: expected one of'))
         # rustc crate name error (uncoded, no -->) beats the aborting summary
         crate_err = "error: invalid character '.' in crate name: `orders.whittled`\n\nerror: aborting due to 1 previous error\n"
-        self.assertIn('invalid character', whittle.signature(crate_err))
+        self.assertIn('invalid character', signature(crate_err))
         # summary-only error: could not compile ... due to 2 previous errors is never a diagnostic
-        self.assertTrue(whittle.signature(orig).startswith('error[E0425]:'))
-        self.assertEqual(whittle.failure('error: could not compile `orders` (lib) due to 2 previous errors\n')[4], 'summary')
+        self.assertTrue(signature(orig).startswith('error[E0425]:'))
+        self.assertEqual(failure('error: could not compile `orders` (lib) due to 2 previous errors\n')[4], 'summary')
         # tsc and csc / MSBuild formats
-        self.assertEqual(whittle.signature("src/app.ts(12,5): error TS2322: Type 'string' is not assignable\n"
+        self.assertEqual(signature("src/app.ts(12,5): error TS2322: Type 'string' is not assignable\n"
                                            "src/app.ts(20,1): error TS2304: Cannot find name 'x'\n"),
                          "error TS2322: Type 'string' is not assignable")
-        self.assertEqual(whittle.signature("src/app.ts:12:5 - error TS2322: Type 'string' is not assignable\n"),
+        self.assertEqual(signature("src/app.ts:12:5 - error TS2322: Type 'string' is not assignable\n"),
                          "error TS2322: Type 'string' is not assignable")
-        self.assertEqual(whittle.signature("Program.cs(12,5): error CS0103: The name 'x' does not exist\n"),
+        self.assertEqual(signature("Program.cs(12,5): error CS0103: The name 'x' does not exist\n"),
                          "error CS0103: The name 'x' does not exist")
 
     def test_missing_keys_keep_their_full_key_in_every_language(self):
@@ -1146,58 +1157,58 @@ class Round4FormatsTest(unittest.TestCase):
              f'** (KeyError) key "{k2}" not found in: %{{}}\n    app.exs:5: App.run/1\n'),
         ]
         for one, other in cases:
-            self.assertNotEqual(whittle.signature(one), whittle.signature(other), one)
-            self.assertNotEqual(whittle.strict(one, src), whittle.strict(other, src), one)
+            self.assertNotEqual(signature(one), signature(other), one)
+            self.assertNotEqual(strict(one, src), strict(other, src), one)
             # Crucially, a missing key must NOT be turned into <in> so shrinking the key in the input never matches!
-            self.assertFalse(whittle.whole_alike(whittle.strict(one, src), whittle.strict(other, src)), one)
+            self.assertFalse(whole_alike(strict(one, src), strict(other, src)), one)
 
     def test_program_frame_keeps_its_line_number_while_input_frame_is_masked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            scope_data = whittle.InputScope(tmp, paths=[os.path.join(tmp, 'feed.json')], names=['feed.json'])
+            scope_data = InputScope(tmp, paths=[os.path.join(tmp, 'feed.json')], names=['feed.json'])
             # Node JSON.parse (<anonymous>) called from read_feed.js line 6 vs line 3 (t12)
             node_t = ('SyntaxError: Unexpected token \']\', "[1,2,]" is not valid JSON\n'
                       '    at JSON.parse (<anonymous>)\n'
                       '    at Object.<anonymous> (C:\\progs\\node12\\read_feed.js:{line}:24)\n'
                       '    at Module._compile (node:internal/modules/cjs/loader:1812:14)\n')
-            self.assertNotEqual(whittle.signature(node_t.format(line=6), scope_data),
-                                whittle.signature(node_t.format(line=3), scope_data))
+            self.assertNotEqual(signature(node_t.format(line=6), scope_data),
+                                signature(node_t.format(line=3), scope_data))
             # Python json.loads called from read_feed.py line 6 vs line 3 (stdlib innermost, user caller!)
             py_t = ('Traceback (most recent call last):\n'
                     '  File "C:\\progs\\read_feed.py", line {line}, in <module>\n    json.loads(x)\n'
                     '  File "C:\\Python312\\Lib\\json\\decoder.py", line 355, in raw_decode\n    raise JSONDecodeError\n'
                     'json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)\n')
-            self.assertNotEqual(whittle.signature(py_t.format(line=6), scope_data),
-                                whittle.signature(py_t.format(line=3), scope_data))
+            self.assertNotEqual(signature(py_t.format(line=6), scope_data),
+                                signature(py_t.format(line=3), scope_data))
             # Direct program frame in Python / Java / C# / Ruby / Elixir / Rust
             direct_py = 'Traceback (most recent call last):\n  File "C:\\progs\\app.py", line {line}, in run\nValueError: bad\n'
-            self.assertNotEqual(whittle.signature(direct_py.format(line=10), scope_data),
-                                whittle.signature(direct_py.format(line=25), scope_data))
+            self.assertNotEqual(signature(direct_py.format(line=10), scope_data),
+                                signature(direct_py.format(line=25), scope_data))
             java_t = ('Exception in thread "main" java.lang.NumberFormatException: bad\n'
                       '\tat java.base/java.lang.Integer.parseInt(Integer.java:668)\n'
                       '\tat ReadFeed.main(ReadFeed.java:{line})\n')
-            self.assertNotEqual(whittle.signature(java_t.format(line=24), scope_data),
-                                whittle.signature(java_t.format(line=10), scope_data))
+            self.assertNotEqual(signature(java_t.format(line=24), scope_data),
+                                signature(java_t.format(line=10), scope_data))
             # Frame in the INPUT itself (when shrinking a program) MUST stay masked!
             staged_py = os.path.join(tmp, '123', 'bad.py')
-            scope_prog = whittle.InputScope(tmp, paths=['C:\\user\\bad.py', 'C:\\user\\bad.whittled.py'],
+            scope_prog = InputScope(tmp, paths=['C:\\user\\bad.py', 'C:\\user\\bad.whittled.py'],
                                             names=['bad.py', 'bad.whittled.py'])
             in_py = f'Traceback (most recent call last):\n  File "{staged_py}", line {{line}}, in run\nValueError: bad\n'
-            self.assertEqual(whittle.signature(in_py.format(line=10), scope_prog),
-                             whittle.signature(in_py.format(line=25), scope_prog))
+            self.assertEqual(signature(in_py.format(line=10), scope_prog),
+                             signature(in_py.format(line=25), scope_prog))
             # Java bare filename matching the shrunk input Orders.java stays masked too
-            scope_java = whittle.InputScope(tmp, paths=['C:\\user\\Orders.java'], names=['Orders.java'])
+            scope_java = InputScope(tmp, paths=['C:\\user\\Orders.java'], names=['Orders.java'])
             in_java = 'Exception in thread "main" java.lang.RuntimeException: bad\n\tat Orders.main(Orders.java:{line})\n'
-            self.assertEqual(whittle.signature(in_java.format(line=10), scope_java),
-                             whittle.signature(in_java.format(line=25), scope_java))
+            self.assertEqual(signature(in_java.format(line=10), scope_java),
+                             signature(in_java.format(line=25), scope_java))
             # Tree diff (relative_is_input=True): relative paths in the tree under diff stay masked
-            scope_tree = whittle.InputScope(tmp, relative_is_input=True)
+            scope_tree = InputScope(tmp, relative_is_input=True)
             rel_py = 'Traceback (most recent call last):\n  File "pkg/app.py", line {line}, in run\nValueError: bad\n'
-            self.assertEqual(whittle.signature(rel_py.format(line=10), scope_tree),
-                             whittle.signature(rel_py.format(line=25), scope_tree))
+            self.assertEqual(signature(rel_py.format(line=10), scope_tree),
+                             signature(rel_py.format(line=25), scope_tree))
 
     def test_honesty_net_tags_weak_evidence(self):
         args = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False)
-        runner = whittle.Runner([sys.executable], args)
+        runner = Runner([sys.executable], args)
         try:
             self.assertEqual(runner.fingerprint(1, '').basis, 'exit code only')
             self.assertEqual(runner.fingerprint(-11, '').basis, 'signal only')
@@ -1218,15 +1229,15 @@ class Round4FormatsTest(unittest.TestCase):
 
     def test_paths_holding_volatile_ids_collapse_to_one_path(self):
         # Paths inside UUID / temp / hex folders must collapse to one <path> (in both signature and strict), matching staged temp paths
-        src = whittle.Source('[server]\nx=1\n')
+        src = Source('[server]\nx=1\n')
         self.assertEqual(
-            whittle.mask(r"While reading from 'C:\Users\u\ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6\app.whittled.ini' [line 10]", src, 200),
+            mask(r"While reading from 'C:\Users\u\ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6\app.whittled.ini' [line 10]", src, 200),
             "While reading from '<path>' [line N]",
         )
-        self.assertEqual(whittle.mask("in '/tmp/tmp12345678/pipeline.yaml', line 1", src, 200), "in '<path>', line N")
-        self.assertEqual(whittle.mask("in /app/0xdeadbeef/file.py"), "in <path>")
+        self.assertEqual(mask("in '/tmp/tmp12345678/pipeline.yaml', line 1", src, 200), "in '<path>', line N")
+        self.assertEqual(mask("in /app/0xdeadbeef/file.py"), "in <path>")
         # A standalone volatile token after a path must remain separate
-        self.assertEqual(whittle.mask("in /app/file.py ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6"), "in <path> <uuid>")
+        self.assertEqual(mask("in /app/file.py ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6"), "in <path> <uuid>")
 
 
 class FingerprintTest(unittest.TestCase):
@@ -1234,7 +1245,7 @@ class FingerprintTest(unittest.TestCase):
         if options.get('match'):  # parse() hands the runner a compiled pattern
             options['match'] = re.compile(options['match'])
         args = SimpleNamespace(**dict(dict(jobs=1, timeout=None, match=None, any_failure=False), **options))
-        runner = whittle.Runner([sys.executable], args)
+        runner = Runner([sys.executable], args)
         try:
             return runner.fingerprint(code, text)
         finally:
@@ -1256,8 +1267,8 @@ class FingerprintTest(unittest.TestCase):
     def test_match_handles_crlf_and_multiline_anchors(self):
         # held-out attack: `--match '^ERROR_42$'` missed `ERROR_42\r\n` on Windows because `$` never matched before `\r`
         self.assertEqual(self.fingerprint(1, 'ERROR_42\r\n', match='^ERROR_42$'), 'output matches')
-        args, _ = whittle.parse(['shrink', '--match', '^ERROR_42$', 'm.txt', '--', sys.executable])
-        runner = whittle.Runner([sys.executable], args)
+        args, _ = parse(['shrink', '--match', '^ERROR_42$', 'm.txt', '--', sys.executable])
+        runner = Runner([sys.executable], args)
         try:
             self.assertEqual(runner.fingerprint(1, 'ERROR_42\r\n\n'), 'output matches')
             self.assertEqual(runner.fingerprint(1, 'info\r\nERROR_42\r\nother\r\n'), 'output matches')
@@ -1275,49 +1286,49 @@ def joined(groups):
 class BlocksTest(unittest.TestCase):
     def test_json_blocks_keep_their_closers(self):
         data = b'{\n  "a": {\n    "x": 1\n  },\n  "b": [\n    2\n  ]\n}\n'
-        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 2)), [([b'{\n'], False), ([b'  "a": {\n    "x": 1\n  },\n'], True),
+        self.assertEqual(joined(blocks(data.splitlines(True), 2)), [([b'{\n'], False), ([b'  "a": {\n    "x": 1\n  },\n'], True),
                                                    ([b'  "b": [\n    2\n  ]\n'], True), ([b'}\n'], False)])
-        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [([data], True)])
+        self.assertEqual(joined(blocks(data.splitlines(True), 0)), [([data], True)])
 
     def test_python_definitions(self):
         data = b'import os\n\ndef f():\n    return 1\n\ndef g():\n    pass\n'
-        groups = joined(whittle.blocks(data.splitlines(True), 0))
+        groups = joined(blocks(data.splitlines(True), 0))
         self.assertEqual([g[0][0] for g in groups], [b'import os\n\n', b'def f():\n    return 1\n\n',
                                                       b'def g():\n    pass\n'])
         self.assertEqual(b''.join(g[0][0] for g in groups), data)
 
     def test_else_stays_with_its_if(self):
         data = b'if (a) {\n  x();\n} else {\n  y();\n}\nz();\n'
-        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [([b'if (a) {\n  x();\n} else {\n  y();\n}\n'], True), ([b'z();\n'], False)])
+        self.assertEqual(joined(blocks(data.splitlines(True), 0)), [([b'if (a) {\n  x();\n} else {\n  y();\n}\n'], True), ([b'z();\n'], False)])
 
     def test_a_brace_on_its_own_line_goes_with_its_header(self):
         data = (b'int main(void)\n{\n    if (a)\n    {\n        x();\n    }\n    else\n    {\n        y();\n    }\n}\n'
                 b'int g(void)\n{\n}\n')
         lines = data.splitlines(True)
-        self.assertEqual(joined(whittle.blocks(lines, 0)), [([b''.join(lines[:11])], True), ([b''.join(lines[11:])], True)])
-        self.assertEqual(joined(whittle.blocks(lines, 4))[2:4], [([b''.join(lines[2:6])], True), ([b''.join(lines[6:10])], True)])
+        self.assertEqual(joined(blocks(lines, 0)), [([b''.join(lines[:11])], True), ([b''.join(lines[11:])], True)])
+        self.assertEqual(joined(blocks(lines, 4))[2:4], [([b''.join(lines[2:6])], True), ([b''.join(lines[6:10])], True)])
 
     def test_an_item_ends_at_its_own_closer(self):
         # a JSON array whose items are not indented: the last item does not take the array's `]`; a line that ends
         # open or complete (`[`, `;`) takes no brace after it
         data = b'[\n{\n  "a": 1\n},\n{\n  "b": 2\n}\n]\nfoo();\n{\n  int x;\n}\n'
-        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 0)), [
+        self.assertEqual(joined(blocks(data.splitlines(True), 0)), [
             ([b'[\n'], False), ([b'{\n  "a": 1\n},\n'], True), ([b'{\n  "b": 2\n}\n'], True), ([b']\n'], False),
             ([b'foo();\n'], False), ([b'{\n  int x;\n}\n'], True)])
 
     def test_yaml_list_items(self):
         data = b'items:\n  - name: a\n    price: 1\n  - name: b\n'
-        self.assertEqual(joined(whittle.blocks(data.splitlines(True), 2)), [([b'items:\n'], False), ([b'  - name: a\n    price: 1\n'], True),
+        self.assertEqual(joined(blocks(data.splitlines(True), 2)), [([b'items:\n'], False), ([b'  - name: a\n    price: 1\n'], True),
                                                    ([b'  - name: b\n'], False)])
 
     def test_crlf_and_no_final_newline_are_kept_byte_exact(self):
         data = b'a:\r\n  b\r\nc'
-        self.assertEqual(b''.join(g[0][0] for g in joined(whittle.blocks(data.splitlines(True), 0))), data)
+        self.assertEqual(b''.join(g[0][0] for g in joined(blocks(data.splitlines(True), 0))), data)
 
     def test_brackets_split_single_line_groups(self):
         # single-line JSON/code has no indentation blocks; bracket rounds group balanced {...}/[...]/(...) spans
         data = b'{"rows": [{"item 1": "a{b}"}, {"item 1": "row 1"}, {"item 1": "row 2"}]}'
-        rounds = whittle.bracket_rounds(data)
+        rounds = bracket_rounds(data)
         self.assertTrue(rounds)
         for regroup in rounds:
             groups = regroup([data])
@@ -1332,8 +1343,8 @@ class DiffPlanTest(unittest.TestCase):
     BAD = {'a.py': b'1\nTWO\n3\n', 'new.py': b'x\ny\nZ\nw\n', 'img.bin': b'\0\2', 'added.txt': b'hi\n'}
 
     def edits(self):
-        slots, groups = whittle.plan(self.GOOD, self.BAD)
-        return slots, [line for group in groups for edit in group for line in whittle.refine(edit)]
+        slots, groups = plan(self.GOOD, self.BAD)
+        return slots, [line for group in groups for edit in group for line in refine(edit)]
 
     def test_slots_pair_a_rename(self):
         slots, _ = self.edits()
@@ -1342,27 +1353,27 @@ class DiffPlanTest(unittest.TestCase):
 
     def test_all_edits_give_bad_and_none_give_good(self):
         slots, edits = self.edits()
-        bad = whittle.materialize(slots, edits, self.GOOD, self.BAD)
+        bad = materialize(slots, edits, self.GOOD, self.BAD)
         self.assertEqual({k: v for k, v in bad.items() if v is not None}, self.BAD)
-        good = whittle.materialize(slots, [], self.GOOD, self.BAD)
+        good = materialize(slots, [], self.GOOD, self.BAD)
         self.assertEqual({k: v for k, v in good.items() if v is not None}, self.GOOD)
 
     def test_a_line_edit_without_the_rename(self):
         slots, edits = self.edits()
         line = [e for e in edits if e[1] == 'lines' and slots[e[0]][1] == 'new.py']
-        self.assertEqual(whittle.materialize(slots, line, self.GOOD, self.BAD)['old.py'], b'x\ny\nZ\nw\n')
+        self.assertEqual(materialize(slots, line, self.GOOD, self.BAD)['old.py'], b'x\ny\nZ\nw\n')
 
     def test_refine_splits_blocks_into_lines(self):
-        self.assertEqual(whittle.refine((0, 'lines', 2, 4, (b'A\n', b'B\n'), 9)),
+        self.assertEqual(refine((0, 'lines', 2, 4, (b'A\n', b'B\n'), 9)),
                          [(0, 'lines', 2, 3, (b'A\n',), 9), (0, 'lines', 3, 4, (b'B\n',), 10)])
-        self.assertEqual(whittle.refine((0, 'lines', 2, 3, (b'A\n', b'B\n'), 9)),
+        self.assertEqual(refine((0, 'lines', 2, 3, (b'A\n', b'B\n'), 9)),
                          [(0, 'lines', 2, 3, (), 9), (0, 'lines', 3, 3, (b'A\n',), 9), (0, 'lines', 3, 3, (b'B\n',), 10)])
         single = (0, 'lines', 5, 6, (b'C\n',), 7)
-        self.assertEqual(whittle.refine(single), [single])
+        self.assertEqual(refine(single), [single])
 
     def test_describe(self):
         slots, edits = self.edits()
-        text = ''.join(whittle.describe(e, slots, self.GOOD) for e in edits)
+        text = ''.join(describe(e, slots, self.GOOD) for e in edits)
         for expected in ['  a.py:2\n    - 2\n    + TWO\n', '  old.py -> new.py (renamed)\n', '  img.bin: binary content changed\n',
                          '  added.txt: added\n', '  gone.txt: deleted\n']:
             self.assertIn(expected, text)
@@ -1375,7 +1386,7 @@ class DiffPlanTest(unittest.TestCase):
         bad = {path.replace('src/', 'lib/'): data.replace(b'return x + 7\n', b'return x - 7\n')
                for path, data in good.items()}
         start = time.monotonic()
-        slots, groups = whittle.plan(good, bad)
+        slots, groups = plan(good, bad)
         self.assertLess(time.monotonic() - start, 5)  # 0.1 s measured
         self.assertEqual(slots, [(path, path.replace('src/', 'lib/'), False) for path in sorted(good)])
         self.assertTrue(all([e[1] for e in group] == ['move', 'lines'] for group in groups))
@@ -1388,26 +1399,26 @@ class DiffPlanTest(unittest.TestCase):
         rows[1000]['price'], rows[4000]['tags'] = '1,50', ['z']
         bad = json.dumps({'items': rows}, indent=2).encode()
         start = time.monotonic()
-        slots, groups = whittle.plan({'p.json': good}, {'p.json': bad})
+        slots, groups = plan({'p.json': good}, {'p.json': bad})
         self.assertLess(time.monotonic() - start, 5)  # 0.03 s measured
         # item k starts on line 2 + 8k (0-based): its price is 2 lines in, its first tag 4
         self.assertEqual([(e[2], e[4]) for e in groups[0]], [(8004, (b'      "price": "1,50",\n',)),
                                                               (32006, (b'        "z"\n',))])
-        self.assertEqual(whittle.materialize(slots, groups[0], {'p.json': good}, {'p.json': bad}), {'p.json': bad})
+        self.assertEqual(materialize(slots, groups[0], {'p.json': good}, {'p.json': bad}), {'p.json': bad})
 
     def test_a_moved_binary_file_is_a_rename(self):
-        slots, groups = whittle.plan({'logo.png': b'\x89PNG\0\1'}, {'img/logo.png': b'\x89PNG\0\1'})
+        slots, groups = plan({'logo.png': b'\x89PNG\0\1'}, {'img/logo.png': b'\x89PNG\0\1'})
         self.assertEqual(slots, [('logo.png', 'img/logo.png', True)])
-        self.assertEqual(whittle.describe(groups[0][0], slots, {}), '  logo.png -> img/logo.png (renamed)\n')
+        self.assertEqual(describe(groups[0][0], slots, {}), '  logo.png -> img/logo.png (renamed)\n')
 
     def test_neighbouring_lines_read_as_one_hunk(self):
         good, bad = {'f.py': b'a\nb\nc\nd\n'}, {'f.py': b'a\nnew\nB\nC\nd\n'}  # in BAD: line 2 put in, 3-4 changed
-        slots, groups = whittle.plan(good, bad)
-        edits = [line for edit in groups[0] for line in whittle.refine(edit)]
-        shown = ''.join(whittle.describe(e, slots, good, before) for before, e in zip([None] + edits, edits))
+        slots, groups = plan(good, bad)
+        edits = [line for edit in groups[0] for line in refine(edit)]
+        shown = ''.join(describe(e, slots, good, before) for before, e in zip([None] + edits, edits))
         self.assertEqual(shown.count('f.py:'), 1, shown)
         self.assertTrue(shown.startswith('  f.py:2\n'), shown)  # where it is in BAD
-        lone = whittle.describe(edits[-1], slots, good)
+        lone = describe(edits[-1], slots, good)
         self.assertTrue(lone.startswith('  f.py:4\n'), lone)
 
 
@@ -1432,13 +1443,13 @@ class InputTest(unittest.TestCase):
             path = os.path.join(folder, 'x.env')
             with open(path, 'wb') as f:
                 f.write(b'# comment\r\n\r\nexport A=1\r\nB=x=y\r\n  C = spaced \r\nEMPTY=\r\n')
-            env = whittle.read_env(path)
+            env = read_env(path)
         key = (lambda k: k.upper()) if os.name == 'nt' else (lambda k: k)
         self.assertEqual(env, {key('A'): '1', key('B'): 'x=y', key('C '): ' spaced ', key('EMPTY'): ''})
 
     def test_revision_starting_with_a_dash_is_refused(self):
         with self.assertRaises(SystemExit):
-            whittle.load('--output=/tmp/evil')
+            load('--output=/tmp/evil')
 
     def test_revision_with_paths_outside_its_tree_is_refused(self):
         # git itself never stores such names, but a crafted archive could; nothing may be written outside the work folder
@@ -1446,9 +1457,9 @@ class InputTest(unittest.TestCase):
         if os.name == 'nt':  # names git allows on Linux, which Windows reads as a way out or a drive
             evil_names += ['a\\..\\..\\outside.txt', 'C:/outside.txt', 'C:outside.txt']
         for evil in evil_names:
-            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({evil: b'bad'})):
+            with mock.patch.object(subprocess, 'run', side_effect=fake_git({evil: b'bad'})):
                 with self.assertRaises(SystemExit) as refused:
-                    whittle.load('v1.0')
+                    load('v1.0')
             self.assertIn('paths outside its own tree', str(refused.exception))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows resolves NUL to \\\\.\\NUL, on another drive')
@@ -1457,10 +1468,10 @@ class InputTest(unittest.TestCase):
         # which makes commonpath() raise ValueError across drives; escapes() must still refuse it
         for name in ('NUL', 'sub/NUL'):
             self.assertFalse(any(os.path.splitdrive(p)[0] for p in name.split('/')), name)
-            self.assertTrue(whittle.escapes(name), name)
-            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({name: b'bad'})):
+            self.assertTrue(escapes(name), name)
+            with mock.patch.object(subprocess, 'run', side_effect=fake_git({name: b'bad'})):
                 with self.assertRaises(SystemExit, msg=name) as refused:
-                    whittle.load('v1.0')
+                    load('v1.0')
             self.assertIn('paths outside its own tree', str(refused.exception))
 
     def test_env_dumps_in_utf16_or_with_a_bom(self):
@@ -1472,14 +1483,14 @@ class InputTest(unittest.TestCase):
                 path = os.path.join(folder, 'x.env')
                 with open(path, 'wb') as f:
                     f.write((bom + 'TRIGGER=1\r\nOTHER=a b\r\n').encode(encoding))
-                self.assertEqual(whittle.read_env(path), {key('TRIGGER'): '1', key('OTHER'): 'a b'}, encoding + bom)
+                self.assertEqual(read_env(path), {key('TRIGGER'): '1', key('OTHER'): 'a b'}, encoding + bom)
 
     @unittest.skipUnless(os.name == 'nt', 'a \\ in a git name is part of the name on Linux and macOS')
     def test_a_name_with_a_backslash_is_refused_on_windows(self):
         # held-out attack: git (core.protectNTFS off) archived sub\\evil.txt, and Windows wrote it as sub/evil.txt
-        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'sub\\evil.txt': b'bad'})):
+        with mock.patch.object(subprocess, 'run', side_effect=fake_git({'sub\\evil.txt': b'bad'})):
             with self.assertRaises(SystemExit) as refused:
-                whittle.load('v1.0')
+                load('v1.0')
         self.assertIn('a name with \\ in it, which Windows reads as a folder', str(refused.exception))
 
     @unittest.skipUnless(os.name == 'nt', 'these are ordinary names on Linux and macOS')
@@ -1489,14 +1500,14 @@ class InputTest(unittest.TestCase):
         for name, why in (('a.txt:evil', 'not allow'), ('a.txt::$DATA', 'not allow'), ('q?.txt', 'not allow'),
                           ('sub/COM1', 'device'), ('conout$', 'device'), ('aux.txt', 'device'), ('Nul .json', 'device'),
                           ('trail.', 'at its end'), ('dir /x.txt', 'at its end')):
-            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
+            with mock.patch.object(subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
                 with self.assertRaises(SystemExit, msg=name) as refused:
-                    whittle.load('v1.0')
+                    load('v1.0')
             self.assertIn(f'holds {name}, a name with ', str(refused.exception))
             self.assertIn(why, str(refused.exception), name)
         fine = ('com10.txt', 'auxiliary.txt', 'con-fig', 'a.b.c', 'lpt0', '.hidden')  # close to a device, but not one
-        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
-            self.assertEqual(sorted(whittle.load('v1.0')), sorted(fine))
+        with mock.patch.object(subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
+            self.assertEqual(sorted(load('v1.0')), sorted(fine))
 
     @unittest.skipUnless(os.name == 'nt', 'git refuses .GIT and GIT~1 on Windows only')
     def test_git_dir_names_are_refused_on_windows(self):
@@ -1504,21 +1515,21 @@ class InputTest(unittest.TestCase):
         # commands there treat it as a repository; git for Windows refuses those path components in any case
         for name in ('.git/file.txt', '.GIT/file.txt', 'sub/.Git/config', '.GIT',
                      'GIT~1/file.txt', 'sub/git~1/x', 'GIT~1'):
-            with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
+            with mock.patch.object(subprocess, 'run', side_effect=fake_git({'ok.txt': b'', name: b'bad'})):
                 with self.assertRaises(SystemExit, msg=name) as refused:
-                    whittle.load('v1.0')
+                    load('v1.0')
             self.assertIn(f'holds {name}, a name with ', str(refused.exception))
             self.assertIn('.git', str(refused.exception), name)
         fine = ('.gitignore', '.gitmodules', '.gitattributes', 'my.git/x', 'git/x', 'GIT~2/x', 'GIT~1.txt')
-        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
-            self.assertEqual(sorted(whittle.load('v1.0')), sorted(fine))
+        with mock.patch.object(subprocess, 'run', side_effect=fake_git({n: b'x' for n in fine})):
+            self.assertEqual(sorted(load('v1.0')), sorted(fine))
 
     def test_write_file_overwrites_hidden_and_truncates(self):
         # held-out attack: opening an existing Hidden or System file with 'wb' (CREATE_ALWAYS) fails on Windows;
         # write_file falls back to 'r+b' and truncates, without masking a PermissionError on a missing file
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, 'ans.txt')
-            whittle.write_file(path, b'old contents longer than answer')
+            write_file(path, b'old contents longer than answer')
             real_open = open
 
             def deny_wb(file, mode='r', *args, **kwargs):
@@ -1526,18 +1537,18 @@ class InputTest(unittest.TestCase):
                     raise PermissionError(13, 'Permission denied', file)
                 return real_open(file, mode, *args, **kwargs)
             with mock.patch('builtins.open', side_effect=deny_wb):
-                whittle.write_file(path, b'BOOM')
+                write_file(path, b'BOOM')
             with open(path, 'rb') as f:
                 self.assertEqual(f.read(), b'BOOM')  # truncated, not 'BOOMcontents...'
             missing = os.path.join(folder, 'missing.txt')
             with mock.patch('builtins.open', side_effect=deny_wb):
                 with self.assertRaises(PermissionError):  # never turned into FileNotFoundError
-                    whittle.write_file(missing, b'x')
+                    write_file(missing, b'x')
             if os.name == 'nt':
-                whittle.write_file(path, b'old hidden contents')
+                write_file(path, b'old hidden contents')
                 subprocess.run(['attrib', '+H', '+S', path], check=True)
                 try:
-                    whittle.write_file(path, b'OK')
+                    write_file(path, b'OK')
                     with open(path, 'rb') as f:
                         self.assertEqual(f.read(), b'OK')
                 finally:
@@ -1566,7 +1577,7 @@ class InputTest(unittest.TestCase):
                 with mock.patch('builtins.open', side_effect=deny_answer), \
                         mock.patch('io.open', side_effect=deny_answer), \
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    code = whittle.main(['shrink', path, *extra, '--', sys.executable, '-c',
+                    code = main(['shrink', path, *extra, '--', sys.executable, '-c',
                                          'import sys; sys.exit("BOOM" in open(sys.argv[1]).read())', '{}'])
                 self.assertEqual(code, 1, out.getvalue() + err.getvalue())
                 self.assertIn('; not saved\n', out.getvalue())
@@ -1579,18 +1590,18 @@ class InputTest(unittest.TestCase):
         # specified" for a folder that exists; the cause was the 260-character limit (LongPathsEnabled off)
         deep = 'C:\\' + '\\'.join(['d' * 50] * 6)
         for path, hint in ((deep, True), ('C:\\short', False)):
-            with mock.patch.object(whittle, 'diff', side_effect=FileNotFoundError(3, 'The system cannot find the '
+            with mock.patch('whittlelib.cli.diff', side_effect=FileNotFoundError(3, 'The system cannot find the '
                                                                                   'path specified', path)):
                 with self.assertRaises(SystemExit) as stopped:
-                    whittle.main(['diff', 'a', 'b', '--', 'x'])
+                    main(['diff', 'a', 'b', '--', 'x'])
             said = str(stopped.exception)
             self.assertIn('cannot find the path specified', said)
             self.assertEqual('past the 260 Windows allows' in said, hint, said)
 
     def test_revision_with_ordinary_paths_loads(self):
         names = ('src/a.py', 'a..b/c.txt', 'top.txt')  # `..` inside a name is not a way out
-        with mock.patch.object(whittle.subprocess, 'run', side_effect=fake_git({n: n.encode() for n in names})):
-            files = whittle.load('v1.0')
+        with mock.patch.object(subprocess, 'run', side_effect=fake_git({n: n.encode() for n in names})):
+            files = load('v1.0')
         self.assertEqual(files, {'src/a.py': b'src/a.py', 'a..b/c.txt': b'a..b/c.txt', 'top.txt': b'top.txt'})
 
     def test_an_object_git_cannot_read_is_one_sentence(self):
@@ -1598,9 +1609,9 @@ class InputTest(unittest.TestCase):
         def run(args, input=None, **_):
             out = b'100644 blob ' + b'a' * 40 + b'\tx.txt\0' if 'ls-tree' in args else b'a' * 40 + b' missing\n'
             return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b'')
-        with mock.patch.object(whittle.subprocess, 'run', side_effect=run):
+        with mock.patch.object(subprocess, 'run', side_effect=run):
             with self.assertRaises(SystemExit) as refused:
-                whittle.load('v1.0')
+                load('v1.0')
         self.assertIn('git could not read x.txt in v1.0', str(refused.exception))
 
     def test_load_a_folder_skips_git(self):
@@ -1609,7 +1620,7 @@ class InputTest(unittest.TestCase):
                 os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
                 with open(os.path.join(folder, path), 'wb') as f:
                     f.write(path.encode())
-            self.assertEqual(whittle.load(folder), {'b.txt': b'b.txt', 'src/a.py': b'src/a.py'})
+            self.assertEqual(load(folder), {'b.txt': b'b.txt', 'src/a.py': b'src/a.py'})
 
     def test_a_folder_walk_needs_no_windows_only_names(self):
         # the stat module has IO_REPARSE_TAG_* (junctions) on Windows only: reading them for every folder crashed each
@@ -1617,11 +1628,11 @@ class InputTest(unittest.TestCase):
         import stat
         no_tags = SimpleNamespace(**{name: getattr(stat, name) for name in dir(stat)
                                      if not name.startswith(('__', 'IO_REPARSE_TAG_'))})
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(whittle, 'stat', no_tags):
+        with tempfile.TemporaryDirectory() as folder, mock.patch('whittlelib.files.stat', no_tags):
             os.makedirs(os.path.join(folder, 'src'))
             with open(os.path.join(folder, 'src', 'a.py'), 'wb') as f:
                 f.write(b'x')
-            self.assertEqual(whittle.load(folder), {'src/a.py': b'x'})
+            self.assertEqual(load(folder), {'src/a.py': b'x'})
 
 
 class LargeTreeTest(unittest.TestCase):
@@ -1638,9 +1649,9 @@ class LargeTreeTest(unittest.TestCase):
             argv = ['diff', os.path.join(folder, 'good'), os.path.join(folder, 'bad'), '-j', '8', '--', sys.executable,
                     '-c', check]
             out = io.StringIO()
-            with mock.patch.object(whittle, 'COPIED_FILES', 12), contextlib.redirect_stdout(out), \
+            with mock.patch('whittlelib.diff.COPIED_FILES', 12), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(io.StringIO()):
-                code = whittle.main(argv)
+                code = main(argv)
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn('6 files in GOOD and BAD: 2 runs at a time', out.getvalue())
         self.assertIn('f3.txt:1', out.getvalue())
@@ -1658,9 +1669,9 @@ class LargeTreeTest(unittest.TestCase):
             argv = ['diff', os.path.join(folder, 'good'), os.path.join(folder, 'bad'), '-j', '8', '--', sys.executable,
                     '-c', 'import os, sys; sys.exit(os.path.exists("f3.txt") and "BOOM" in open("f3.txt").read())']
             out = io.StringIO()
-            with mock.patch.object(whittle, 'COPIED_FILES', 24), contextlib.redirect_stdout(out), \
+            with mock.patch('whittlelib.diff.COPIED_FILES', 24), contextlib.redirect_stdout(out), \
                     contextlib.redirect_stderr(io.StringIO()):
-                code = whittle.main(argv)
+                code = main(argv)
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn('12 files in GOOD and BAD: 2 runs at a time', out.getvalue())
         self.assertIn('f3.txt: added', out.getvalue())
@@ -1670,24 +1681,24 @@ class StageTest(unittest.TestCase):
     """A run's work folder holds its candidate's files and nothing a run before it left there."""
 
     def setUp(self):
-        self.runner = whittle.Runner([sys.executable], SimpleNamespace(timeout=None, jobs=1, match=None))
+        self.runner = Runner([sys.executable], SimpleNamespace(timeout=None, jobs=1, match=None))
         self.addCleanup(self.runner.close)
 
     def test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content(self):
         # round 3 (L4): Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
         # in place within the step in which whittle wrote it left time, size and change time as they were, and 6 runs
         # in 15 saw the rewritten file. A clock that does not move is played here by handing back the old stamps.
-        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
+        folder = stage(self.runner, {'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
         path = os.path.join(folder, 'cfg.txt')
-        walk = getattr(whittle, 'survey', None) or whittle.file_stamps
+        walk = survey
         frozen = walk(folder)
         with open(path, 'r+b') as f:
             f.write(b'ONE\n')
 
         def same_clock(at):
             return frozen
-        with mock.patch.object(whittle, walk.__name__, same_clock):
-            whittle.stage(self.runner, {'cfg.txt': b'one\n'})
+        with mock.patch('whittlelib.workspace.survey', same_clock):
+            stage(self.runner, {'cfg.txt': b'one\n'})
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 
@@ -1695,14 +1706,14 @@ class StageTest(unittest.TestCase):
         # a file whittle did not write in its latest clock tick is trusted by its stamp; a run that rewrote it at
         # another size and put the old modification time back is seen by the size (on Windows, where no change time
         # moves, by the size alone)
-        folder = whittle.stage(self.runner, {'cfg.txt': b'one\n'})
+        folder = stage(self.runner, {'cfg.txt': b'one\n'})
         path = os.path.join(folder, 'cfg.txt')
         before = os.stat(path)
         self.runner.latest[folder] = before.st_mtime_ns + before.st_ctime_ns + 10 ** 12  # far later writes since
         with open(path, 'wb') as f:
             f.write(b'one and more\n')
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-        whittle.stage(self.runner, {'cfg.txt': b'one\n'})
+        stage(self.runner, {'cfg.txt': b'one\n'})
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'one\n')
 
@@ -1710,21 +1721,21 @@ class StageTest(unittest.TestCase):
     def test_folders_a_run_made_read_only_or_unreadable_still_go(self):
         # round 3 (L3): rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
         # left at 555 or 000 kept the work folder in /tmp
-        folder = whittle.stage(self.runner, {'sub/f.txt': b'one'})
+        folder = stage(self.runner, {'sub/f.txt': b'one'})
         for name in ('made', 'made2/deep'):
             os.makedirs(os.path.join(folder, name))
             with open(os.path.join(folder, name, 'x'), 'w'):
                 pass
         for name, mode in (('made2/deep', 0o500), ('made2', 0o500), ('sub', 0o555), ('made', 0)):
             os.chmod(os.path.join(folder, name), mode)
-        whittle.rmtree(folder)
+        rmtree(folder)
         self.assertFalse(os.path.lexists(folder))
 
 
 class ProgressTest(unittest.TestCase):
     def runner(self, live):
         options = SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
-        runner = whittle.Runner([sys.executable], options)
+        runner = Runner([sys.executable], options)
         self.addCleanup(runner.close)
         runner.live = live
         return runner
@@ -1757,20 +1768,20 @@ class WaitTest(unittest.TestCase):
 
     def runner(self):
         options = SimpleNamespace(jobs=2, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
-        runner = whittle.Runner([sys.executable], options)
+        runner = Runner([sys.executable], options)
         self.addCleanup(runner.close)
         return runner
 
     def sleeper(self, seconds, jobs=2):
         """A Runner whose command sleeps `seconds`, with no timeout set."""
         options = SimpleNamespace(jobs=jobs, timeout=None, match=None, any_failure=False, runs=1, max_runs=0)
-        runner = whittle.Runner([sys.executable, '-c', f'import time; time.sleep({seconds})'], options)
+        runner = Runner([sys.executable, '-c', f'import time; time.sleep({seconds})'], options)
         self.addCleanup(runner.close)
         return runner
 
     def test_a_run_with_no_timeout_says_it_is_waiting(self):
         runner, err = self.sleeper(2.2), io.StringIO()
-        with mock.patch.object(whittle, 'NOTICE', 0.5), contextlib.redirect_stderr(err):
+        with mock.patch('whittlelib.runner.NOTICE', 0.5), contextlib.redirect_stderr(err):
             self.assertEqual(len(runner.map(lambda x: runner.run(), [1, 2])), 2)
             runner.map(lambda x: runner.run(), [1])  # said once per whittle run, not once per wait
         self.assertEqual(err.getvalue().count('there is no --timeout, so whittle waits'), 1, err.getvalue())
@@ -1778,14 +1789,14 @@ class WaitTest(unittest.TestCase):
     def test_short_runs_one_after_another_are_no_hang(self):
         # four runs of 0.4 s on one worker take 2 s together, but no run goes on for the 0.9 s of the notice
         runner, err = self.sleeper(0.4, jobs=1), io.StringIO()
-        with mock.patch.object(whittle, 'NOTICE', 0.9), contextlib.redirect_stderr(err):
+        with mock.patch('whittlelib.runner.NOTICE', 0.9), contextlib.redirect_stderr(err):
             runner.map(lambda x: runner.run(), [1, 2, 3, 4])
         self.assertEqual(err.getvalue(), '')
 
     def test_a_run_under_a_timeout_says_nothing(self):
         runner, err = self.sleeper(1.5), io.StringIO()
         runner.timeout = 5
-        with mock.patch.object(whittle, 'NOTICE', 0.2), contextlib.redirect_stderr(err):
+        with mock.patch('whittlelib.runner.NOTICE', 0.2), contextlib.redirect_stderr(err):
             runner.map(lambda x: runner.run(), [1])
         self.assertEqual(err.getvalue(), '')
 
@@ -1812,7 +1823,7 @@ class WaitTest(unittest.TestCase):
             threading.Timer(2, _thread.interrupt_main).start()
             start = time.monotonic()
             with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(io.StringIO()):
-                code = whittle.main(['check', '--runs', '2', '-j', '2', '--', sys.executable, hang, data, pids])
+                code = main(['check', '--runs', '2', '-j', '2', '--', sys.executable, hang, data, pids])
             self.assertEqual(code, 130)
             self.assertLess(time.monotonic() - start, 15)  # the runs would hang for 60 s
             children = []
@@ -1845,14 +1856,14 @@ class WaitTest(unittest.TestCase):
     def test_no_run_starts_once_whittle_is_closing(self):
         runner = self.runner()
         runner.closing = True
-        with self.assertRaises(whittle.Stop):
+        with self.assertRaises(Stop):
             runner.run()
         self.assertEqual(runner.runs, [])
 
     def test_a_run_that_starts_while_whittle_closes_is_killed(self):
         # close() lists the runs to kill while a worker thread may be starting one; that run must end itself
         options = SimpleNamespace(jobs=1, timeout=60, match=None, any_failure=False, runs=1, max_runs=0)
-        runner = whittle.Runner([sys.executable, '-c', 'import time; time.sleep(60)'], options)
+        runner = Runner([sys.executable, '-c', 'import time; time.sleep(60)'], options)
         self.addCleanup(runner.close)
         real_popen = subprocess.Popen
 
@@ -1861,7 +1872,7 @@ class WaitTest(unittest.TestCase):
             runner.closing = True
             return proc
         start = time.monotonic()
-        with mock.patch.object(whittle.subprocess, 'Popen', popen_as_close_begins):
+        with mock.patch.object(subprocess, 'Popen', popen_as_close_begins):
             runner.run()
         self.assertLess(time.monotonic() - start, 30)
         self.assertIsNotNone(runner.runs[0].poll())
@@ -1893,7 +1904,7 @@ class WaitTest(unittest.TestCase):
             threading.Thread(target=trigger, daemon=True).start()
             out = io.StringIO()
             with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out):
-                code = whittle.main(['shrink', data, '--runs', '2', '--timeout', '2', '-j', '1', '--',
+                code = main(['shrink', data, '--runs', '2', '--timeout', '2', '-j', '1', '--',
                                      sys.executable, hanger, '{}', runs])
             after = time.monotonic() - ctrl_c_at[0][0]
             self.assertEqual(code, 130, out.getvalue())
@@ -1930,7 +1941,7 @@ class WaitTest(unittest.TestCase):
             threading.Thread(target=trigger_d, daemon=True).start()
             out_d = io.StringIO()
             with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out_d):
-                code_d = whittle.main(['diff', good, bad, '--runs', '2', '--timeout', '2', '-j', '1', '--',
+                code_d = main(['diff', good, bad, '--runs', '2', '--timeout', '2', '-j', '1', '--',
                                        sys.executable, hanger, '{}', runs_d])
             self.assertEqual(code_d, 130, out_d.getvalue())
             self.assertLess(time.monotonic() - ctrl_c_d[0][0], 3.0)
@@ -1944,13 +1955,13 @@ class WaitTest(unittest.TestCase):
             pid = os.path.join(folder, 'pid')
             tree = ('import subprocess, sys, time\nchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\n'
                     f'open({pid!r}, "w").write(str(child.pid))\ntime.sleep(30)\n')
-            proc = subprocess.Popen([sys.executable, '-c', tree], **whittle.NEW_GROUP)
+            proc = subprocess.Popen([sys.executable, '-c', tree], **NEW_GROUP)
             try:
                 deadline = time.monotonic() + 20
                 while not (os.path.exists(pid) and pathlib.Path(pid).read_text()) and time.monotonic() < deadline:
                     time.sleep(0.05)
                 child = int(pathlib.Path(pid).read_text())
-                whittle.kill_tree(proc)
+                kill_tree(proc)
                 time.sleep(0.5)
                 if os.name == 'nt':
                     alive = str(child) in subprocess.run(['tasklist', '/FI', f'PID eq {child}', '/NH'],
@@ -1965,16 +1976,16 @@ class WaitTest(unittest.TestCase):
 
     def test_kill_tree_falls_back_when_tree_kill_fails(self):
         # if taskkill (Windows) or killpg (POSIX) fails, kill_tree must still kill proc and bound proc.wait()
-        proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'], **whittle.NEW_GROUP)
+        proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(5)'], **NEW_GROUP)
         try:
             start = time.monotonic()
             if os.name == 'nt':
                 fail = subprocess.CompletedProcess(['taskkill'], 1, stdout=b'', stderr=b'denied')
-                with mock.patch.object(whittle.subprocess, 'run', return_value=fail):
-                    whittle.kill_tree(proc)
+                with mock.patch.object(subprocess, 'run', return_value=fail):
+                    kill_tree(proc)
             else:
-                with mock.patch.object(whittle.os, 'killpg', side_effect=OSError('denied')):
-                    whittle.kill_tree(proc)
+                with mock.patch.object(os, 'killpg', side_effect=OSError('denied')):
+                    kill_tree(proc)
             self.assertLess(time.monotonic() - start, 2.5)
             self.assertIsNotNone(proc.poll())
         finally:
@@ -1984,10 +1995,10 @@ class WaitTest(unittest.TestCase):
         # and if proc.wait still times out, kill_tree must not hang or raise
         stub = mock.Mock(pid=12345)
         stub.wait.side_effect = subprocess.TimeoutExpired(['x'], 5)
-        patcher = (mock.patch.object(whittle.subprocess, 'run', side_effect=OSError('no taskkill'))
-                   if os.name == 'nt' else mock.patch.object(whittle.os, 'killpg', side_effect=OSError('denied')))
+        patcher = (mock.patch.object(subprocess, 'run', side_effect=OSError('no taskkill'))
+                   if os.name == 'nt' else mock.patch.object(os, 'killpg', side_effect=OSError('denied')))
         with patcher:
-            whittle.kill_tree(stub)
+            kill_tree(stub)
         stub.kill.assert_called_once()
         self.assertTrue(stub.wait.call_args.args or 'timeout' in stub.wait.call_args.kwargs)
 

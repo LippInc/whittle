@@ -3,7 +3,7 @@
     python3 tests/real/ablation.py [PYTEST_WORKDIR]
 
 Each row runs whittle.py in its own process. A variant that undoes a decision imports whittle and replaces one name
-before calling main(), so the code under test is the shipped file; nothing is copied or edited:
+where whittlelib uses it before calling main(), so the code under test is the shipped file; nothing is copied or edited:
 
   as shipped        whittle as it is
   no blocks         no indentation-block rounds: lines and tokens only (shrink), changes and lines only (diff)
@@ -27,16 +27,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / 'tests' / 'fixtures'
 PATCHES = {  # variant -> Python run in the child before whittle.main
     'as shipped': '',
-    'no blocks': 'whittle.nested = lambda units, line=None: []',
-    'no comma tidy': "whittle.DANGLING = re.compile(rb'(?!)')",
-    'type only': "whittle.SAID = re.compile(r'(?!)')",
+    'no blocks': 'whittlelib.shrink.nested = whittlelib.diff.nested = lambda units, line=None: []',
+    'no comma tidy': "whittlelib.shrink.DANGLING = re.compile(rb'(?!)')",
+    'type only': "whittlelib.output.SAID = re.compile(r'(?!)')",
 }
 CULPRIT = 'c95e8a759fda80e97097d4776cfca2bfab9f9c77'  # git bisect's answer in run_15412: 'approx: improve typing'
 
 
 def whittle(variant, argv, cwd=ROOT, python=sys.executable):
     """Run whittle once with one decision undone; return (summary, target, seconds)."""
-    code = (f'import re, sys; sys.path.insert(0, {str(ROOT)!r}); import whittle; {PATCHES.get(variant, "")}\n'
+    code = (f'import re, sys; sys.path.insert(0, {str(ROOT)!r}); import whittle, whittlelib.shrink, whittlelib.diff, whittlelib.output; {PATCHES.get(variant, "")}\n'
             f'sys.exit(whittle.main({argv!r}))')
     start = time.monotonic()
     done = subprocess.run([python, '-c', code], cwd=cwd, capture_output=True, text=True, errors='replace')

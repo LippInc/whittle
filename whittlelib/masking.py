@@ -1,0 +1,236 @@
+"""Masking: what changes from run to run, or with the input, is blanked out of a message before two runs are
+compared (ids, addresses, paths, numbers, quoted values), while what names the failure stays (keys, short names, exit
+statuses). The strict mask of the final check also marks text copied from the input as <in>."""
+import re
+
+from .text import cut
+
+
+QUOTED = re.compile(r"(?<!\\)\B(?:'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")  # straight
+#   quotes (with \' / \" escapes inside): one next to a letter (can't) starts no value; curly/guillemets/backticks pair
+KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: \w[\w.-]*)*')  # a key or short phrase kept in the fingerprint
+STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
+                    re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
+#                            sizes, counts or places: it is kept
+WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
+RUN_GAP = r'[^\w<>]*'  # what may stand between words copied from the input one after another, which are one copy
+KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
+VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
+    (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
+    (r'0x[0-9a-f]+', '<hex>'),
+    (r'(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),  # an id or hash without 0x (`d4c3cd8c91a0`, a git
+    #   commit): seven or more hex digits, a letter and a digit among them. N, as a random one of digits alone reads
+    (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
+]
+STRONG_ESCAPE = r'(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|N\{[^}\r\n]+\})'
+OCTAL_ESCAPE = rf'[0-7]{{1,3}}(?![/\w]|[.-]\w|\\(?!{STRONG_ESCAPE}|[0-7]{{1,3}}(?![\\/\w]|[.-]\w)))'
+ESCAPE = (
+    rf'(?:{STRONG_ESCAPE}(?!/)'
+    rf'|{OCTAL_ESCAPE}'
+    r'|(?:x[0-9a-fA-F]|u[0-9a-fA-F]{1,3}|U[0-9a-fA-F]{1,7}|[A-Za-z]|[^\w\s\\/])(?![\\/\w]|[.-]\w)'
+    r'|\\(?![/\w]|[.-]\w))'
+)
+PATH_CHAR = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|])'
+PATH_SEG = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|/])'
+PATH = re.compile(
+    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|/|\\(?!{ESCAPE})){PATH_CHAR}+'
+    rf'|(?<![\w./-])[\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
+)  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*)
+NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep digits inside escapes (\x81, \u00e9, \777, \033)
+MISSING_KEY_ERROR = re.compile(r'(?:^|\.)(?:KeyError|KeyNotFoundException|MissingKeyError|NoOptionError|NoSectionError)$')
+MISSING_KEY_BEFORE = re.compile(
+    r'(?:'
+    r'(?:key|property|attribute|option|section)\s+not\s+found\s*:\s*'
+    r'|The given key\s+'
+    r'|\(\s*(?:reading|setting|evaluating)\s+'
+    r'|(?:read|set|destructure)\s+property\s+'
+    r'|has no (?:attribute|property|key)\s+'
+    r'|Undefined (?:array )?(?:key|index|property)\s*:?\s*'
+    r'|(?:No option|No section:?)\s+'
+    r'|(?:missing|unknown)\s+(?:key|property|attribute|option)\s*:?\s*'
+    r'|JSONObject\['
+    r'|(?P<key>(?<!\w)key\s+)'
+    r')$',
+    re.I,
+)
+MISSING_KEY_AFTER = re.compile(r'^(?:\s*(?:was not present|not found|is missing|does not exist)|\]\s*not found)', re.I)
+VOLATILE_MARK = re.compile(r'<(?:uuid|hex|tmp)>')
+
+
+SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
+
+
+class Whole(str):
+    """A strict fingerprint: its text, in which <in> stands for text copied from the input, and `echoes`: that text,
+    one per <in>, in order (see whole_alike)."""
+
+    def __new__(cls, text, echoes=()):
+        whole = super().__new__(cls, text)
+        whole.echoes = tuple(echoes)
+        return whole
+
+
+class Source:
+    """The input's text, for the strict fingerprint, which asks of each quoted value and word of a message whether it
+    was copied from the input. The input's words are a set, made once, so a word is looked up, not searched for. Other
+    text (a piece of a word: an echo that shrank inside it) is searched for, at most SEARCHES times per message, and
+    is not copied past that, which only makes the check stricter: on a 20 MB input one search takes about 20 ms, and
+    a message of 3,000 words found nowhere took 60 s per run. Searches made are kept (4,096 pieces of up to 200
+    characters): the same pieces come back run after run. Before, a cache of up to 64 KB values held 240 MB."""
+
+    def __init__(self, text):
+        self.text = text
+        self.words = frozenset(re.findall(r'\w+', text))
+        self.searched = {}  # piece -> whether the input holds it
+
+    def holds(self, piece, budget):
+        """Does the input hold `piece`? `budget` ([searches left]) is the message's own."""
+        if piece in self.words:
+            return True
+        if budget[0] <= 0:
+            return False
+        budget[0] -= 1  # counted whether or not the answer is kept: the same text always reads the same
+        found = self.searched.get(piece)
+        if found is None:
+            found = piece in self.text
+            if len(piece) <= 200:
+                if len(self.searched) >= 4096:
+                    self.searched.clear()
+                self.searched[piece] = found
+        return found
+
+
+def is_missing_key(text, start, end, inner, key_error):
+    """Is the quoted span `text[start:end]` a missing key or property name, which stays intact at any length in both
+    the signature and the strict fingerprint (never masked to `<str>` or `<in>`)?"""
+    if '\n' in inner or VOLATILE_MARK.search(inner):
+        return False
+    before = text[:start]
+    m = MISSING_KEY_BEFORE.search(before)
+    if m:
+        if m.group('key') and not MISSING_KEY_AFTER.match(text[end:]):
+            return False
+        return True
+    if key_error and not text[end:].strip():
+        prefix = before.strip()
+        if not prefix or MISSING_KEY_ERROR.search(prefix.rstrip(':').strip()):
+            return not any(c.isspace() for c in inner) or (not re.search(r'[()\[\]{}]', inner) and len(inner.split()) <= 5)
+    return False
+
+
+def has_missing_key(text, key_error=False):
+    """Does `text` hold a quoted missing key (so summary() should not truncate it at 120 characters)?"""
+    for m in QUOTED.finditer(text):
+        if is_missing_key(text, m.start(), m.end(), m.group(0)[1:-1], key_error):
+            return True
+    return False
+
+
+def mask(text, source=None, size=None, key_error=False):
+    """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
+    included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
+    A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
+    to 'šokk') or _, then letters, digits, _ . - — separated by single spaces: a key, a name, a type, a module): `KeyError: 'price'` and `KeyError: 'name'`
+    are two bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _
+    alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside
+    quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own
+    temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key or property name stays at any
+    length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''` or a prefix is another
+    failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by another path component
+    stays intact (`\\z` and `\\q` both read `<path>` before). A status (`exit status 99`) keeps its number: a crash
+    and a usage error differ only there.
+
+    With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to
+    `size` characters: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
+    any other quoted text stays, of any length. A word copied from the input reads <in> too, and so does a run of
+    such words: a message that repeats a long input unquoted differed in full between the original and every answer,
+    and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone
+    did not tell the input's two keys apart."""
+    for pattern, placeholder in VOLATILE_FIRST:
+        text = re.sub(pattern, placeholder, text, flags=re.I)
+    kept, tag, slot = [], '<\x00>', '<\x01>'  # where kept text goes back, and where a copy of the input was
+    while tag in text:
+        tag = tag[:-1] + '\x00>'
+    while slot in text:
+        slot = slot[:-1] + '\x01>'
+    quoted, budget = [], [SEARCHES]
+
+    def keep(match):
+        word = match.group(0)
+        if not match['status']:
+            inner = word[1:-1]
+            if is_missing_key(text, match.start(), match.end(), inner, key_error):
+                kept.append(word)
+                return tag
+            if source is not None:
+                plain = unescaped(inner)
+                if not copied(plain, source, budget):
+                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):
+                        kept.append(word)
+                        return tag
+                    return word  # left as it is, to be masked like the rest
+                quoted.append(plain)
+                return slot
+            if not (len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner)):
+                return '<str>'
+        kept.append(word)
+        return tag
+
+    text = KEEPABLE.sub(keep, text)
+    text = PATH.sub('<path>', text)
+    if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
+        text, echoes = copies(text, slot, iter(quoted), source, budget)
+    text = NUMBER.sub(lambda m: m[1] or 'N', text)
+    if kept:
+        it = iter(kept)
+        text = re.sub(tag, lambda _: next(it), text)
+    if source is None:
+        return text
+    pieces = text.split(slot)  # only the copies whose <in> is left after the cut are compared
+    text = pieces[0]
+    for n, piece in enumerate(pieces[1:]):
+        if size is not None and len(text) > size:
+            echoes = echoes[:n]
+            break
+        text += '<in>' + piece
+    return Whole(text if size is None else cut(text, size), echoes)
+
+
+def copies(text, slot, quoted, source, budget):
+    """mask()'s strict part for unquoted words: (`text` with each word copied from the input, and each run of
+    copies with only blanks or punctuation between them, as one `slot`; the text of each, in order). `quoted` gives
+    the text of the quoted values already made slots."""
+    found = []
+
+    def word(match):
+        if match[0] == slot:
+            found.append(next(quoted))
+        elif not match[0].isdigit() and source.holds(match[0], budget):
+            found.append(match[0])
+        else:
+            return match[0]
+        return slot
+
+    text = re.sub(f'{re.escape(slot)}|{WORD.pattern}', word, text)
+    echoes, at = [], 0
+
+    def run(match):
+        nonlocal at
+        between = match[0].split(slot)[1:-1]
+        echoes.append(found[at] + ''.join(gap + echo for gap, echo in zip(between, found[at + 1:])))
+        at += len(between) + 1
+        return slot
+
+    return re.sub(f'{re.escape(slot)}(?:{RUN_GAP}{re.escape(slot)})*', run, text), echoes
+
+
+def unescaped(value):
+    """A quoted value with repr's escapes (\\n, \\') undone."""
+    return re.sub(r'\\([nrt\\\'"])', lambda m: {'n': '\n', 'r': '\r', 't': '\t'}.get(m[1], m[1]), value)
+
+
+def copied(plain, source, budget):
+    """Was this quoted text copied from the input? Word by word (a value cut short or joined anew), or, with no word
+    in it, whole."""
+    words = re.findall(r'\w+', plain)
+    return all(source.holds(word, budget) for word in words) if words else source.holds(plain, budget)

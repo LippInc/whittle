@@ -1,0 +1,422 @@
+"""What one run's output says went wrong, read as raw lines: the last exception chain (Python's tracebacks, or errors
+printed above their frames in JavaScript, Java, C#, Ruby, Elixir), else a compiler's first error, else the line that
+looks most like an error. fingerprint.py turns these lines into the fingerprints that are compared."""
+import bisect
+import os
+import re
+
+from .text import indent
+from .masking import mask
+
+
+NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
+EXCEPTION = re.compile(rf'\b{NAME}\b')
+SAID = re.compile(rf'(?:(?:^E\s+|^\*\*\s+\()(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
+                  r'(?:: |\) )(?P<said>.*\S)', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
+#   Elixir's `** (Name) message` (any name), and in pytest's `E   pkg.Name: message` lines a name of any form. The
+#   message ends at the line's last non-blank (`.+?\s*$` rescanned the blanks at every step: 130,000 spaces took 80 s)
+NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)'
+                   r'|^\*\*\s+\((?:[\w.]+\.)*([A-Z]\w*)\)(?=\s|$)')  # `pkg.Name [CODE]: ` or Elixir `** (Name)`
+#   a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
+PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
+PY_FRAME_LOC = re.compile(r'File "([^"]+)", line (\d+), in (\S+)')
+AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
+AT_FRAME_LOC = re.compile(
+    r'^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^()\n]+?):(\d+)(?::\d+)?\)'
+    r'|^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?([\w.$<>]+)(?: \[as [^\]]+\])? ?\(([^():\n]+)\)'
+    r'|^\s+at ([\w.$<>`+]+)(?:\([^)\n]*\))? in ([^\n]+):line (\d+)'
+    r'|^\s+at ([^\s():\n][^()\n]*?):(\d+)(?::\d+)?\s*$',
+    re.M,
+)
+ELIXIR_FRAME = r'(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+\S'
+EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A-Z][\w.]*/\d+)', re.M)
+EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
+RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
+GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
+RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at ([^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
+PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
+FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
+#   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
+#   `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
+BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s
+#   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
+CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
+TRACEBACK = 'Traceback (most recent call last):'
+CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
+                     r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
+FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S+)', re.M)  # pytest and unittest summaries (not `FAILED (failures=...)`)
+ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
+SUMMARY = re.compile(
+    r'(?<![\d:.])\d+\s+(?:\w+\s+)?(?:error|fail|problem)'
+    r'|(?:errors|failures|failed)\s*[=:]\s*\d'
+    r'|^\s*error:\s+test failed\b'
+    r'|^\s*(?:build|tests?|check|run|command|suite)\s+failed\b(?:\s+in\b|\s+with\b|\s*$)',
+    re.I,
+)  # a count of errors (`1 error generated.`, `Found 2 errors`) or runner summary (`error: test failed`), not a place (`21:1  error  eval ...`)
+DIAGNOSTIC = re.compile(
+    r'^(?:(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+((?:fatal )?error(?:\[[\w-]+\])?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(error(?:\s+[\w-]+)?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+((?:fatal )?error(?:\s+[\w-]+)?)'
+    r'|((?:fatal )?error(?:\[[\w-]+\])?)):'
+    r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
+    re.M,
+)  # gcc, clang, mypy, javac (`file:line[:col]: [fatal ]error: msg`), tsc (`file:line:col - error TS...: msg`, `file(l,c): error TS...: msg`),
+#    csc/MSBuild (`file(l,c): error CS...: msg`), rustc/cargo (`error[E0308]: msg`, plain `error: msg`), ESLint (`  2:1  error  msg`).
+#    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
+LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
+SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
+GUTTER = re.compile(r'\s*\|[\s^~-]*')  # the marker line under that (`   |   ^^^^ expected i32`): the label after it stays
+COLOUR = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')  # terminal colours, titles, links
+
+
+MESSAGE_TAIL = 4000  # characters of a message taken past a blank line: more than strict() keeps (2,000)
+RULE = re.compile(r'\s*[-=_*#~]{3,}')  # a test runner's rule or heading (`------`, `==== short test summary info ====`)
+TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # pytest's and unittest's lines per test
+
+
+ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
+RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
+MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
+
+
+PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
+
+
+class InputScope:
+    """Which file paths belong to the input being changed during a search (their line numbers move as the input
+    shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
+    their line numbers."""
+
+    def __init__(self, temp, paths=(), names=(), relative_is_input=False):
+        self.temp = os.path.normcase(os.path.abspath(temp))
+        self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+        self.names = {os.path.normcase(n) for n in names if n}
+        self.relative_is_input = relative_is_input
+
+    def add_path(self, path):
+        if path:
+            self.paths.add(os.path.normcase(os.path.abspath(path)))
+            self.names.add(os.path.normcase(os.path.basename(path)))
+
+    def is_input(self, file_path):
+        if not file_path:
+            return True
+        low = file_path.strip()
+        if not low or low.startswith('<') or low in ('[eval]', '(file)', '(eval)', '-e', 'stdin'):
+            return True
+        is_abs = os.path.isabs(low) or bool(re.match(r'^[A-Za-z]:[\\/]|^/', low))
+        if self.relative_is_input and not is_abs:
+            return True
+        norm = os.path.normcase(os.path.abspath(low)) if is_abs else None
+        if norm:
+            try:
+                if os.path.commonpath([self.temp, norm]) == self.temp:
+                    return True
+            except ValueError:
+                pass
+            if norm in self.paths:
+                return True
+        base = os.path.normcase(os.path.basename(low.replace('\\', '/')))
+        if base in self.names and (not is_abs or (norm and norm in self.paths)):
+            return True
+        return False
+
+
+RUNTIME_PATH = re.compile(
+    r'(?:^node:|^internal/|[/\\](?:node_modules|site-packages|dist-packages|lib[/\\]python[\d.]*|lib[/\\]ruby|gems)[/\\]|[/\\]Lib[/\\]|<frozen )',
+    re.I,
+)
+RUNTIME_FUNC = re.compile(r'^(?:java\.|javax\.|sun\.|jdk\.|System\.|Microsoft\.)')
+
+
+def base_of(file_path):
+    """Display filename for a stack frame location (basename only, so directory changes never split a failure)."""
+    return os.path.basename(file_path.strip().replace('\\', '/')) or file_path.strip()
+
+
+def is_runtime_frame(func, file_path):
+    """Is this frame inside a language standard library / runtime / third-party package, so its caller in user code
+    should also be recorded?"""
+    return bool((file_path and RUNTIME_PATH.search(file_path)) or (func and RUNTIME_FUNC.match(func)))
+
+
+def at_frames_with_loc(text):
+    """Extract JS/Java/C# `at ...` stack frames as [(func, file_path, line), ...] in innermost-first order."""
+    out = []
+    for m in AT_FRAME_LOC.finditer(text):
+        if m[1]:
+            out.append((m[1], m[2], m[3]))
+        elif m[4]:
+            out.append((m[4], None, None))
+        elif m[6]:
+            out.append((m[6], m[7], m[8]))
+        elif m[9]:
+            out.append((None, m[9], m[10]))
+    return out
+
+
+def extract_frames(text, inputs=None):
+    """Innermost stack frame (function name, and when `inputs` is given, `file:line` for frames outside the input).
+    When the innermost frame has no file (`JSON.parse (<anonymous>)`) or is inside stdlib/packages (`json/decoder.py`),
+    also record the innermost user-program frame's `file:line` so two calls from different lines stay distinct."""
+    if inputs is None:
+        return PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1] or EX_FRAME.findall(text)[:1]
+    py = [(fn, fp, ln) for fp, ln, fn in reversed(PY_FRAME_LOC.findall(text))]
+    all_frames = (py or at_frames_with_loc(text)
+                  or [(fn, fp, ln) for fp, ln, fn in EX_FRAME_LOC.findall(text)]
+                  or [(fn, fp, ln) for fp, ln, fn in RUBY_FRAME_LOC.findall(text)]
+                  or [(None, fp, ln) for fp, ln in GO_FRAME_LOC.findall(text)])
+    if not all_frames:
+        pt = PYTEST_LOC.findall(text)
+        if pt:
+            fp, ln, fn = pt[-1]
+            all_frames = [(fn or None, fp, ln)]
+    if not all_frames:
+        return []
+    first_func, first_file, first_line = all_frames[0]
+    locs = []
+    if first_file and first_line and not inputs.is_input(first_file):
+        locs.append(f'{base_of(first_file)}:{first_line}')
+    if not first_file or is_runtime_frame(first_func, first_file):
+        for fn, fp, ln in all_frames[1:]:
+            if fp and ln and not is_runtime_frame(fn, fp):
+                if not inputs.is_input(fp):
+                    loc = f'{base_of(fp)}:{ln}'
+                    if loc not in locs:
+                        locs.append(loc)
+                break
+    if first_func:
+        return [f'{first_func} ({", ".join(locs)})' if locs else first_func]
+    return [locs[0]] if locs else []
+
+
+def pytest_e_block(lines):
+    """Last contiguous block of pytest `E   ...` lines (e.g. `E   assert 6765 == 100`), stripped of the `E` prefix."""
+    blocks, cur = [], []
+    for line in lines:
+        if PYTEST_E.match(line):
+            cur.append(line[1:].strip())
+        elif cur:
+            blocks.append([l for l in cur if l])
+            cur = []
+    if cur:
+        blocks.append([l for l in cur if l])
+    return blocks[-1] if blocks else []
+
+
+def single_failure(text, inputs=None):
+    """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    lines = text.split('\n')
+    frames = extract_frames(text, inputs)
+    tests = sorted(set(FAILED_TEST.findall(text)))
+    chain = python_chain(lines) or stacked_chain(lines)
+    if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
+        found = list(SAID.finditer(text))
+        first = [m for m in found if m.start() == 0 or text[m.start() - 1] == '\n']  # pytest's E line, not the summary
+        if found:
+            chain = [said_lines(text, lines, first, (first or found)[-1])]
+        else:
+            e_lines = pytest_e_block(lines)
+            exc = EXCEPTION.findall(text)[-1:]
+            if e_lines:
+                chain = [[f'{exc[0]}: {e_lines[0]}'] + e_lines[1:]] if exc else [e_lines]
+            else:
+                chain = [exc]
+    said, causes = chain[0], chain[1:]
+    if said or frames or tests:
+        return said, causes, frames, tests, 'exception'
+    for i, line in enumerate(lines):
+        diag = DIAGNOSTIC.match(line)
+        if diag and not SUMMARY.search(line):
+            kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
+            return [f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic'
+    err, kind = error_lines_kind(lines)
+    extra = []
+    if inputs is not None:
+        rp = RUST_PANIC_LOC.findall(text)
+        if rp and not inputs.is_input(rp[-1][0]):
+            extra = [f'{base_of(rp[-1][0])}:{rp[-1][1]}']
+    return err, [], extra, [], kind
+
+
+def said_lines(text, lines, first, said):
+    """A `Name: message` found with no traceback (`said`, a SAID match in `text`; `first`: those at a line's start),
+    with the lines of its message after it. In pytest's `E` lines, the block's first `Name: ` and every E line under
+    it: a message over a blank line (`E` alone) or under a line of its own; before PHP's `Stack trace:`, the lines up
+    to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). Only the first line was taken, so two errors that
+    differ below it were one."""
+    starts = [0] + [m.end() for m in re.finditer('\n', text)]
+    at = bisect.bisect_right(starts, said.start()) - 1
+    if PYTEST_E.match(lines[at]):
+        top = bottom = at
+        while top and PYTEST_E.match(lines[top - 1]):
+            top -= 1
+        while bottom + 1 < len(lines) and PYTEST_E.match(lines[bottom + 1]):
+            bottom += 1
+        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)
+        at = bisect.bisect_right(starts, said.start()) - 1
+        more = [line[1:] for line in lines[at + 1:bottom + 1]]
+    else:
+        end = next((n for n in range(at + 1, min(len(lines), at + 50)) if lines[n].strip() == 'Stack trace:'), at + 1)
+        more = lines[at + 1:end]
+    return [f"{said['any'] or said['usual']}: {said['said']}"] + more
+
+
+def python_chain(lines):
+    """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. An exception is the
+    first line at the margin after its traceback's indented frames, and the lines of its message after it: indented
+    ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field name). A line at the
+    margin right under it is what the program printed next (an atexit handler's `cleanup: released lock of job kbcebq`,
+    make's `*** Error 1`): taken in, a random word there made a stable failure look flaky. A blank line inside the
+    message is different: the program's own output does not begin so, a message may (`Invalid configuration`, a blank
+    line, `port: must be positive`), so all that follows a blank line is the message's, in any wording, up to the next
+    traceback, a test runner's rule or heading (`-----`, `==== short test summary info ====`) or FAILED line, or
+    MESSAGE_TAIL characters. It was taken only when indented or under a colon, and two bugs that differ below the
+    blank line read as one: a shrink answered 0 bytes failing with another reason, "verified". Taking in too much can
+    only make whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
+    before it."""
+    chains, linked, i = [], False, 0
+    while i < len(lines):
+        if lines[i].rstrip() != TRACEBACK:
+            linked = linked or bool(CHAINED.match(lines[i]))
+            i += 1
+            continue
+        i += 1
+        while i < len(lines) and lines[i][:1].isspace():  # frames, the source lines under them, ^^^ markers
+            i += 1
+        start = i
+        while i < len(lines):
+            if lines[i].strip():
+                if lines[i].rstrip() == TRACEBACK:
+                    break
+                if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
+                                      or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
+                    break
+                i += 1
+            elif i > start:  # a blank line inside the message: the rest is the message's, up to what ends it
+                size = 0
+                while i < len(lines) and size <= MESSAGE_TAIL and not (lines[i].strip() and after_message(lines[i])):
+                    size += len(lines[i])
+                    i += 1
+                break
+            else:
+                break
+        if linked and chains:
+            chains[-1].insert(0, lines[start:i])
+        else:
+            chains.append([lines[start:i]])
+        linked = False
+    return chains[-1] if chains else []
+
+
+def after_message(line):
+    """Does this line begin what comes after an exception's message, not more of it: a new traceback, Python's chain
+    line, a test runner's rule, heading or FAILED/ERROR line (not a message's own `ERROR in field port`)?"""
+    return line.rstrip() == TRACEBACK or bool(CHAINED.match(line) or TEST_LINE.match(line) or RULE.match(line))
+
+
+def stacked_chain(lines):
+    """Errors printed above their frames (JavaScript, Java, C#, Ruby), outermost first: [statement lines, ...].
+    A statement is the lines just above a block of frames, back to a blank line or another frame, from its first
+    line that names something (`Name: `), so log lines printed just before it stay out. The last one not marked
+    as a cause (`Caused by:`, Node's `[cause]:`) is the failure; the cause blocks after it are its causes. A block
+    starts at a frame: an indented `... done` or `--- checking ---` in a log read as one, so the log line above it was
+    taken for the error, and the real one below was never looked at."""
+    stack = []  # is each line part of a stack: a frame, or a line between frames right under one
+    for i, line in enumerate(lines):
+        stack.append(bool(FRAME_LINE.match(line) or i and stack[i - 1] and BETWEEN_FRAMES.match(line)))
+    statements = []
+    for i in range(1, len(lines)):
+        if stack[i] and not stack[i - 1]:
+            start = i
+            while start and lines[start - 1].strip() and not stack[start - 1]:
+                start -= 1
+            statement = lines[start:i]
+            named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
+            first = named_at[0] if named_at else 0
+            if not (named_at and names_error(statement[first])):  # the message may begin above a blank line
+                above = head_above(lines, stack, start)
+                if above is not None and (above[1] or not named_at):
+                    statement, first = lines[above[0]:i], 0
+            if statement:
+                statements.append(statement[first:])
+    errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]
+    return statements[errors[-1]:] if errors else []
+
+
+def names_error(line):
+    """Does this line begin an error's message by its name: `Name: ` with an error's name (`TypeError: `, Java's
+    `java.lang.IllegalStateException: `), Elixir's `** (Name)`, Ruby's `x.rb:2:in 'f': message (Name)`?"""
+    named = NAMED.search(line)
+    return bool(named and (named[2] or ERROR_NAME.fullmatch(named[1])) or RUBY_HEAD.search(line))
+
+
+def head_above(lines, stack, start):
+    """Where the message of an error printed above its frames begins, when the lines next to the frames (from `start`)
+    name no error: in one of the 3 paragraphs above them, across blank lines (`Error: Invalid configuration`, a blank
+    line, `port: must be positive`, then the frames), not past another stack or Node's copy of the source line.
+    (its line, whether it names an error): the nearest that names an error, else the nearest `Name: `; None if none.
+    Without it the paragraph next to the frames was the whole message, and two errors that differ above a blank line
+    were one."""
+    nearest = None
+    for _ in range(3):
+        end = start
+        while start and not lines[start - 1].strip():
+            start -= 1
+        if start == end or not start or stack[start - 1] or MARKER.fullmatch(lines[start - 1]):
+            break
+        end = start
+        while start and lines[start - 1].strip() and not stack[start - 1]:
+            start -= 1
+        if start and stack[start - 1]:  # the end of an earlier stack
+            break
+        for n in range(start, end):
+            if names_error(lines[n]):
+                return n, True
+            if nearest is None and NAMED.search(lines[n]):
+                nearest = n, False
+    return nearest
+
+
+def notes(lines):
+    """What a compiler prints under its error to say more (rustc's `^^^^ expected i32, found ...`, `= note: ...`), up to
+    the first line at the margin or the next diagnostic/linter entry. The source line it copies and its `-->` location
+    change as the input shrinks, so they are left out."""
+    said = []
+    for line in lines:
+        if not (line[:1].isspace() or SOURCE_LINE.match(line)) or DIAGNOSTIC.match(line) or LINT_LINE.match(line):
+            break
+        if SOURCE_LINE.match(line) or line.lstrip().startswith('-->'):
+            continue
+        gutter = GUTTER.match(line)
+        note = line[gutter.end():] if gutter else line
+        if note.strip():
+            said.append(note.strip())
+    return said
+
+
+def error_lines_kind(lines):
+    """For output with no exception and no compiler diagnostic: (lines, kind) where `kind` is `'line'` for a telling
+    error line or localized diagnostic, `'code'` for `(no output)`, `'summary'` for only a count/bare error line, or
+    `'last'` when whittle read no error-looking line at all and fell back to the last line."""
+    lines = [line.rstrip() for line in lines]
+    written = [i for i, line in enumerate(lines) if line.strip()]
+    if not written:
+        return ['(no output)'], 'code'
+    masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
+    erring = [i for i in masked if ERRORISH.search(masked[i])]
+    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not bare(masked[i])]
+    located = [i for i in written if LOCATED.match(lines[i])][:1]
+    at = (telling or erring or located or written)[-1]
+    kind = 'line' if (telling or located) else 'summary' if erring else 'last'
+    end = at + 1
+    goes_on = lines[at].endswith(':')
+    while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
+        end += 1
+    return lines[at:end], kind
+
+
+def bare(line):
+    """Does an error-looking line say only that (`==N==ABORTING`, `FAILED`): no word of three letters or more besides?"""
+    return all(ERRORISH.search(word) for word in re.findall(r'[^\W\d_]{3,}', line))

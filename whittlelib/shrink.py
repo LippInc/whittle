@@ -70,10 +70,11 @@ def shrink(args, runner):
             data = b''.join(kept)
         return data
 
-    def check(data, alike):
+    def check(data, strict):
         """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here). An answer that
         fails as the target only under the original's name (javac, rustc) is saved under it instead; one that fails
-        by its signature but not on every run of the saved file is run once more as a candidate."""
+        by its signature but not on every run of the saved file is run once more as a candidate (when the search did
+        not compare whole errors: not `strict`)."""
         if not saved.save(data):
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
         ended = saved.run(runner, data)
@@ -85,7 +86,7 @@ def shrink(args, runner):
                 return ended, True
             runner.inputs.add_path(saved.path)
             return saved.run(runner, data), True
-        if alike is not same_in_full and same(target, probe) and not all(same(target, outcome) for outcome in ended):
+        if not strict and same(target, probe) and not all(same(target, outcome) for outcome in ended):
             ended = [probe] + [outcome for outcome, _ in runner.repeat(attempt, data)][:args.runs - 1]
         return ended, False
 
@@ -119,6 +120,8 @@ def verdict(checked, runner):
         return f'not verified: stopped by {runner.why}'
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
+    if checked.new:
+        return f'NOT verified: the answer fails as the target in {runs}/{runs} runs, but it {checked.new}'
     if checked.other is not None:
         return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
                 f'{checked.how_it_differs()}')

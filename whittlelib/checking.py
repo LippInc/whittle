@@ -2,7 +2,7 @@
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
 from .text import cut
-from .fingerprint import differs, fails_otherwise, in_full, same, same_in_full, two_errors
+from .fingerprint import Lines, differs, fails_otherwise, in_full, same, same_in_full, two_errors
 from .search import search_cap
 
 
@@ -23,6 +23,8 @@ def trust(runner, args, what, attempt, candidate):
     if runner.timeout is None:
         runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
     target = outcomes.pop()
+    if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
+        target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:
         print('the whole error changes from run to run, so only its fingerprint is compared')
         target.full = None
@@ -30,33 +32,65 @@ def trust(runner, args, what, attempt, candidate):
 
 
 def search_and_check(runner, target, strict, search, check, attempt, original, what):
-    """The steps after trust() that shrink and diff share: search, check the answer, and when each check run failed
-    as the target by its signature but one not in full, search once more from the start, comparing whole errors.
+    """The steps after trust() that shrink and diff share: search, check the answer, and search once more from the
+    start when the check finds it fails otherwise: when each check run failed as the target by its signature but one
+    not in full, comparing whole errors from then on; when every run failed as the target in full but one printed
+    what the original never did (Lines), with that check inside the search too. Each adds to the other.
 
     `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
     same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
-    count when alike(target, outcome); `check(answer, alike)`: the outcomes of the answer's check runs, and whether
-    the mode is done with it (no second search); `attempt`, `original`: to run the original again (see steady);
-    `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
-    alike = same_in_full if strict else same
+    count when alike(target, outcome); `check(answer, strict)`: the outcomes of the answer's check runs, and whether
+    the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the original again
+    (see steady); `what(answer)`: the answer's size, as search_again says it. Returns a Checked."""
+    lined = False
     while True:
+        alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = search(alike)
         searched = len(runner.runs)
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
-        ended, done = check(answer, alike)
-        if done or alike is same_in_full:
-            return Checked(answer, searched, ended, target, runner)
+        ended, done = check(answer, strict)
+        checked = Checked(answer, searched, ended, target, runner)
+        if checked.confirmed == runner.args.runs:
+            if lined or not checked.new or not search_lined(runner, attempt, original, target, checked, what(answer)):
+                return checked
+            lined = True
+            continue
+        if done or strict:
+            return checked
         if search_again(runner, attempt, original, target, ended, what(answer)) is None:
-            return Checked(answer, searched, ended, target, runner)
-        alike = same_in_full  # once: a second answer that fails otherwise is NOT verified
+            return checked
+        strict = True  # once: a second answer that fails otherwise is NOT verified
+
+
+def with_lines(alike, lines):
+    """alike(), and with `lines` (Lines) no line the original never printed either."""
+    if lines is None:
+        return alike
+    return lambda target, outcome: alike(target, outcome) and not lines.new([outcome.text])
+
+
+def search_lined(runner, attempt, original, target, checked, what):
+    """When every check run failed as the target in full but one printed what the original never did: run the
+    original again (it may print that too, now and then) and, if the answer still does, say so and whether there is
+    room under --max-runs for a search with that check inside it."""
+    cap = search_cap(runner)
+    if runner.stopped or (cap is not None and len(runner.runs) + runner.args.runs + 1 > cap):
+        return False
+    target.lines.add([outcome.text for outcome, _ in runner.repeat(attempt, original) if outcome.text is not None])
+    checked.new = target.lines.new([outcome.text for outcome in checked.ended])
+    if checked.new:
+        print(f'{what} fail as the target, but the answer {checked.new}\nso whittle searches again from the start, '
+              'comparing every line too')
+    return bool(checked.new)
 
 
 class Checked:
     """An answer and its check, for the mode to report: `answer`; `searched`, the runs that found it (the check's own
     are counted apart); `ended`, the outcomes of the check's runs, none when Ctrl-C stopped the search;
     `confirmed`, how many of them failed as the target in full; `other`, the first that failed as the target by its
-    signature only, when every run did (else None)."""
+    signature only, when every run did (else None); `new`, when every run failed as the target in full, what one
+    printed that the original never did (Lines.new), else ''."""
 
     def __init__(self, answer, searched, ended, target, runner):
         self.answer, self.searched, self.ended, self.target = answer, searched, ended, target
@@ -64,11 +98,14 @@ class Checked:
         self.verified_runs = runner.args.runs
         self.other = None if self.interrupted else fails_otherwise(target, ended)
         self.confirmed = sum(same_in_full(target, outcome) for outcome in ended)
+        self.new = ''
+        if self.confirmed == self.verified_runs and target.lines is not None:
+            self.new = target.lines.new([outcome.text for outcome in ended])
 
     @property
     def verified(self):
-        """Did every run of the check fail as the target, in full?"""
-        return self.confirmed == self.verified_runs
+        """Did every run of the check fail as the target, in full, printing nothing the original never did?"""
+        return self.confirmed == self.verified_runs and not self.new
 
     @property
     def label(self):
@@ -76,7 +113,10 @@ class Checked:
         return f'verified (by {self.target.basis})' if self.target.basis else 'verified'
 
     def how_it_differs(self):
-        """For NOT verified: how the answer that failed by its signature differs, and both errors."""
+        """For NOT verified: how the answer that failed by its signature differs, and both errors; or what it printed
+        that the original never did."""
+        if self.new:
+            return self.new
         return f'{differs(self.target)}:\n{two_errors(self.target, self.other)}'
 
 
@@ -105,6 +145,8 @@ def steady(runner, attempt, candidate, target):
     saw, else it changes from run to run after all (a set in a message is printed in an order that changes with each
     process's string hashes: three runs agree one time in four) and is dropped, as there. False when it is."""
     again = [outcome for outcome, _ in runner.repeat(attempt, candidate)]
+    if target.lines is not None:
+        target.lines.add([outcome.text for outcome in again if outcome.text is not None])
     if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):
         return True
     print('the whole error changes from run to run, so only its fingerprint is compared')

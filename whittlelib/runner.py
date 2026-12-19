@@ -176,7 +176,7 @@ class Runner:
         if code is None:
             return Outcome('timeout')
         if code == 0:
-            return Outcome('pass')
+            return self.with_text(Outcome('pass'), text)
         if self.args.any_failure:
             return Outcome('failure')
         how = f"{'exit' if code > 0 else 'signal'} {abs(code)}: "  # a negative code: the signal that ended it (POSIX)
@@ -188,6 +188,12 @@ class Runner:
         if self.source is not None:
             full = render_in_full(parsed, self.source)
             outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
+        return self.with_text(outcome, text)
+
+    def with_text(self, outcome, text):
+        """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every line (Lines)."""
+        if self.source is not None:
+            outcome.text = text
         return outcome
 
     def matches(self, text):

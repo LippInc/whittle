@@ -1,13 +1,166 @@
 """Fingerprints: the name of a failure that survives changes to the input. The signature is what the search
 compares; the strict fingerprint, the whole error, is what the final check compares too, so an answer that fails
-with another message is not called verified."""
+with another message is not called verified; and under both, read by no parser, every line the original printed
+(Lines), which an answer's lines must be among."""
+import difflib
 import functools
 import re
+import threading
 
 from .text import cut
 from .masking import MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
-from .output import COLOUR, NAMED, Failure, single_failure
+from .output import COLOUR, ERRORISH, GUTTER, NAMED, SOURCE_LINE, SUMMARY, Failure, single_failure
 from .suites import test_failures
+
+
+PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5})'
+                   r'(?::(?:line )?|", line |\((?=\d+(?:,\d+)?\)\s*:))(\d+)')  # `x.rs:30`, `File "x.py", line 3`,
+#   C#'s `x.cs:line 25`, MSBuild's `x.cs(25,3):`; a dotted name is read whole (`prog.whittled.rs` is the input's)
+PROGRESS = re.compile(r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\]))(?!\S)')  # a runner's
+#   progress (`.....E..F`, pytest's `..F [ 50%]`): one mark per test run, so it shrinks with the tests
+CLOSERS = re.compile(r'[\[\]{}(),;]+')  # a line that only closes what lines above it opened (node's lone `]`)
+BARE = re.compile(r'[\W_]*\d[\W\d_]*')  # a number in punctuation, no word: a prefix alone (`==58==`)
+MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')  # a line of ^ and ~ that marks the text of the line above it
+PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')  # a word's plural -s: `1 error` and `3 errors` are one line
+ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow|segmentation'
+                         r'|undefined|not in scope|denied|no such', re.I)  # a line that may begin an error
+#   (valgrind's `Invalid read of size 4`, ghc's `Variable not in scope`) for the first error an answer must keep
+
+
+class Lines:
+    """The net under the fingerprints, which reads no error message: every line the original printed, as the strict
+    fingerprint masks text (the input's text, paths, numbers, ids), blanks and a word's plural -s left out. An
+    answer that prints a line the original never did fails another way, however its error was read; and so does one
+    that names a place (`file:line`) in a file that is not the input which the original never named, or that loses
+    the original's first error (its first line that looks like one and the lines under it, to a blank line). A
+    compiler's copy of a source line and the marks under it, a runner's progress and lines that only close brackets
+    are left out: they change with the input. Tokens that differ between the original's own runs are wildcards.
+    The original's lines are masked once, when first needed; an answer's only when not printed by the original."""
+
+    def __init__(self, texts, source, inputs):
+        self.source, self.inputs = source, inputs
+        names = sorted({name for name in getattr(inputs, 'names', ()) if name}, key=len, reverse=True)
+        self.names = names and re.compile('|'.join(rf'(?<![\w.-]){re.escape(name)}(?![\w.-])' for name in names),
+                                          re.I)
+        self.texts, self.others, self.seen, self.first = list(texts), [], None, None
+        self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
+
+    def add(self, texts, original=True):
+        """More runs: of the original (their first errors count too), or of another case that does not fail as the
+        target (diff's GOOD), whose lines are no new failure either."""
+        with self.learning:
+            (self.texts if original else self.others).extend(texts)
+            self.seen = None
+
+    def lines(self, text, keep=False):
+        """[(the line as printed, its key)] of what an output says, and the places it names outside the input. A key
+        keeps a blank between words, for wildcards(); keys are compared without any (compact)."""
+        text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+        if self.names:
+            text = self.names.sub('<input>', text)
+        out, places, marks_input = [], set(), False
+        for line in text.split('\n'):
+            plain = ' '.join(line.split())
+            if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
+                out.append(('', ''))
+                continue
+            if SOURCE_LINE.match(line) or GUTTER.fullmatch(line) or CLOSERS.fullmatch(plain.replace(' ', '')) \
+                    or MARKS.fullmatch(line) and marks_input or SUMMARY.search(plain):
+                continue
+            key = self.key(plain, keep)
+            marks_input = '<in>' in key
+            for path, number in PLACE.findall(plain):
+                if not self.inputs.is_input(path):
+                    places.add(f'{path.replace(chr(92), "/").rsplit("/", 1)[-1]}:{number}')
+            out.append((plain, key))
+        return out, places
+
+    def key(self, plain, keep=False):
+        """A line as it is compared: masked as the strict fingerprint is, without plural -s. The original's are kept
+        (`keep`); an answer's line the original printed as it is is not masked again."""
+        key = self.keyed.get(plain) or self.other_keys.get(plain)
+        if key is None:
+            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000)
+            key = ' '.join(PLURAL.sub(r'\1', masked).split())
+            if not keep and len(self.other_keys) >= 4096:
+                self.other_keys.clear()
+            (self.keyed if keep else self.other_keys)[plain] = key
+        return key
+
+    def learn(self):
+        """The original's side, once: its keys (with the line each was printed as), places, wildcards, first error."""
+        with self.learning:
+            if self.seen is not None:
+                return
+            runs = [self.lines(text, True) for text in self.texts]
+            seen = {compact(key): plain for lines, _ in runs for plain, key in lines if key}
+            for lines, _ in (self.lines(text, True) for text in self.others):
+                seen.update((compact(key), plain) for plain, key in lines if key and compact(key) not in seen)
+            self.places = set().union(*(places for _, places in runs))
+            keys = [{key for _, key in lines if key} for lines, _ in runs]
+            self.wild = wildcards(set().union(*keys) - set.intersection(*keys)) if keys else []
+            firsts = [first_error(lines) for lines, _ in runs]
+            self.first = [key for key in firsts[0] if all(key in first for first in firsts)] if runs else []
+            self.seen = seen
+
+    def new(self, texts):
+        """For outputs of an answer: '' when each says only what the original did, else what one says that the
+        original did not, beside the original's nearest line, or the original's first error that one lost."""
+        if self.seen is None:
+            self.learn()
+        for text in texts:
+            lines, places = self.lines(text or '')
+            keys = {compact(key) for _, key in lines}
+            for plain, key in lines:
+                if key and compact(key) not in self.seen and not any(wild.fullmatch(key) for wild in self.wild):
+                    return f'prints a line the original never did:\n  answer:   {cut(plain, 200)}\n' \
+                           f'  original: {cut(self.nearest(key), 200)} (its nearest line)'
+            for place in sorted(places - self.places):
+                line = next((plain for plain, _ in lines if place.rsplit(':', 1)[0] in plain), place)
+                return f'names a place the original never did, {place}:\n  answer:   {cut(line, 200)}'
+            lost = [key for key in self.first if key not in keys]
+            if lost:
+                return f"does not print the original's first error:\n  original: {cut(self.seen[lost[0]], 200)}"
+        return ''
+
+    def nearest(self, key):
+        """The original's line most like this key, as printed."""
+        close = difflib.get_close_matches(compact(key), list(self.seen), n=1, cutoff=0)
+        return self.seen[close[0]] if close else ''
+
+
+def compact(key):
+    """A key as compared: with no blank at all (Scala prints `|Not found` at the margin, `| Not found` elsewhere)."""
+    return key.replace(' ', '')
+
+
+def wildcards(varying):
+    """Patterns for keys that differ between the original's own runs: where two of the same shape differ in at most
+    3 words (a random id, a time), and in no more words than they share, any word will do there."""
+    patterns, shapes = set(), {}
+    for key in varying:
+        words = key.split(' ')
+        shapes.setdefault(len(words), []).append(words)
+    for group in shapes.values():
+        for i, one in enumerate(group[:200]):
+            for other in group[i + 1:200]:
+                apart = [n for n, (a, b) in enumerate(zip(one, other)) if a != b]
+                if len(apart) <= min(3, len(one) - len(apart)):
+                    patterns.add(' '.join(r'\S+' if n in apart else re.escape(w) for n, w in enumerate(one)))
+    return [re.compile(pattern) for pattern in patterns]
+
+
+def first_error(lines):
+    """The keys of an output's first error, compact, in order: its first line that looks like one (not a count),
+    and the lines under it up to a blank one or the next that looks like an error, 4 lines at most."""
+    keys = []
+    for plain, key in lines:
+        erring = bool(key) and bool(ERROR_START.search(plain))
+        if keys and (not key or erring or len(keys) == 4):
+            break
+        if keys or erring:
+            keys.append(compact(key))
+    return keys
 
 
 class Outcome(str):
@@ -19,6 +172,8 @@ class Outcome(str):
     full = None
     printed = None
     basis = None
+    text = None  # the run's output, once shrink or diff has given the runner its input (for Lines)
+    lines = None  # the target's: every line the original printed (Lines)
 
 
 def failure(text, inputs=None):

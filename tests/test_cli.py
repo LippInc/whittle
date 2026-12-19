@@ -1503,6 +1503,20 @@ class DiffTest(CliTest):
             self.assertIn(f'--max-runs counts every run', out)
             self.assertIn(f'give at least {least}', out)
 
+    def test_max_runs_holds_when_the_saved_answer_does_not_fail(self):
+        # round 5, class 14a: after a check of the saved answer that failed otherwise, the probe run and the check
+        # under the original's name ran past --max-runs (a tool that takes no `.whittled.` name: javac, rustc)
+        tool = self.write('tool.py', 'import os, sys, uuid\nopen(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
+                                     'if "whittled" in sys.argv[1]: sys.exit(0)\n'
+                                     'if "BOOM" in open(sys.argv[1]).read(): raise ValueError("boom")\n')
+        data = self.write('in.txt', ''.join(f'line_{i}\n' for i in range(20)) + 'BOOM\n')
+        for cap in (12, 14, 40):
+            runs = tempfile.mkdtemp(dir=self.dir)
+            code, out = whittle('shrink', data, '--max-runs', str(cap), '-j', '4', '--', PY, tool, '{}', runs)
+            self.assertCleanExit(out)
+            self.assertLessEqual(len(os.listdir(runs)), cap, out)
+        self.assertIn('(kept original name)', out)  # with room for it, the answer is still checked under its name
+
     def test_diff_trees_with_a_rename(self):
         util = ''.join(f'def f{i}(x):\n    return x + {i}\n\n' for i in range(6))
         self.write('good/pkg/util.py', util)
@@ -2118,6 +2132,35 @@ class HostileTest(CliTest):
         code, out = whittle('check', '--match', 'x', '--any-failure', '--', PY, '-c', 'pass')
         self.assertEqual(code, 2, out)
         self.assertIn('not both', out)
+
+
+
+class EveryLineTest(CliTest):
+    """Round 5, class 0: under the fingerprints, every line an answer prints must be one the original printed."""
+    CONFIG = ''.join(f'KEY{i}={i}\n' for i in range(30)) + 'SHARDS=0\n' + ''.join(f'OPT{i}=x\n' for i in range(9))
+
+    def shrink(self, *flags):
+        path = self.write('job.cfg', self.CONFIG)
+        code, out = whittle('shrink', path, '-j', '4', '--', PY, fixture('shards.py'), *flags, '{}')
+        return code, out, read(os.path.join(self.dir, 'job.whittled.cfg'))
+
+    def test_a_new_line_above_the_same_last_line_is_searched_again(self):
+        # tester B t05 (cmd.exe): the last line was the target, and 0 bytes printed `Missing operand.` above it,
+        # where the original printed `Divide by zero error.`: "verified"
+        code, out, answer = self.shrink()
+        self.assertEqual(code, 0, out)
+        self.assertIn('0 bytes fail as the target, but the answer prints a line the original never did:\n'
+                      '  answer:   Missing operand.\n', out)
+        self.assertIn('so whittle searches again from the start, comparing every line too', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(answer.strip(), b'SHARDS=0')
+
+    def test_an_answer_that_still_prints_a_new_line_is_not_verified_and_says_which(self):
+        code, out, answer = self.shrink('--name')  # the saved answer's name has two dots
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: the answer fails as the target in 3/3 runs, but it prints a line the original '
+                      'never did:\n  answer:   note: the configuration file name has two dots\n  original: ', out)
+        self.assertNotIn('flaky', out)
 
 
 if __name__ == '__main__':

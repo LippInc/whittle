@@ -50,7 +50,7 @@ def diff(args, runner):
                 good_failed()
         return answer
 
-    def check(answer, alike):
+    def check(answer, strict):
         return [outcome for outcome, _ in runner.repeat(attempt, answer)], False
 
     def show(answer):
@@ -62,6 +62,8 @@ def diff(args, runner):
     clean = [outcome for outcome, _ in runner.repeat(attempt, [])]
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
           f'{compared_by(target)})')
+    if target.lines is not None:  # what GOOD prints is no new failure either
+        target.lines.add([outcome.text for outcome in clean if outcome.text is not None], original=False)
     if any(same_in_full(target, outcome) for outcome in clean):
         raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
@@ -98,6 +100,8 @@ def verdict(checked, reverted):
     """What the check of a diff's answer means, under its numbers."""
     if checked.verified:
         return 'so reverting just these ends this failure' if not reverted else 'other changes cause it too'
+    if checked.new:
+        return f'it fails as the target, but it {checked.new}'
     if checked.other is not None:
         return f'it fails as the target by its fingerprint, but {checked.how_it_differs()}'
     return ('the failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '

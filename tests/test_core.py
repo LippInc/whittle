@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from whittlelib.cli import main, parse  # noqa: E402
 from whittlelib.edits import describe, materialize, plan, refine  # noqa: E402
 from whittlelib.files import rmtree, write_file  # noqa: E402
-from whittlelib.fingerprint import fails_otherwise, failure, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
+from whittlelib.fingerprint import fails_otherwise, failure, Lines, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
 from whittlelib.inputs import escapes, load, read_env  # noqa: E402
 from whittlelib.masking import mask, Source, Whole  # noqa: E402
 from whittlelib.output import InputScope, MESSAGE_TAIL  # noqa: E402
@@ -1238,6 +1238,127 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertEqual(mask("in /app/0xdeadbeef/file.py"), "in <path>")
         # A standalone volatile token after a path must remain separate
         self.assertEqual(mask("in /app/file.py ac867705-7b12-4bd0-bf5e-6a9d4cce6bd6"), "in <path> <uuid>")
+
+
+class BaseBugsTest(unittest.TestCase):
+    """Round 5, class 14: three bugs a code-quality builder found, and a mutant no test caught."""
+
+    def test_a_volatile_quoted_value_does_not_lift_the_message_limit(self):
+        # (b) the missing-key test read the raw message: a quoted uuid read as a key, and lifted the 120-character
+        # limit, which mask() then blanked as volatile anyway; the rest of the message, past 120, was compared
+        tail = ' while loading ' + 'the tenant configuration ' * 6
+        one = f"ValueError: missing key '1b4e28ba-2fa1-11d2-883f-0016d3cca427'{tail}at 10:31:02 run 7\n"
+        two = one.replace('10:31:02 run 7', 'later, run number 8')
+        self.assertEqual(signature(one), signature(two))
+        self.assertTrue(signature(one).endswith('...'))
+        self.assertNotEqual(signature(f"ValueError: missing key 'tenant_{'x' * 40}'{tail}one\n"),
+                            signature(f"ValueError: missing key 'tenant_{'x' * 40}'{tail}two\n"))  # a key still does
+
+    def test_an_explicit_empty_environment_stays_empty(self):
+        # (c) `env or os.environ`: diff --env's empty environment became the whole of whittle's own
+        runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False))
+        seen = {}
+
+        def popen(*args, **kwargs):
+            seen.update(kwargs['env'])
+            raise OSError('stop here')
+        try:
+            with mock.patch('whittlelib.runner.subprocess.Popen', popen), self.assertRaises(OSError):
+                runner.run(env={})
+        finally:
+            runner.close()
+        self.assertNotIn('PATH', {name.upper() for name in seen})
+        self.assertIn('PYTHONDONTWRITEBYTECODE', seen)
+
+    def test_strict_keeps_the_digits_of_a_quoted_key_not_copied_from_the_input(self):
+        # (d) no test caught the mutant that let such a key be masked like the rest: 'col1' and 'col2' read alike
+        self.assertEqual(strict("ValueError: bad column 'col1'\n", 'x=1'), "ValueError: bad column 'col1'")
+        self.assertFalse(whole_alike(strict("ValueError: bad column 'col1'\n", 'x=1'),
+                                     strict("ValueError: bad column 'col2'\n", 'x=1')))
+
+
+class LinesTest(unittest.TestCase):
+    """The check that reads no error message: every line an answer prints must be one the original printed. Each
+    rule that leaves a line out is tested both ways: a line planted beside it still fails."""
+    SCOPE = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['prog.rs', 'prog.whittled.rs'])
+
+    def new(self, originals, answer, source=''):
+        return Lines(originals, Source(source), self.SCOPE).new([answer])
+
+    def test_a_line_the_original_never_printed_fails_and_a_planted_one_still_does(self):
+        # tester B t05 (cmd.exe): `Divide by zero error.` became `Missing operand.` under the same last line
+        original = '[19/12 14:21:06] Loading C:\\x\\job.cfg\nDivide by zero error.\nERROR: Failed to calculate\n'
+        self.assertEqual(self.new([original], original.replace('14:21:06', '09:00:01')), '')
+        said = self.new([original], original.replace('Divide by zero error.', 'Missing operand.'))
+        self.assertIn('prints a line the original never did:\n  answer:   Missing operand.', said)
+        self.assertIn('original: Divide by zero error. (its nearest line)', said)
+
+    def test_counts_plurals_and_blanks_are_not_new_lines(self):
+        original = 'error[E0308]: mismatched types\n|Not found\nerror: aborting due to 3 previous errors\n' \
+                   'Ran 14 tests in 0.004s\nFAILED (failures=2, errors=1)\n'
+        answer = 'error[E0308]: mismatched types\n | Not found\nerror: aborting due to 1 previous error\n' \
+                 'Ran 1 test in 0.001s\nFAILED (errors=1)\n'
+        self.assertEqual(self.new([original], answer), '')
+        self.assertNotEqual(self.new([original], answer + 'Ran 1 test in 0.001s, 1 skipped\n'), '')
+
+    def test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more(self):
+        original = 'error[E0308]: mismatched types\n --> prog.rs:3:9\n  |\n3 |     let x: i32 = "a";\n' \
+                   '  |                  ^^^ expected `i32`\n'
+        answer = 'error[E0308]: mismatched types\n --> prog.rs:1:9\n  |\n1 | let x: i32 = "a";\n' \
+                 '  |              ^^^ expected `i32`\n'
+        self.assertEqual(self.new([original], answer, source='let x: i32 = "a";'), '')
+        self.assertNotEqual(self.new([original], answer + 'warning: unused variable\n', source='let'), '')
+        node = 'x.js:3\n    throw new Error(`bad`)\n    ^\n\nError: bad\n'  # the program's own code: its marks count
+        self.assertEqual(self.new([node], node), '')
+        self.assertIn('^^^', self.new([node], node.replace('    ^\n', '    ^^^\n')))
+        python = '  File "/in/p.py", line 3, in f\n    total = price * count\n            ~~~~~~^~~~~~~\n'
+        self.assertEqual(self.new([python], python.replace('price * count', 'price').replace('~~~~~~^~~~~~~', '~^'),
+                                  source='total = price * count'), '')  # marks under a copy of the input go
+
+    def test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more(self):
+        original = '.....E..F....F\ntest_x.py ..F.   [100%]\n  ]\n}\nError: boom\n'
+        answer = '.E\ntest_x.py F   [100%]\n]\nError: boom\n'
+        self.assertEqual(self.new([original], answer), '')
+        self.assertIn('Error: bang', self.new([original], answer + 'Error: bang\n'))
+        self.assertIn('test_y.py', self.new([original], answer + 'test_y.py F [100%]\n'))
+
+    def test_tokens_that_differ_between_the_originals_runs_are_wildcards(self):
+        runs = ['session k3j9q2xa started\nError: boom\n', 'session p0z8m1rt started\nError: boom\n']
+        self.assertEqual(self.new(runs, 'session w7y6c5vb started\nError: boom\n'), '')
+        self.assertNotEqual(self.new(runs, 'session w7y6c5vb stopped\nError: boom\n'), '')
+
+    def test_a_place_outside_the_input_must_be_one_the_original_named(self):
+        # tester B t04/t19 (Rust): the panic moved from app.rs:30 to app.rs:7, every line alike once masked
+        original = "thread 'main' (209) panicked at C:\\prog\\app.rs:30:41:\ncalled `unwrap()` on a `None` value\n"
+        answer = original.replace('209', '242').replace('app.rs:30:41', 'app.rs:7:27')
+        self.assertIn('names a place the original never did, app.rs:7', self.new([original], answer))
+        self.assertEqual(self.new([original], original.replace('209', '242')), '')
+        saved = 'error: x\n --> prog.whittled.rs:1:5\n'  # the input's saved name, read whole, is the input
+        self.assertEqual(self.new(['error: x\n --> prog.rs:7:5\n'], saved), '')
+        python = 'File "C:\\prog\\worker.py", line 28, in main\n'
+        self.assertIn('worker.py:12', self.new([python], python.replace('28', '12')))
+
+    def test_an_answer_that_loses_the_first_error_fails(self):
+        # tester A t21 (audit) and t06 (valgrind): the answer keeps a later error the original printed too
+        audit = "banner\nerror: record 17: negative amount: -5\nerror: record 33: unknown unit 'xx'\nend\n"
+        self.assertIn("first error:\n  original: error: record 17: negative amount: -5",
+                      self.new([audit], "banner\nerror: record 1: unknown unit 'xx'\nend\n"))
+        self.assertEqual(self.new([audit], 'banner\nerror: record 1: negative amount: -5\nend\n'), '')
+        grind = '==58== Invalid read of size 4\n==58==    at 0x1: get_cell (prog.c:24)\n==58==    by 0x2: main ' \
+                '(prog.c:52)\n==58==\n==58== Invalid read of size 4\n==58==    at 0x3: sum_row (prog.c:28)\n'
+        self.assertIn('get_cell', self.new([grind], '==61== Invalid read of size 4\n==61==    at 0x5: sum_row '
+                                                    '(prog.c:28)\n==61==    by 0x2: main (prog.c:52)\n'))
+        self.assertEqual(self.new([grind], grind.replace('==58==', '==61==')), '')
+
+    def test_a_long_output_is_read_quickly(self):
+        # tester B t02: node's AggregateError of 116 errors, each with its frames; the prototype took 30 minutes
+        lines = ''.join(f'    Error: mirror {i} disabled in pool\n        at probe (C:\\x\\app.js:8:11)\n'
+                        f'        at async Promise.any (index {i})\n' for i in range(3000))
+        original = Lines([lines] * 3, Source('{"mirrors": []}'), self.SCOPE)
+        start = time.perf_counter()
+        for _ in range(50):
+            self.assertEqual(original.new([lines[:len(lines) // 2]]), '')
+        self.assertLess(time.perf_counter() - start, 10)
 
 
 class FingerprintTest(unittest.TestCase):

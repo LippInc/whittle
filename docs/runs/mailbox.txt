@@ -8,11 +8,11 @@ verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[14.1 s, exit 0]
+[16.3 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
 1,163,446 bytes -> 0 bytes (0 %) in 9 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[1.9 s, exit 0]
+[2.6 s, exit 0]

@@ -4,4 +4,4 @@ target: exit 1: ValueError: could not convert string to float: <str> in parse_pr
 verified: fails as the target in 3/3 runs
 ---
 {"items":[{"price":""}]}
-[9.1 s, exit 0]
+[8.6 s, exit 0]

@@ -67,7 +67,7 @@ target: exit 1: ValueError: could not convert string to float: <str> in parse_pr
 verified: fails as the target in 3/3 runs
 ---
 {"items":[{"price":""}]}
-[9.1 s, exit 0]
+[8.6 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -76,9 +76,9 @@ A test that fails only sometimes. `check` runs it and lists every way it ended (
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.05-0.11 s)
-    4x  exit 1: KeyError: 'session' in <module>  (0.12-0.17 s)
-    3x  exit 1: TimeoutError: upstream slow in <module>  (0.13-0.17 s)
+    4x  exit 1: KeyError: 'session' in <module>  (0.16-0.18 s)
+    4x  exit 1: TimeoutError: upstream slow in <module>  (0.11-0.17 s)
+    4x  pass  (0.07-0.11 s)
 [0.4 s, exit 1]
 ```
 <!-- end check -->
@@ -106,14 +106,14 @@ verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[14.1 s, exit 0]
+[16.3 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
 1,163,446 bytes -> 0 bytes (0 %) in 9 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[1.9 s, exit 0]
+[2.6 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -130,10 +130,10 @@ error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
 target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (11 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpxs93fcs9/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp9ilgpm_h/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[3.9 s, exit 0]
+[4.4 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -271,15 +271,15 @@ Each bad input below ends in one sentence (or the usage), not a traceback:
 ```
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.5 s, exit 1]
+[0.3 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.6 s, exit 1]
+[0.3 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 git says: fatal: Not a valid object name v0.1
-[0.3 s, exit 1]
+[0.2 s, exit 1]
 ```
 <!-- end bad -->
 
@@ -290,7 +290,7 @@ yours ([full run](docs/runs/survey.txt)):
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[193.5 s, exit 0]
+[219.1 s, exit 0]
 ```
 <!-- end survey -->
 
@@ -345,6 +345,6 @@ $ python3 -m unittest discover -s tests
 ...
 
 OK (skipped=2)
-[261.7 s, exit 0]
+[265.3 s, exit 0]
 ```
 <!-- end tests -->

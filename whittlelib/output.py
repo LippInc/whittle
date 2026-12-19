@@ -156,20 +156,26 @@ class Failure(NamedTuple):
     form: str
 
 
+def forms(path):
+    """A path as given and with its links resolved: a program names its own file by the resolved path (macOS: the temp
+    folder /var/... is /private/var/...; a project reached through a link)."""
+    return {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}
+
+
 class InputScope:
     """Which file paths belong to the input being changed during a search (their line numbers move as the input
     shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
     their line numbers."""
 
     def __init__(self, temp, paths=(), names=(), relative_is_input=False):
-        self.temp = os.path.normcase(os.path.abspath(temp))
-        self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+        self.temps = forms(temp)
+        self.paths = {form for p in paths if p for form in forms(p)}
         self.names = {os.path.normcase(n) for n in names if n}
         self.relative_is_input = relative_is_input
 
     def add_path(self, path):
         if path:
-            self.paths.add(os.path.normcase(os.path.abspath(path)))
+            self.paths |= forms(path)
             self.names.add(os.path.normcase(os.path.basename(path)))
 
     def is_input(self, file_path):
@@ -183,11 +189,12 @@ class InputScope:
             return True
         norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
         if norm:
-            try:
-                if os.path.commonpath([self.temp, norm]) == self.temp:
-                    return True
-            except ValueError:
-                pass
+            for temp in self.temps:
+                try:
+                    if os.path.commonpath([temp, norm]) == temp:
+                        return True
+                except ValueError:
+                    pass
             if norm in self.paths:
                 return True
         base = os.path.normcase(os.path.basename(path.replace('\\', '/')))

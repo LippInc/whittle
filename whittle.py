@@ -49,17 +49,17 @@ else:
 
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
-SAID = re.compile(rf'(?:^E\s+(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))(?:: |\) )(?P<said>.+?)\s*$',
-                  re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`), Elixir's `(Name) message`, and in pytest's
-#                          `E   pkg.Name: message` lines a name of any form
+SAID = re.compile(rf'(?:^E\s+(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
+                  r'(?:: |\) )(?P<said>.+?)\s*$', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
+#   Elixir's `(Name) message`, and in pytest's `E   pkg.Name: message` lines a name of any form
 NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)')  # `pkg.Name
 #   [CODE]: `; a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
-STACK_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |\.\.\. |--- )')
-#   a frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`;
-#   Ruby: `from x.rb:3:in`; not a source line `at = f(x)`), or a line between frames: Java's `... 3 more`, Node's
-#   `... 5 lines matching cause stack trace ...`, C#'s `--- End of inner exception stack trace ---`
+STACK_LINE = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in '
+                        r'|\.\.\. |--- )')  # a frame printed under its error (JavaScript, Java, C#:
+#   `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby: `from x.rb:3:in`; not a source line `at = f(x)`), or a
+#   line between frames: Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s `--- End of inner exception ...`
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
@@ -94,8 +94,8 @@ QUOTED = re.compile(r"\B(?:'[^'\n]*'|\"[^\"\n]*\")\B|‘[^’\n]*’|“[^”\n]
 #   quotes: one next to a letter (can't) starts no value; curly quotes, guillemets and backticks pair as they are
 KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: [^\W\d][\w.-]*)*')  # a key or short phrase kept in the fingerprint
 STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
-                    re.I)  # `exit status 99`
-#   names a failure (a crash, not a usage error) where other numbers are sizes, counts or places: it is kept
+                    re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
+#                            sizes, counts or places: it is kept
 WORD = re.compile(r'(?<![<\w])\w+(?![\w>])')  # a word, not the inside of a mask's <tag>
 COPIED_RUN = re.compile(r'<in>(?:[^\w<>]*<in>)+')  # words copied from the input one after another: one copy
 KEEPABLE = re.compile(rf'{QUOTED.pattern}|(?P<status>{STATUS.pattern})', re.I)  # what mask() may keep, in one pass
@@ -182,8 +182,8 @@ def failure(text):
     exceptions it was raised from, nearest first; `frames` its innermost function; `tests` the failed tests. An
     exception is found by where tracebacks print it, not by its name: Python prints it under its frames, JavaScript,
     Java, C# and Ruby above theirs, so `NegativeBalance`, `Error` and `AssertionError [ERR_ASSERTION]` are all seen,
-    with their messages. Without a traceback, a usual exception name on its own line (`ValueError: x`, pytest's
-    `E   TypeError: ...`) or the name alone counts. With no exception, `form` says which other kind it is:
+    with their messages. Without a traceback, the last `Name: message` with a usual name (`ValueError: x`, PHP's
+    `Uncaught X: ...`; on pytest's `E` lines any name) or the name alone counts. With no exception, `form` says which:
     'diagnostic' (a compiler's first error, with what it prints under it) or 'line' (see error_lines). Colour codes
     go first, and Windows line ends (which hid Python's chain line, so a cause was lost) become plain ones.
     """
@@ -192,10 +192,10 @@ def failure(text):
     frames = PY_FRAME.findall(text)[-1:] or AT_FRAME.findall(text)[:1]
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
-    if chain:
-        said, causes = chain[0], chain[1:]
-    else:
-        said, causes = [f"{m['any'] or m['usual']}: {m['said']}" for m in list(SAID.finditer(text))[-1:]] or EXCEPTION.findall(text)[-1:], []
+    if not chain:  # no traceback: the last `Name: message` line, else the last name alone
+        last = [f"{m['any'] or m['usual']}: {m['said']}" for m in list(SAID.finditer(text))[-1:]]
+        chain = [last or EXCEPTION.findall(text)[-1:]]
+    said, causes = chain[0], chain[1:]
     if said or frames or tests:
         return said, causes, frames, tests, 'exception'
     for i, line in enumerate(lines):
@@ -282,7 +282,8 @@ def error_lines(lines):
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (telling or erring or located or written)[-1]
     end = at + 1
-    while end < len(lines) and lines[end].strip() and (lines[at].endswith(':') or indent(lines[end]) > indent(lines[at])):
+    goes_on = lines[at].endswith(':')
+    while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
         end += 1
     return lines[at:end]
 

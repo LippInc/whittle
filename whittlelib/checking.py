@@ -376,12 +376,12 @@ def rerun_with_match(runner, pattern):
     return f'{join(head)} --match {quote_arg(pattern)} -- {join(runner.typed)}'
 
 
-def weak_refusal(answer, ended, target, runner):
+def weak_refusal(answer, ended, target, runner, disk_checked=False):
     """On a weak basis only (`target.basis`: no error message was read): why an answer that failed as the target
     in every check run is not verified all the same. The runs were compared by their exit code and one line at
     most, so an answer may fail for another reason: one that is empty, or that lost a line the original printed.
     Says what was compared, the lost lines, and the command to run again with `--match` holding on to one.
-    '' when verification may stand."""
+    '' when verification may stand. `disk_checked`: as for hint()."""
     if not target.basis:
         return ''
     lost = target.lines.lost([outcome.text for outcome in ended], answer) if target.lines is not None else []
@@ -393,12 +393,12 @@ def weak_refusal(answer, ended, target, runner):
                     'hangs for another reason (a read that waits for more) looks the same\n'
                     'run again with `--match` naming what the command prints just before the real hang (unbuffered, '
                     'as `python -u` prints):\n'
-                    f'  {rerun_with_match(runner, "what it prints before it hangs")}' + hint(runner, target))
+                    f'  {rerun_with_match(runner, "what it prints before it hangs")}' + hint(runner, target, disk_checked))
         return (f'is empty: whittle compared the runs by {target.basis}, and the command printed nothing else, so '
                 f'an empty input that fails for another reason looks the same\n'
                 'run again with `--match` naming what the real failure prints, or with `--any-failure` to count every '
                 'non-zero exit as the failure:\n'
-                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target))
+                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target, disk_checked))
     shown = ''.join(f'\n  original: {cut(line, 200)}' for line in lost[:3])
     more = f'\n  ... and {len(lost) - 3} more' if len(lost) > 3 else ''
     # a loop's progress about a good input item is no line to hold on to: the answer would keep that item, not the cause

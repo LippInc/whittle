@@ -17,7 +17,7 @@ from .places import (Original, Siblings, Watch, first_run_said, in_the_way, name
 from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
-from .checking import Outcomes, compared_by, hint, search_and_check, trust, uses_stdin
+from .checking import Outcomes, compared_by, hint, search_and_check, trust, uses_stdin, weak_refusal
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -423,12 +423,17 @@ def shrink(args, runner):
                                    lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
         data = checked.answer
         in_place = place.taken
-        if (original and checked.verified and not in_place
+        # an answer the weak-basis guard refused failed as the target all the same: it gets the disk check too, as
+        # `the command reads FILE from disk` says more than `is empty` and drops a non-answer (`; not saved`)
+        if (original and (checked.verified or checked.weak) and not in_place
                 and (not data or uses_stdin(runner)) and has_room(runner, 1)):
             run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
             checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
                 reads_original(place.probing(run_answer), place, data, target, runner)
             )
+        if checked.weak and (checked.disk_checked or in_place) and checked.ignored_input is None:
+            # the answer ran on disk as FILE: the refusal leaves out its advice for a command that reads FILE by name
+            checked.weak = weak_refusal(data, checked.ended, target, runner, disk_checked=True)
     except BaseException:  # Ctrl-C, a signal, or any stop outside the search (in the check): nothing is verified
         saved.stopped()
         raise

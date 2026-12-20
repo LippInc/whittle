@@ -1906,6 +1906,38 @@ class CheckTest(CliTest):
         for cause in (' (from ZeroDivisionError: division by zero)', " (from KeyError: 'k')", ''):
             self.assertRegex(out, rf'2x  exit 1: RuntimeError: x in <module> \(three_chains\.py:\d+\){re.escape(cause)}  \(')
 
+    def test_check_tells_apart_errors_printed_over_one_generic_last_line(self):
+        # held-out attacker set 5, H28: a batch file printed one of three ERR lines, then FAILED, exit 1; with no error
+        # message read (a weak basis), check showed one outcome, '22x exit 1: FAILED', and said nothing of its basis
+        counter = self.state('count')
+        script = self.write('flaky_err.py', 'import sys\n'
+                            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                            'open(sys.argv[1], "w").write(str(n + 1))\n'
+                            'said = [None, "ERR 0x1A bad header", "ERR 0x2B checksum mismatch",'
+                            ' "ERR 0x3C truncated record"][n % 4]\n'
+                            'if said is None:\n    print("all checks passed")\n    sys.exit(0)\n'
+                            'print(said)\nprint("FAILED")\nsys.exit(1)\n')
+        code, out = whittle('check', '--runs', '8', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 1, out)
+        for said in ('ERR 0x1A bad header', 'ERR 0x2B checksum mismatch', 'ERR 0x3C truncated record'):
+            self.assertRegex(out, rf'2x  exit 1: FAILED  \(also printed: {re.escape(said)}\)  \(', out)
+        self.assertIn('2x  pass', out)
+        self.assertIn('no error message was read (exit code and summary line only)', out)
+
+    def test_check_splits_no_weak_failure_on_a_line_only_one_run_prints(self):
+        # the known-bad for the split above: each run names another word the masking keeps; no two runs share it, so
+        # it tells nothing, and the runs are one way of ending
+        counter = self.state('count')
+        script = self.write('one_way.py', 'import sys\n'
+                            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                            'open(sys.argv[1], "w").write(str(n + 1))\n'
+                            'print("worker", ["alpha", "bravo", "charlie", "delta"][n % 4], "started")\n'
+                            'print("FAILED")\nsys.exit(1)\n')
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertIn('4x  exit 1: FAILED  (', out)
+        self.assertNotIn('also printed', out)
+
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')
         self.assertEqual(code, 0, out)
@@ -2100,8 +2132,9 @@ class HostileTest(CliTest):
         self.assertIn('an empty input fails the same way', out)
         # too short to start: a command that sleeps, so no run can end before its timeout on a busy machine (with
         # `pass`, a run that ended before whittle's timer thread woke read as a pass on loaded Linux: pass | timeout)
+        # (a hang is a weak target: an empty input that hangs is said, but NOT verified, 279b3cf)
         code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
-        self.assertIn('an empty input fails the same way', out)
+        self.assertIn('but it is empty: every run hung', out)
         self.assertIn('raise --timeout', out)
 
     def test_braces_inside_code_are_named_when_the_input_does_not_matter(self):

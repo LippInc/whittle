@@ -251,13 +251,14 @@ class HonestStopsTest(CliTest):
         self.assertFalse(os.path.exists(os.path.join(hang_dir, 'helper.whittled.py')), out)
 
     def test_timeout_target_in_stdin_mode_includes_stdin_hint(self):
-        # a timeout target in stdin mode must still mention stdin in hint().
+        # a timeout target in stdin mode must still mention stdin in hint(). A hang is a weak target (279b3cf): its
+        # empty answer is NOT verified, and the hints come under that refusal
         path = self.write('hang.txt', 'hello\nworld\n')
         code, out = whittle('shrink', path, '--timeout', '0.3', '--runs', '2',
                             '--', PY, '-c', 'import time; time.sleep(5)')
-        self.assertEqual(code, 0, out)
-        self.assertIn('an empty input fails the same way', out)
-        after = out.split('an empty input fails the same way', 1)[1]
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: the answer fails as the target in 2/2 runs, but it is empty: every run hung', out)
+        after = out.split('every run hung', 1)[1]
         self.assertIn('raise --timeout', after)
         self.assertIn('sent candidates on stdin', after)
         self.assertNotIn('by name from disk', after)  # LOW-2: disk probe passed

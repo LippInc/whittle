@@ -147,6 +147,7 @@ class Runner:
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
         self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
         self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
+        self.keep_text = False  # check's: each failure keeps its output, to tell weak-basis runs apart by their lines
         self.why = 'Ctrl-C'  # what stopped whittle, when something did (a signal's name: see main)
         self.signalled = 0  # the number of the signal (SIGTERM, SIGHUP) that stopped whittle, if one did
         self.spawning = threading.Lock()  # a run starts, or reap() looks at whittle's children: one at a time
@@ -316,8 +317,8 @@ class Runner:
 
     def with_text(self, outcome, text):
         """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every
-        line (Lines)."""
-        if self.source is not None:
+        line (Lines); in check (`keep_text`), to tell runs apart that were compared on a weak basis."""
+        if self.source is not None or self.keep_text:
             outcome.text = text
         return outcome
 

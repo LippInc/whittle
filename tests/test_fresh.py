@@ -6,12 +6,18 @@ Run from the repository root:   python -m unittest discover -s tests -p test_fre
 import os
 import sys
 import tempfile
+import time  # process_time: load elsewhere cannot fail a speed check
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
 from whittlelib.fingerprint import signature, strict  # noqa: E402
 from whittlelib.masking import mask  # noqa: E402
+try:  # not in 340d5ef, where these tests are first run to see them fail
+    from whittlelib.masking import sorted_maps  # noqa: E402
+except ImportError:
+    def sorted_maps(text):
+        return text
 from whittlelib.output import InputScope  # noqa: E402
 
 
@@ -108,6 +114,84 @@ class GoPanicShrinkTest(CliTest):
         answer = read(os.path.join(self.dir, 'graph.whittled.txt'))
         self.assertIn(b'edge 12', answer, out)
         self.assertNotIn(b'edge 7', answer, out)
+
+
+# rustc --test's report of the attacker's registry.rs (q41fresh/cases/c33-rust-hashmap-order), run twice here with
+# rustc 2021 edition on Windows: the HashMap printed in another order each run
+C33 = ('running 3 tests\ntest tests::counts_services ... ok\ntest tests::all_services_are_healthy_after_restart ... FAILED\n'
+       'test tests::sum_is_55 ... ok\n\nfailures:\n\n---- tests::all_services_are_healthy_after_restart stdout ----\n\n'
+       "thread 'tests::all_services_are_healthy_after_restart' (182280) panicked at registry.rs:46:9:\n"
+       'assertion `left == right` failed: registry state: {MAP}\n  left: 5\n right: 6\n'
+       'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n'
+       '    tests::all_services_are_healthy_after_restart\n\n'
+       'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n')
+RUN_1 = ('{"billing": Service { port: 8001, healthy: true }, "auth": Service { port: 8000, healthy: true }, '
+         '"mail": Service { port: 8003, healthy: false }, "search": Service { port: 8002, healthy: true }, '
+         '"cache": Service { port: 8004, healthy: true }, "queue": Service { port: 8005, healthy: true }}')
+RUN_2 = ('{"cache": Service { port: 8004, healthy: true }, "search": Service { port: 8002, healthy: true }, '
+         '"mail": Service { port: 8003, healthy: false }, "auth": Service { port: 8000, healthy: true }, '
+         '"billing": Service { port: 8001, healthy: true }, "queue": Service { port: 8005, healthy: true }}')
+
+
+class PrintedMapTest(unittest.TestCase):
+    def test_a_map_printed_in_another_order_is_the_same_failure(self):
+        one, two = C33.replace('{MAP}', RUN_1), C33.replace('{MAP}', RUN_2)
+        self.assertEqual(signature(one), signature(two))
+        source = 'fn build() { m.insert(name.to_string(), Service { port: 8000 + i, healthy: true }); }'
+        self.assertEqual(strict(one, source), strict(two, source))
+        self.assertEqual(mask('{2: "b", 1: "a"}'), mask('{1: "a", 2: "b"}'))  # numbered keys; Python's dict too
+        self.assertEqual(mask('{"a": {"y": 1, "x": 2}, "b": 3}'), mask('{"b": 3, "a": {"x": 2, "y": 1}}'))  # inside
+
+    def test_a_map_whose_values_differ_still_differs(self):
+        other = RUN_1.replace('"mail": Service { port: 8003, healthy: false }',
+                              '"mail": Service { port: 8003, healthy: true }').replace(
+            '"auth": Service { port: 8000, healthy: true }', '"auth": Service { port: 8000, healthy: false }')
+        self.assertNotEqual(signature(C33.replace('{MAP}', RUN_1)), signature(C33.replace('{MAP}', other)))
+        self.assertNotEqual(mask('{"a": "x", "b": "y"}'), mask('{"a": "y", "b": "x"}'))  # keys keep their values
+        self.assertNotEqual(mask('{"a": "x, y", "b": "z"}'), mask('{"a": "x", "b": "y, z"}'))  # a , in quoted text
+        self.assertEqual(mask('{"b}": 1, "a{": 2}'), mask('{"a{": 2, "b}": 1}'))  # a brace in quoted text
+
+    def test_what_is_no_map_is_left_in_its_order(self):
+        self.assertEqual(mask('Service { zone: 8000, area: 1 }'), 'Service { zone: N, area: N }')  # a struct's fields
+        for text in ['{"bee": 1, "ant": 2',  # never closed
+                     '{"bee": 1, "ant": (2}',  # brackets that do not pair
+                     '{"bee": 1, ant: 2}',  # an item that is not `quoted key: value`
+                     '{"bee": 1,\n"ant": 2}']:  # over two lines
+            masked = mask(text)
+            self.assertLess(masked.index('bee'), masked.index('ant'), text)
+        hostile = '{"a": ' * 50000 + '1' + '}' * 50000  # maps inside maps, deeper than MAP_SPAN: read in its order
+        start = time.process_time()
+        self.assertEqual(sorted_maps(hostile), hostile)
+        self.assertLess(time.process_time() - start, 2)
+
+
+# c33 in small: six services in the program, those the input marks down are down, and the failure prints the registry
+# as Rust prints a HashMap, in a new order each run
+REGISTRY = r'''import random, sys
+up = {name: True for name in ["auth", "billing", "search", "mail", "cache", "queue"]}
+for line in open(sys.argv[1]).read().split("\n"):
+    if line.startswith("down ") and line[5:] in up:
+        up[line[5:]] = False
+if not all(up.values()):
+    items = [f'"{name}": Service {{ port: {8000 + i}, healthy: {str(ok).lower()} }}' for i, (name, ok) in enumerate(up.items())]
+    random.shuffle(items)
+    print("thread 'tests::all_services_are_healthy_after_restart' panicked at registry.rs:46:9:")
+    print("assertion `left == right` failed: registry state: {" + ", ".join(items) + "}")
+    print(f"  left: {sum(up.values())}\n right: 6")
+    sys.exit(101)
+'''
+
+
+class PrintedMapShrinkTest(CliTest):
+    def test_a_failure_that_prints_a_map_in_random_order_is_shrunk_not_refused(self):
+        path = self.write('ops.txt', ''.join(f'note {i}\n' for i in range(12)) + 'down mail\n'
+                          + ''.join(f'note {i}\n' for i in range(12, 20)))
+        prog = self.write('registry.py', REGISTRY)
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('more than one way', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'ops.whittled.txt')).strip(), b'down mail')
 
 
 if __name__ == '__main__':

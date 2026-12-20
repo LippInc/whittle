@@ -88,6 +88,63 @@ SET_ITEM = r'\'(?:\\.|[^\'\\\n])*\'|"(?:\\.|[^"\\\n])*"|-?\d+(?:\.\d+)?'
 # a set as Python prints it, in an order that changes with each process's string hashes: two or more quoted strings
 # or numbers in braces, no `key: value` (a dict prints in insertion order, the program's)
 PRINTED_SET = re.compile(rf'\{{\s*(?:{SET_ITEM})(?:\s*,\s*(?:{SET_ITEM}))+\s*\}}')
+# a map as Rust's HashMap prints it ({:?}), in an order that changes with each run's random hash seed: `{"auth":
+# Service { port: 8000, healthy: true }, "mail": ...}`, each item a quoted key or a number, `:`, and any value. Its
+# items are read in one order (sorted), each with its value: a map whose values differ still differs
+MAP_START = re.compile(rf'\{{\s*(?:{SET_ITEM})\s*:\s')
+MAP_ITEM = re.compile(rf'(?:{SET_ITEM})\s*:\s*\S')
+QUOTE_AT = re.compile(r'\'(?:\\.|[^\'\\\n])*\'|"(?:\\.|[^"\\\n])*"')  # quoted text, read past whole: a , { } in it
+MAP_SPAN = 2000  # characters a map may span: past that it is read in its order (a hostile `{"a": {"a": ...` stays fast)
+MAP_TRIES = 32  # maps looked for in one text, for the same reason
+OPENS, CLOSES = '([{', ')]}'
+
+
+def map_items(text, start):
+    """The items of the printed map whose `{` is text[start], and the index just past its `}`; (None, start) when
+    what starts there is no such map on one line (an item not `key: value`, one item only, brackets that do not
+    close)."""
+    items, depth, at, i = [], 0, start + 1, start + 1
+    end = min(len(text), start + MAP_SPAN)
+    while i < end:
+        char = text[i]
+        if char in '\'"':
+            quoted = QUOTE_AT.match(text, i)
+            i = quoted.end() if quoted else i + 1
+            continue
+        if char == '\n':
+            return None, start
+        if char in OPENS:
+            depth += 1
+        elif char in CLOSES:
+            if depth == 0:
+                if char != '}':
+                    return None, start
+                items.append(text[at:i].strip())
+                ok = len(items) >= 2 and all(MAP_ITEM.match(item) for item in items)
+                return (items, i + 1) if ok else (None, start)
+            depth -= 1
+        elif char == ',' and depth == 0:
+            items.append(text[at:i].strip())
+            at = i + 1
+        i += 1
+    return None, start
+
+
+def sorted_maps(text):
+    """`text` with the items of each printed map in it (see MAP_START), and of each map inside one, sorted."""
+    if '{' not in text:
+        return text
+    out, at = [], 0
+    for tries, start in enumerate(MAP_START.finditer(text)):
+        if tries >= MAP_TRIES:
+            break
+        if start.start() < at:
+            continue  # inside a map already read: its items were sorted with it
+        items, end = map_items(text, start.start())
+        if items is not None:
+            out += [text[at:start.start()], '{' + ', '.join(sorted(sorted_maps(item) for item in items)) + '}']
+            at = end
+    return ''.join(out) + text[at:]
 
 
 SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
@@ -181,8 +238,10 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
     such words: a message that repeats a long input unquoted differed in full between the original and every answer,
     and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone
     did not tell the input's two keys apart. A printed set's items are read in one order (sorted): the original's
-    runs can agree on one order and an answer's print another."""
+    runs can agree on one order and an answer's print another; so are a printed map's, each with its value (Rust's
+    HashMap printed in a new order each run read as many failures, c33)."""
     text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)
+    text = sorted_maps(text)
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
     kept, tag, slot = [], '<\x00>', '<\x01>'  # where kept text goes back, and where a copy of the input was

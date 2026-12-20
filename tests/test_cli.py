@@ -627,7 +627,9 @@ class ShrinkTest(CliTest):
                 stderr=subprocess.STDOUT, start_new_session=True)))
         for number, temp, pids, proc in cases:
             deadline = time.monotonic() + 30
-            while not (os.path.exists(pids) and len(read(pids).split()) >= 2) and time.monotonic() < deadline:
+            # the first run, which times the original, starts alone and hangs (no timeout is set yet): no second run
+            # ever starts, so a wait for two pids always ran out its 30 s (61 s for the two cases). Any run's pid will do.
+            while not (os.path.exists(pids) and read(pids).split()) and time.monotonic() < deadline:
                 time.sleep(0.1)
         time.sleep(0.5)
         for number, temp, pids, proc in cases:

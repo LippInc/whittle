@@ -190,7 +190,7 @@ MUTANTS = [
     ('chained tracebacks not linked', '            chains[-1].insert(0, block)', '            chains.append([block])', 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed r8
     ('words copied from the input kept', '        elif not match[0].isdigit() and source.holds(match[0], budget):', '        elif False:', 'test_an_unquoted_echo_of_the_input_is_not_searched_again'),  # re-pointed 2026-12-19 fix-review-opus
     ('a run of copied words not one', "(?:{RUN_GAP}{re.escape(slot)})*'", "(?:{RUN_GAP}{re.escape(slot)}){{0}}'", 'test_strict_masks_text_copied_from_the_input'),  # re-pointed 2026-12-19 fix-review-opus
-    ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at \\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
+    ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at (?:async )?\\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
     ("a name within a line beats one at a line's start", "first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\\n']", 'first = []', 'test_pytest_traceback_without_function_names'),
     ('strict fingerprint cut at 120', 'for line in statement if line.strip()), source, 2000,', 'for line in statement if line.strip()), source, 120,', 'test_strict_keeps_what_the_signature_cuts'),  # re-pointed 2026-12-19 r5-opus
     ('strict fingerprint: nearest cause only', "[f'(from {masked_in_full(cause)})' for cause in causes]", "[f'(from {masked_in_full(cause)})' for cause in causes[-1:]]", 'test_strict_keeps_what_the_signature_cuts'),

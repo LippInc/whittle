@@ -439,6 +439,14 @@ class FormatsTest(unittest.TestCase):
         node = signature(NODE.format(said='Error: Negative amount forbidden by ledger rule'))
         self.assertEqual(node, 'Error: Negative amount forbidden by ledger rule in validateCsv')
         self.assertNotEqual(node, signature(NODE.format(said='Error: CSV file is empty: missing header row')))
+        # an ES module's stack can end in a frame with no function name (`at async node:internal/...:547:26`, Node 22.0
+        # on Linux CI): a frame, not the message
+        esm = ('file:///w/lib.mjs:1\nexport function parse(s) { throw new TypeError("bad number: " + s); }\n'
+               '                           ^\n\nTypeError: bad number: x\n    at parse (file:///w/lib.mjs:1:34)\n'
+               '    at file:///w/main.mjs:3:23\n    at ModuleJob.run (node:internal/modules/esm/module_job:271:25)\n'
+               '    at async node:internal/modules/esm/loader:547:26\n'
+               '    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:116:5)\n\nNode.js v22.0.0\n')
+        self.assertEqual(signature(esm), 'TypeError: bad number: x in parse')
         csharp = 'Unhandled exception. System.InvalidOperationException: {}\n   at Program.Main(String[] args) in C:\\a\\P.cs:line 5\n'
         self.assertEqual(signature(csharp.format('Sequence contains no elements')),
                          'InvalidOperationException: Sequence contains no elements in Program.Main')

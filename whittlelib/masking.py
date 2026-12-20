@@ -51,10 +51,15 @@ ESCAPE = (
 PATH_CHAR = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|])'
 PATH_SEG = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|/])'
 PATH = re.compile(
-    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|/|\\(?!{ESCAPE})){PATH_CHAR}+'
+    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'
+    rf'{PATH_CHAR}+'
     rf'|(?<![\w./-])[\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
-)  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*)
-NUMBER = re.compile(rf'(\\{ESCAPE})|\d+')  # keep digits inside escapes (\x81, \u00e9, \777, \033)
+)  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*); a / glued to a
+#    name with a number alone after it starts none: jq's `currency_symbol/0`, Erlang's and Elixir's `fun/2` name a
+#    function by its arity (c05)
+# keep digits inside escapes (\x81, \u00e9, \777, \033) and a function's arity after its name (`f/0` is not `f/1`),
+# the name copied from the input too (then a slot, `<...>`, when this runs)
+NUMBER = re.compile(rf'(\\{ESCAPE}|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')
 MISSING_KEY_ERROR = re.compile(r'(?:^|\.)(?:KeyError|KeyNotFoundException|MissingKeyError|NoOptionError|NoSectionError)$')
 MISSING_KEY_BEFORE = re.compile(
     r'(?:'

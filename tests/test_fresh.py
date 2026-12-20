@@ -4,6 +4,8 @@ frame line alone; c33, Rust's HashMap printed in a new order each run; c05, jq's
 Run from the repository root:   python -m unittest discover -s tests -p test_fresh.py
 """
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time  # process_time: load elsewhere cannot fail a speed check
@@ -192,6 +194,45 @@ class PrintedMapShrinkTest(CliTest):
         self.assertNotIn('more than one way', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(read(os.path.join(self.dir, 'ops.whittled.txt')).strip(), b'down mail')
+
+
+# jq 1.7's own words (run here on WSL: `echo {} | jq currency_symbol`, then `jq 'currency_symbol(1)'`)
+JQ_0 = 'jq: error: currency_symbol/0 is not defined at <top-level>, line 1:\ncurrency_symbol\njq: 1 compile error\n'
+JQ_1 = 'jq: error: currency_symbol/1 is not defined at <top-level>, line 1:\ncurrency_symbol(1)\njq: 1 compile error\n'
+
+
+class ArityTest(unittest.TestCase):
+    def test_a_function_named_by_its_arity_keeps_it(self):
+        self.assertIn('currency_symbol/0 is not defined', signature(JQ_0))
+        self.assertNotEqual(signature(JQ_0), signature(JQ_1))
+        self.assertNotEqual(strict(JQ_0, 'def pretty: currency_symbol;'), strict(JQ_1, 'def pretty: currency_symbol;'))
+        self.assertNotEqual(mask('UndefinedFunctionError: function Billing.total/1 is undefined or private'),
+                            mask('UndefinedFunctionError: function Billing.total/2 is undefined or private'))
+
+    def test_real_paths_still_mask(self):
+        for text, masked in [('open src/a.py failed', 'open <path> failed'), ('at /tmp/x/y.txt', 'at <path>'),
+                             ('C:\\x\\y.txt here', '<path> here'), ('GET /user/123 failed', 'GET <path> failed'),
+                             ('see items/3/edit', 'see <path>'), ('in out/run2', 'in out<path>')]:
+            self.assertEqual(mask(text), masked, text)
+
+
+@unittest.skipUnless(shutil.which('jq'), 'jq not installed')
+class JqShrinkTest(CliTest):
+    def test_an_undefined_function_keeps_its_arity_in_the_answer(self):
+        # c05: the filter calls currency_symbol (arity 0), defined nowhere; an answer calling currency_symbol(x)
+        # fails with currency_symbol/1, another error, which read as the same on 340d5ef
+        path = self.write('report.jq', 'def money: . * 100 | round / 100;\n'
+                                       'def currency_symbol(x): x;\n'
+                                       'def pretty: currency_symbol + (. | tostring);\n'
+                                       'def priced: currency_symbol(money);\n'
+                                       '[.[] | money] | pretty\n')
+        data = self.write('orders.json', '[1.5, 2.25]\n')
+        code, out = whittle('shrink', path, '--', 'jq', '-f', '{}', data)
+        self.assertIn('currency_symbol/0 is not defined', out)
+        self.assertNotIn('<path>', out)
+        answer = os.path.join(self.dir, 'report.whittled.jq')
+        done = subprocess.run(['jq', '-f', answer, data], capture_output=True, text=True)
+        self.assertIn('currency_symbol/0 is not defined', done.stderr, out)
 
 
 if __name__ == '__main__':

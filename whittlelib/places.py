@@ -330,10 +330,14 @@ class Original:
     they are) and each candidate is written at FILE. And a command that changes its own input when
     it runs (a formatter, a script that deletes what it read): seen after the original's first run
     (`first_ran`), the original's bytes go to the backup, and each later run of the original where
-    it is gets them at FILE again (`before_run`, `after_run`), so every run sees the same input."""
+    it is gets them at FILE again (`before_run`, `after_run`), so every run sees the same input.
+
+    A FILE that is a link stands for the file it points to: that file is what a run reads and rewrites, and what
+    gets the original back, beside it its backup (renaming the link, whittle put a plain file in its place, and the
+    file it pointed to kept the command's output)."""
 
     def __init__(self, path):
-        self.path = os.path.abspath(path)
+        self.path = os.path.realpath(path) if os.path.islink(path) else os.path.abspath(path)
         self.backup = self.path + BACKUP
         self.session = None  # the open, locked Session while the original is in its backup
         self.written = []  # digests of the last two candidates written, newest last

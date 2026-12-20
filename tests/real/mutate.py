@@ -632,6 +632,7 @@ MUTANTS = [
     ('a folder at FILE read at the end', "        except OSError:  # a folder now (the command made one there), or unreadable: the bytes go beside it", "        except KeyError:", 'test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original'),
     ('first-run copy dropped first', "            if self.copy is not None:  # stopped during the first run, or it could not be guarded: nothing guarded", "            if False:", 'test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original'),
     ('own sessions blamed on the command', "            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):", "            if skip(path):", 'test_run_inside_the_temp_folder_whittles_own_sessions_are_not_the_commands'),
+    ('a linked input renamed aside', "        self.path = os.path.realpath(path) if os.path.islink(path) else os.path.abspath(path)", "        self.path = os.path.abspath(path)", 'test_an_input_that_is_a_link_stays_a_link_and_its_file_gets_the_original_back', 'posix'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

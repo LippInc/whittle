@@ -653,6 +653,24 @@ class SelfChangingTest(Project):
         self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-original')), out)
 
+    def test_an_input_that_is_a_link_stays_a_link_and_its_file_gets_the_original_back(self):
+        # a formatter run on in.txt, a link to real/data.txt: whittle renamed the link aside and left a plain file
+        # in its place, and data.txt kept the formatter's output (diff goes through the same Original)
+        os.mkdir(os.path.join(self.dir, 'real'))
+        original = self.lines(6, 4).encode()
+        self.write(os.path.join('real', 'data.txt'), original)
+        try:
+            os.symlink(os.path.join('real', 'data.txt'), os.path.join(self.dir, 'in.txt'))
+        except (OSError, NotImplementedError):  # Windows without the right to make links
+            self.skipTest('no symlinks here')
+        self.write('cmd.py', CHANGES)
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'cmd.py', '{}')
+        self.assertIn('verified: fails as the target', out)
+        self.assertTrue(os.path.islink(os.path.join(self.dir, 'in.txt')), out)
+        self.assertEqual(os.readlink(os.path.join(self.dir, 'in.txt')), os.path.join('real', 'data.txt'))
+        self.assertEqual(read(os.path.join(self.dir, 'real', 'data.txt')), original, out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dir, 'real'))), ['data.txt'], out)
+
     def test_run_inside_the_temp_folder_whittles_own_sessions_are_not_the_commands(self):
         # run from the temp folder, where whittle keeps its sessions, with a command that rewrites its input (its
         # session stays open): whittle named its own whittle.sessions as written by the command, and ran it -j 1

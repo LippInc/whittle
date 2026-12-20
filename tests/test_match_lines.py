@@ -130,7 +130,7 @@ class MatchLinesTest(unittest.TestCase):
         prog = self.write('passes.py', 'import sys\nopen(sys.argv[1]).read()\n')
         path = self.write('p.txt', 'anything\n')
         code, out = whittle('shrink', path, '--', PY, prog, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('passes in all 3 runs, so there is nothing to find\nif it fails', out)  # the second line
         self.assertIn('if it fails for you only sometimes, '  # check gives no input: {} is the file, ready to run
                       f'`whittle check --runs 20 -- {typed(PY, prog, path)}` shows how often', out)
@@ -140,7 +140,7 @@ class MatchLinesTest(unittest.TestCase):
         prog = self.write('reads.py', 'import sys\nsys.stdin.read()\n')
         path = self.write('p.txt', 'anything\n')
         code, out = whittle('shrink', path, '--', PY, prog)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('so there is nothing to find', out)
         self.assertNotIn('whittle check --runs 20', out)  # check would feed it an empty stdin
         self.assertNotIn('Traceback', out)
@@ -149,7 +149,7 @@ class MatchLinesTest(unittest.TestCase):
         prog = self.write('boom.py', 'import sys\nprint("boom")\nsys.exit(1)\n')
         path = self.write('p.txt', 'anything\n')
         code, out = whittle('shrink', path, '--match', 'NEVER_MENTIONED', '--', PY, prog, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('was not found in the output of', out)
         self.assertIn('so there is nothing to find\nif it fails', out)  # the second line
         self.assertIn('if it fails for you only sometimes, '

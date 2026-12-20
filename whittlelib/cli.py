@@ -11,6 +11,7 @@ import threading
 import traceback
 
 from .places import on_console_close, recover
+from .refusals import CODES, FILE_PROBLEM, REFUSED, FileProblem
 from .runner import Runner
 from .search import FEWEST
 from .shrink import shrink
@@ -32,6 +33,13 @@ still fails *the same way*, and checks the answer both ways:
 One algorithm does all of it: delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing
 Input", 2002). Each mode only turns its input into units and knows how to build a candidate from some of them;
 running, fingerprinting, searching, caching and checking are shared. Standard library only, Python 3.9+.
+
+An answer is saved as FILE.whittled.EXT when its check confirmed it and as FILE.unverified.EXT when it did not, or
+when whittle was stopped; the printed `saved to` line names the file.
+
+Exit codes: 0 a verified answer (check: every run ended the same way); 1 an answer that is not verified (check: more
+than one way); 2 a usage error; 3 refused because of what the command does; 4 a file or folder problem; 70 a bug in
+whittle; 130 Ctrl-C. The README's table "Exit codes" says each in a line.
 
 The code is in whittlelib/, one module per job; whittlelib/__init__.py lists them from the bottom up, each with what
 it does.
@@ -99,7 +107,16 @@ INTERNAL_ERROR = 70  # sysexits.h EX_SOFTWARE: whittle itself failed, not the us
 
 
 class InternalError(SystemExit):
-    """whittle's own bug, as one sentence for the user; main() ends with INTERNAL_ERROR, where a refusal ends with 1."""
+    """whittle's own bug, as one sentence for the user; main() ends with INTERNAL_ERROR (see exit_code)."""
+
+
+def exit_code(stop):
+    """The code main() ends with for a SystemExit that carries a sentence: INTERNAL_ERROR for a bug in whittle, the code
+    of its class for a refusal (refusals.py), and REFUSED for a sentence of no class: never 1, which says that there is
+    an answer and it is not verified."""
+    if isinstance(stop, InternalError):
+        return INTERNAL_ERROR
+    return next((code for kind, code in CODES if isinstance(stop, kind)), REFUSED)
 
 
 def internal_error(error, argv):
@@ -130,7 +147,7 @@ def main(argv=None, as_program=False):
         on_console_close(lambda: closed(runner))
     except OSError as error:  # a folder whittle cannot read or write: the user's to fix, not a bug
         print(f'whittle: {error.strerror or error}: {error.filename or ""}'.rstrip(': '), file=sys.stderr)
-        return 1
+        return FILE_PROBLEM
     except Exception as error:
         print(internal_error(error, given).code, file=sys.stderr)
         return INTERNAL_ERROR
@@ -140,7 +157,7 @@ def main(argv=None, as_program=False):
             code = modes[args.mode](args, runner)
         except OSError as error:  # a missing or unwritable file, or a command that cannot start
             long = os.name == 'nt' and len(str(error.filename or '')) >= 260  # Windows then says it cannot find a path
-            raise SystemExit(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
+            raise FileProblem(f'whittle: {error.strerror or error}: {error.filename or cmd[0]}' + (
                 f'\nthat path is {len(str(error.filename)):,} characters, past the 260 Windows allows unless long '
                 'paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
         except KeyboardInterrupt:
@@ -148,22 +165,28 @@ def main(argv=None, as_program=False):
         except Exception as error:  # a bug in whittle: one sentence, the traceback in a file
             raise internal_error(error, given)
     except SystemExit as stop:  # its sentence before what the end says of the user's folders
-        if isinstance(stop.code, str):
+        if isinstance(stop.code, str):  # a sentence, not a code (argparse's errors and --help carry their own)
             sys.stdout.flush()
             print(stop.code, file=sys.stderr)
-            stop.code = INTERNAL_ERROR if isinstance(stop, InternalError) else 1
+            stop.code = exit_code(stop)
         raise
     finally:
         for number in handled:  # a second signal must not stop the cleanup halfway (SIGINT too: see on_signals)
             signal.signal(number, signal.SIG_IGN)
+        broke = None
         try:
             runner.close()
+        except Exception as error:  # a bug in whittle, as in the body: one sentence (made here, for the traceback)
+            broke = internal_error(error, given)
         finally:
             for number, before in handled.items():
                 signal.signal(number, before)
             sys.stdout.flush()  # the answer first, then what the end says of the user's folders
             for line in runner.workspace.said:  # what could not be put back in the user's folders
                 print(line, file=sys.stderr)
+        if broke is not None:  # replaces what the body ended with: the answer it printed stays printed
+            print(broke.code, file=sys.stderr)
+            raise SystemExit(INTERNAL_ERROR)
     return 128 + runner.signalled if runner.signalled else code
 
 

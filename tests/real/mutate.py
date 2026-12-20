@@ -69,7 +69,7 @@ MUTANTS = [
     ('read-only files kept', '            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)', '            None', 'test_work_folders_go'),  # re-pointed 2026-12-19 fix3
     ('flaky GOOD answered empty', '        if not answer:  # only GOOD', '        if False:  # only GOOD', 'test_good_failing_only_during'),
     ('no timeout hint in diff', "if changes.in_trees and target != 'timeout' else '') + hint(runner, target))", "if changes.in_trees and target != 'timeout' else ''))", 'test_a_timeout_too_short_for_a_diff'),
-    ('git missing names the command', "    except FileNotFoundError:\n        raise SystemExit(f'whittle: {spec} is not a file or a directory", "    except ImportError:\n        raise SystemExit(f'whittle: {spec} is not a file or a directory", 'test_a_revision_with_no_git'),  # re-pointed 2026-12-19: batch B rewrote the old text
+    ('git missing names the command', "    except FileNotFoundError:\n        raise FileProblem(f'whittle: {spec} is not a file or a directory", "    except ImportError:\n        raise FileProblem(f'whittle: {spec} is not a file or a directory", 'test_a_revision_with_no_git'),  # re-pointed 2026-12-19: batch B rewrote the old text
     # coverage 2026-12-19 00:00 UTC: lines no test reached
     ('a run starts while closing', "            if self.closing:\n                raise Stop", "            if False:\n                raise Stop", 'test_no_run_starts_once_whittle_is_closing'),
     ('a run started during close lives', "            if self.closing:  # close() began", "            if False:  # close() began", 'test_a_run_that_starts_while_whittle_closes'),
@@ -89,26 +89,26 @@ MUTANTS = [
     ("git's reason left out", "+ (f'\\ngit says: {said}' if said else ''))", "+ '')", 'test_a_revision_git_cannot_read_says_why'),
     ('\\ names written on Windows', "if os.name == 'nt' else []", "if False else []", 'test_a_name_with_a_backslash'),  # caught only on Windows
     ('stderr merged into stdout', "stdout=out, stderr=err", "stdout=out, stderr=out", 'test_an_error_on_stderr_survives_a_flood_of_error_looking_lines_on_stdout'),
-    ('no word on a replaced answer', "self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''", "self.replaced = ''", 'test_an_earlier_answer_is_replaced'),
+    ('no word on a replaced answer', "    return ' (replacing the file that was there)', before", "    return '', before", 'test_an_earlier_answer_is_replaced'),
     ('no top for --timeout', 'MAX_TIMEOUT = 11 * 24 * 3600', "MAX_TIMEOUT = float('inf')", 'test_a_bad_number_names'),  # re-pointed 2026-12-19: batch B rewrote the old text
     ('an unconfirmed shrink says verified', "    if checked.verified:\n        return f'{checked.label}: fails as the target in", "    if True:\n        return f'{checked.label}: fails as the target in", 'test_an_answer_that_does_not_fail_again'),
     ('an unconfirmed diff says verified', '{checked.label if checked.verified else "NOT verified"}', '{checked.label if True else "NOT verified"}', 'test_an_answer_that_does_not_fail_again'),
-    ('a folder read as an env dump', "    if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", "    if False:\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", 'test_an_env_dump_that_is_a_folder'),
+    ('a folder read as an env dump', "    if os.path.isdir(path):\n        raise FileProblem(f'whittle: {path} is a folder; diff --env", "    if False:\n        raise FileProblem(f'whittle: {path} is a folder; diff --env", 'test_an_env_dump_that_is_a_folder'),
     ('a UTF-16 dump read as UTF-8', "if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):", "if False:", 'test_env_dumps_in_utf16'),
     ('a BOM read as part of a name', "text = raw.decode('utf-8-sig', errors='replace')", "text = raw.decode('utf-8', errors='replace')", 'test_env_dumps_in_utf16'),
     ('no round inside long words', 'fine.append(letters_round)', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
     ('long words split at once', "rb'[A-Za-z]{1,64}|[0-9]{1,64}|", "rb'[A-Za-z]+|[0-9]+|", 'test_a_word_of_a_megabyte'),
     ('no bare pass after the tidy', "    if not keep_commas and not runner.stopped:  # a removal", "    if False:  # a removal", 'test_a_removal_that_fails_only_with_its_comma'),
     ('a stopped search goes on', '        self.stopped = True\n', '        pass\n', 'test_a_removal_that_fails_only_with_its_comma'),
-    ('a folder read as a file', "if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; shrink", "if False:\n        raise SystemExit(f'whittle: {path} is a folder; shrink", 'test_shrinking_a_folder'),
+    ('a folder read as a file', "if os.path.isdir(path):\n        raise FileProblem(f'whittle: {path} is a folder; shrink", "if False:\n        raise FileProblem(f'whittle: {path} is a folder; shrink", 'test_shrinking_a_folder'),
     ('long answers printed', '    if not checked.budget_exhausted and (len(data) <= 400 or saved.error):', '    if True:', 'test_a_long_answer_is_saved_not_printed'),  # coverage gap 01:16 UTC  # re-pointed r8
     # held-out GLM attacker 2026-12-19 01:21 UTC: one per fix
     ('a batch runs past --max-runs', "if k not in cache and len(batch) < min(room, runner.args.jobs):", "if k not in cache and len(batch) < runner.args.jobs:", 'test_max_runs_is_never_passed'),
     ('a device read as a file', "    if os.path.exists(path) and not os.path.isfile(path):", "    if False:", 'test_a_device_or_an_empty_name'),
-    ('an empty name read as .', "    if not path:\n        raise SystemExit('whittle: the file name is empty')", "    if False:\n        raise SystemExit('whittle: the file name is empty')", 'test_a_device_or_an_empty_name'),
-    ('an empty diff side', "    if not spec:\n        raise SystemExit('whittle: the file name is empty')", "    if False:\n        raise SystemExit('whittle: the file name is empty')", 'test_a_device_or_an_empty_name'),
-    ('answer path found after the search', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if False:', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
-    ('read-only answer path missed', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if self.path.exists() and not self.path.is_file():', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
+    ('an empty name read as .', "    if not path:\n        raise FileProblem('whittle: the file name is empty')", "    if False:\n        raise FileProblem('whittle: the file name is empty')", 'test_a_device_or_an_empty_name'),
+    ('an empty diff side', "    if not spec:\n        raise FileProblem('whittle: the file name is empty')", "    if False:\n        raise FileProblem('whittle: the file name is empty')", 'test_a_device_or_an_empty_name'),
+    ('answer path found after the search', '                      if file.exists() and not (file.is_file() and os.access(file, os.W_OK))]', '                      if False]', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
+    ('read-only answer path missed', '                      if file.exists() and not (file.is_file() and os.access(file, os.W_OK))]', '                      if file.exists() and not file.is_file()]', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
     ('timeout cap past 11 days', "MAX_TIMEOUT = 11 * 24 * 3600", "MAX_TIMEOUT = 1_000_000", 'test_a_bad_number_names_its_option'),
     ('match searched in this process', "            if not self.matches(text):", "            if not self.args.match.search(text):", 'runaway'),
     ('no limit on one search', "                if time.monotonic() - start > MATCH_LIMIT:", "                if False:", 'test_a_runaway_match_pattern'),
@@ -281,7 +281,7 @@ MUTANTS = [
     ('setsid child outlives its run', '        self.reaping = as_program and subreaper()', '        self.reaping = False', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'posix'),
     ('SIGTERM not handled', "        for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK', 'SIGINT'):", "        for name in ('SIGINT',):", 'test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c', 'posix'),
     ('a closed stdout crashes', '        if getattr(sys, stream) is None:', '        if False:', 'test_a_closed_stdout_is_no_traceback', 'posix'),
-    ('a pipe taken for the answer file', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if self.path.is_dir() or self.path.exists() and not os.access(self.path, os.W_OK):', 'test_an_answer_path_that_is_a_pipe', 'posix'),
+    ('a pipe taken for the answer file', '                      if file.exists() and not (file.is_file() and os.access(file, os.W_OK))]', '                      if file.is_dir() or file.exists() and not os.access(file, os.W_OK)]', 'test_an_answer_path_that_is_a_pipe', 'posix'),
     ('folder modes not given back', '        if relative in needed and modes.get(relative, mode) != mode:', '        if False:', 'test_a_run_that_makes_a_folder_read_only', 'posix'),
     ('a read-only folder kept by rmtree', '        opened(folder)\n', '        pass\n', 'test_folders_a_run_made_read_only_or_unreadable_still_go', 'posix'),
     ('a locked work folder stops the search', '        except OSError:\n            self.folders[ident] = tempfile.mkdtemp(dir=self.root)', '        except ImportError:\n            self.folders[ident] = tempfile.mkdtemp(dir=self.root)', 'test_a_run_that_locks_its_own_folder_gets_a_new_one', 'posix'),
@@ -352,7 +352,7 @@ MUTANTS = [
     ('diff searches run a candidate twice (4g)', "outcome = outcome_of(chosen)", "outcome = attempt(chosen).outcome", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed 12-20: the outcome is kept for the slip count (L5)
     ('diff rounds refine every edit again (r8)', '    by_hunk = [pieces for group in refined for pieces in group]', '    by_hunk = [refine(edit, good_lines.get(edit.slot)) for group in groups for edit in group]', 'test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran'),  # mutant worker's lead, fixed r8
     ('outcomes never remembered (4g)', "        outcome = self.seen.get(key)\n", "        outcome = None\n", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: Outcomes
-    ('runs out of runs, file not saved (4b)', "    if checked.interrupted or checked.budget_exhausted:\n        saved.save(data)", "    if checked.interrupted:\n        saved.save(data)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),  # re-pointed r8
+    ('runs out of runs, file not saved (4b)', "moved=not (checked.interrupted or checked.budget_exhausted))", "moved=not checked.interrupted)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),  # re-pointed r8
     ('a printed set kept in its own order (5e)', "text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)", "text = PRINTED_SET.sub(lambda m: m[0], text)", 'test_a_set_printed_in_another_order_is_the_same_failure'),  # re-pointed r8: mask()
     ("a runner's python frame leaves its source line (4b)", "                    under = len(line) - len(line.lstrip())\n", "                    pass\n", 'test_a_test_runners_own_frames_are_no_new_line'),  # re-pointed r8
     ('a run folder file:// URL not read (4d)', r"(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}", "{esc}", 'test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling'),  # re-pointed r8
@@ -488,6 +488,13 @@ MUTANTS = [
     ('a bare Node head always a launcher', '    return bool(NODE_CHILD_PROCESS.search(text)) or not all(', '    return True or not all(', 'test_node_apps_own_command_failed_error_is_not_a_launcher'),
     ('generic frames dropped again', '            frames = [generic_frame(line.strip(), inputs) for line in below if HAS_WORD.search(line)][:1]', '            frames = []', 'test_generic_stack_trace_keeps_message_and_first_frame_as_place'),
     ('a child crash after a log line taken as handled', '    if not statement or not isinstance(statement[0], str) or not launcher:', '    if True:', 'test_a_childs_own_crash_after_a_log_line_is_its_failure'),  # review 4 HIGH-1 (t-fix4)
+    # W2a: what an answer is called, and what the exit code says (whittlelib/refusals.py, shrink.py AnswerFile, cli.py exit_code)
+    ('a refusal classed as a file problem', "raise Refused('whittle: GOOD fails the same way too", "raise FileProblem('whittle: GOOD fails the same way too", 'test_good_failing_too_is_refused_with_3'),
+    ('a file problem classed as a refusal', "raise FileProblem(f'whittle: {path} is a folder; shrink takes one file", "raise Refused(f'whittle: {path} is a folder; shrink takes one file", 'test_a_folder_where_a_file_is_needed_is_4'),
+    ('a sentence of no class ends with 1', "), REFUSED)", "), 1)", 'test_a_sentence_of_no_class_ends_with_3_never_1'),
+    ('a verified answer named unverified', "self.path = pathlib.Path(f'{self.stem}.whittled{ext}')", "self.path = pathlib.Path(f'{self.stem}.unverified{ext}')", 'test_a_verified_answer_is_0_and_named_whittled'),
+    ('an answer not verified named whittled', "self.unverified = pathlib.Path(f'{self.stem}.unverified{ext}')", "self.unverified = pathlib.Path(f'{self.stem}.whittled{ext}')", 'test_an_answer_that_is_not_verified_is_1_and_named_unverified'),
+    ('a checkpoint under the verified name', "write_file(self.initial_unverified, data)", "write_file(self.path, data)", 'test_ctrl_c_puts_the_original_back'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

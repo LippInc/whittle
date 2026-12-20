@@ -19,6 +19,7 @@ import uuid
 from typing import NamedTuple
 
 from .masking import Whole
+from .refusals import Usage
 from .scope import work_folder_error
 from .traces import ERRORISH
 from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
@@ -340,7 +341,7 @@ class Runner:
                 if self.closing:
                     raise Stop from None
                 if time.monotonic() - start > MATCH_LIMIT:
-                    raise SystemExit(f'whittle: --match {self.args.match.pattern!r} searched one output for over '
+                    raise Usage(f'whittle: --match {self.args.match.pattern!r} searched one output for over '
                                      f'{MATCH_LIMIT} s: a pattern with a repeat inside a repeat, like (a+)+, can take '
                                      'forever on a long line; write it without one') from None
 

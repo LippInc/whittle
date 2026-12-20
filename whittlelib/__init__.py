@@ -4,6 +4,7 @@ Each mode turns its input into units and knows how to build a candidate from som
 searching and checking are shared. The modules, from the bottom up (each imports only those above it):
 
     text         two small helpers for lines of text: cut, indent
+    refusals     how whittle stops with one sentence and no answer: Usage, Refused, FileProblem (exit 2, 3, 4)
     masking      blanks out what changes from run to run in a message (ids, paths, numbers, quoted values)
     scope        which paths belong to the changing input, path/saved-name normalization, and work-folder checks
     traces       stack frames, exception chains, aggregates, Valgrind/sanitizer crash readers, and log-noise filter

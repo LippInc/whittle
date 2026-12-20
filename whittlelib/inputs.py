@@ -8,6 +8,7 @@ import re
 import subprocess
 
 from .files import linked, regular
+from .refusals import FileProblem
 
 
 READERS = 16  # files of a folder read at a time: a cold folder of 20,000 files on Windows took 167 s one by one and
@@ -29,7 +30,7 @@ def load(spec, name=None, skipped=None):
     A revision is read by revision(), from git's own objects.
     """
     if not spec:
-        raise SystemExit('whittle: the file name is empty')
+        raise FileProblem('whittle: the file name is empty')
     skipped = [] if skipped is None else skipped
     if os.path.isfile(spec):
         return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
@@ -58,11 +59,11 @@ def same_kind(good, bad):
     for spec, kind in zip((good, bad), kinds):  # one side is a revision only if git is here: load() read it with git
         if 'a git revision' in kinds and kind != 'a git revision' and not spec.startswith('-') and subprocess.run(
                 ['git', 'rev-parse', '--verify', '--quiet', spec + '^{tree}'], capture_output=True).returncode == 0:
-            raise SystemExit(f'whittle: {spec} is {kind} here and also a git revision; whittle reads it as the '
+            raise FileProblem(f'whittle: {spec} is {kind} here and also a git revision; whittle reads it as the '
                              f'{kind[2:]}: rename that, or name the revision another way (its commit id, '
                              'refs/heads/...)')
     if 'a file' in kinds:
-        raise SystemExit(f'whittle: GOOD is {kinds[0]} and BAD is {kinds[1]}; diff compares two files, or two trees '
+        raise FileProblem(f'whittle: GOOD is {kinds[0]} and BAD is {kinds[1]}; diff compares two files, or two trees '
                          '(folders or git revisions)')
 
 
@@ -71,11 +72,11 @@ def git(spec, *args, data=None):
     try:
         done = subprocess.run(['git', *args], input=data, capture_output=True)
     except FileNotFoundError:
-        raise SystemExit(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
+        raise FileProblem(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
                          'a revision') from None
     if done.returncode:
         said = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
-        raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
+        raise FileProblem(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
                          + (f'\ngit says: {said}' if said else ''))
     return done.stdout
 
@@ -86,7 +87,7 @@ def revision(spec, skipped=None):
     out files marked export-ignore and rewrite export-subst ones. Links and submodules are skipped. Names that would
     land outside the work folder (absolute, or with ..) are refused, so a hostile tree cannot write anywhere else."""
     if spec.startswith('-'):  # git would read it as an option
-        raise SystemExit(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
+        raise FileProblem(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
     skipped = [] if skipped is None else skipped
     blobs = []  # (object id, name)
     for entry in git(spec, 'ls-tree', '-r', '-z', spec).split(b'\0'):
@@ -98,10 +99,10 @@ def revision(spec, skipped=None):
             elif kind != b'tree':
                 skipped.append(name.decode('utf-8', 'surrogateescape'))
     if any(escapes(name) for _, name in blobs):
-        raise SystemExit(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
+        raise FileProblem(f'whittle: {spec} holds paths outside its own tree; refusing to write them')
     held = [(name, why) for _, name in blobs for why in [unwritable(name)] if why] if os.name == 'nt' else []
     if held:  # such a name is fine on Linux; Windows would write another file, a stream or a device instead
-        raise SystemExit(f'whittle: {spec} holds {held[0][0]}, a name with {held[0][1]}; git refuses it on Windows '
+        raise FileProblem(f'whittle: {spec} holds {held[0][0]}, a name with {held[0][1]}; git refuses it on Windows '
                          'too: run whittle on Linux or WSL for it')
     out, at, files = git(spec, 'cat-file', '--batch', data=b''.join(oid + b'\n' for oid, _ in blobs)), 0, {}
     for _, name in blobs:  # each object comes back as "<id> blob <size>\n<bytes>\n"
@@ -109,7 +110,7 @@ def revision(spec, skipped=None):
         head = out[at:start].split()
         if head[1:2] != [b'blob']:  # "<id> missing": a partial clone that is offline does not hold it
             said = b' '.join(head).decode('utf-8', 'replace')
-            raise SystemExit(f'whittle: git could not read {name} in {spec}: {said}')
+            raise FileProblem(f'whittle: git could not read {name} in {spec}: {said}')
         size = int(head[2])
         files[name] = out[start:start + size]
         at = start + size + 1
@@ -168,7 +169,7 @@ def read_env(path):
     hold newlines. No environment variable can hold a NUL byte, so one anywhere else is refused. Keys are
     case-insensitive on Windows, like the environment itself (Path and PATH are one variable there)."""
     if os.path.isdir(path):
-        raise SystemExit(f'whittle: {path} is a folder; diff --env compares two environment dumps (env > good.env)')
+        raise FileProblem(f'whittle: {path} is a folder; diff --env compares two environment dumps (env > good.env)')
     regular(path)
     raw = pathlib.Path(path).read_bytes()
     if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):  # what `set > good.env` writes in PowerShell 5
@@ -183,9 +184,9 @@ def read_env(path):
     for key, value in pairs:
         if '\0' in key + value:
             name = key.replace('\0', '\\0')
-            raise SystemExit(f'whittle: {path}: {name} holds a NUL byte, which no environment variable can carry\n'
+            raise FileProblem(f'whittle: {path}: {name} holds a NUL byte, which no environment variable can carry\n'
                              'a dump from `env -0` must end in one, as env -0 writes it')
     if not pairs:  # PowerShell's own `set` is Set-Variable: `set > good.env` there writes an empty file
-        raise SystemExit(f'whittle: {path} holds no KEY=VALUE lines, so it is no environment dump; write one with '
+        raise FileProblem(f'whittle: {path} holds no KEY=VALUE lines, so it is no environment dump; write one with '
                          '`env > good.env` (cmd: `set > good.env`, PowerShell: `cmd /c set > good.env`)')
     return {key.upper() if os.name == 'nt' else key: value for key, value in pairs}

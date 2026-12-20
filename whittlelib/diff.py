@@ -5,6 +5,7 @@ import os
 import sys
 
 from .text import plural
+from .refusals import FileProblem, Refused
 from .masking import Source
 from .scope import InputScope
 from .fingerprint import Outcome, same, same_in_full
@@ -44,7 +45,7 @@ def diff(args, runner):
     edits, attempt = changes.edits, changes.attempt
 
     def good_failed():
-        raise SystemExit(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
+        raise Refused(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
                          f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
                          'on something outside GOOD and BAD')
 
@@ -94,7 +95,7 @@ def diff(args, runner):
     target = trust(runner, args, 'BAD', attempt, edits)
     work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
     if work:
-        raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so '
+        raise Refused(f'whittle: the failure names a whittle work folder ({work}), so '
                          'whittle caused it, not BAD (another whittle running at the same time, '
                          'whose folder the command walked into); run whittle again once it has '
                          'ended')
@@ -106,7 +107,7 @@ def diff(args, runner):
         target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
                          original=False)
     if any(same_in_full(target, outcome) for outcome in clean):
-        raise SystemExit('whittle: GOOD fails the same way too, so the difference is not what causes it'
+        raise Refused('whittle: GOOD fails the same way too, so the difference is not what causes it'
                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
                             if changes.in_trees and target != 'timeout' else '') + hint(runner, target))
     strict = target.full is None  # as in shrink
@@ -311,7 +312,7 @@ def file_changes(args, runner):
     for side, tree in (('GOOD', good), ('BAD', bad)):
         both = [(one, other) for one, other in clash if one in tree and other in tree]
         if both:
-            raise SystemExit(f'whittle: {side} holds {both[0][0]} and {both[0][1]}, which this file system cannot '
+            raise FileProblem(f'whittle: {side} holds {both[0][0]} and {both[0][1]}, which this file system cannot '
                              'keep apart (it ignores case in names); run whittle where names keep their case '
                              '(Linux, WSL)')
 
@@ -355,7 +356,7 @@ class InPlace:
         self.where = 'here'
         self.place = Original(self.bad_path)
         if os.path.lexists(self.place.backup):
-            raise SystemExit(f'whittle: {self.place.backup} is there: another whittle is '
+            raise FileProblem(f'whittle: {self.place.backup} is there: another whittle is '
                              f'running candidates in place of {self.bad_path}, or a file of that '
                              'name is in the way; wait for it to end, or move it')
 

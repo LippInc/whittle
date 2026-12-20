@@ -110,7 +110,8 @@ def make_project(folder):
         '    sys.exit(1)\n'
     ))
     write(folder, 'rates.cfg', padded('rate=999', 'item=99\n'))
-    return ['shrink', 'rates.cfg', '--', 'make', 'check', f'PY={PY}', 'INPUT={}']
+    # forward slashes: Windows make runs the recipe in sh, which eats the backslashes of C:\...\python.exe
+    return ['shrink', 'rates.cfg', '--', 'make', 'check', f'PY={PY.replace(os.sep, "/")}', 'INPUT={}']
 
 
 def windows_make_project(folder):

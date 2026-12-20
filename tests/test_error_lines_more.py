@@ -8,8 +8,7 @@
 - `bun test` failure blocks (`(fail) suite > test` after their body) are read as a test suite.
 
 Round 4 (review 3): an earlier logged, handled exception is never the failure — Python's logging
-record header above its traceback (ERROR alike; since the class FM round not INFO/DEBUG/TRACE/FINE/CONFIG,
-see tests/test_fm.py), a log4j record line, or a stack logged earlier
+record header above its traceback (ERROR/INFO alike), a log4j record line, or a stack logged earlier
 where errors are printed above their frames (Java, JavaScript, C#) is noise, never head or place;
 `Command failed with status FAILED:`/`status (<n>)` split a business status from a launcher's;
 a colon head's `command failed`/`npm error` continuation line is payload; a bare Node
@@ -489,9 +488,8 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertNotEqual(sig_a, sig_b)  # N30: another child exit is another failure
         self.assertNotEqual(strict(logged + cpe_23, ''), strict(logged + cpe_12, ''))
         # review 4, LOW-1: the place is the launcher's own too, never the logged exception's (its plant P3: launcher
-        # leads, place `in upload` taken from the logged traceback, passed this test). rsync prints no traceback of
-        # its own, so for it the traceback is known to be the program's (errors.launcher_own); with a command that is
-        # not one of those tools the logged-exception guard alone keeps the head and the place.
+        # leads, place `in upload` taken from the logged traceback, passed this test; mutant `the logged traceback is
+        # the launcher's place`), with rsync and with a command that is no known tool (`./deploy.sh`).
         self.assertNotIn(' in upload', sig_a)
         self.assertNotIn('sync.py', sig_a)
         script = cpe_23.replace("['rsync', '-a', 'src/', 'host:/srv']", "['./deploy.sh', '--all']")

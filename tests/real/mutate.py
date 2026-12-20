@@ -423,7 +423,8 @@ MUTANTS = [
     ('launcher peel drops launcher cause over logged exception', '                    return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)', '                    return inner', 'test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception'),
     ('bare INFO log line not filtered as noise', "    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\\s+\\S)'", "    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\\s+-\\s|\\s+\\[|\\s+\\S+:)'", 'test_launcher_peel_rejects_log_noise_and_keeps_own_exceptions'),
     ('Ruby launcher frame left behind', '        stack.append(bool(FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line)', '        stack.append(bool(FRAME_LINE.match(line)', 'test_python_ruby_java_and_execa_launchers_do_not_hide_child_failures'),
-    ('runtime stack header ignored', '    headed = stack_header_failure(lines, inputs)\n    if headed:\n        return headed', '    headed = None\n    if headed:\n        return headed', 'test_ghc_callstack_takes_the_message_above_the_header'),
+    # re-pointed 2026-12-20 fm round 2: node_thrown() joined the line
+    ('runtime stack header ignored', '    headed = stack_header_failure(lines, inputs) or node_thrown(lines, inputs)\n    if headed:', '    headed = node_thrown(lines, inputs)\n    if headed:', 'test_ghc_callstack_takes_the_message_above_the_header'),
     ('stack header steals named error above', '        if SAID.search(above) or any(', '        if False or any(', 'test_stack_header_defers_to_named_errors_and_native_frames'),
     ('stack header steals native stack frames', '                not LUA_FRAME.match(line) and (FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line))', '                False', 'test_stack_header_defers_to_named_errors_and_native_frames'),
     # re-pointed a3-r4 (review 3, MED-2): the deferral is now only for an R/rlang heading or a compiler
@@ -503,6 +504,8 @@ MUTANTS = [
     ("another thread's panic read with main's", '    if ending:\n        text = text[ending[0]:ending[1]]', '    if False:\n        text = text[ending[0]:ending[1]]', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
     ("the first error read from before the panic that ended the run", '    if panicked:\n', '    if False:\n', 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
     ("a failure read as a line has no place to start the first error", "form not in ('exception', 'line')", "form != 'exception'", 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
+    # review 4 LOW-1 (test only): a plant in the shape of the review's P3, the place taken from the logged traceback
+    ("the logged traceback is the launcher's place", "        return Failure(said, causes, frames or place, tests, 'exception')", "        planted = extract_frames(text[:text.find('Traceback', text.find('Traceback') + 1)], inputs) if 'ConnectionError' in text else []\n        return Failure(said, causes, planted or frames or place, tests, 'exception')", 'test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

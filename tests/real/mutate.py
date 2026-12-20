@@ -43,7 +43,7 @@ MUTANTS = [
     ('emptied folders kept', "        if relative not in needed and not any(relative.startswith(g + '/') for g in gone):", '        if False:', 'test_a_folder_whose_files_all_go'),  # re-pointed 2026-12-19 fix3
     ('case ignored in names', 'str.lower if ignores_case(runner.workspace.root) else', 'str.lower if False else', 'test_names_that_differ_only_in_case'),  # caught only where names ignore case
     ('a side with both names is run', '        if both:\n', '        if False:\n', 'test_a_revision_holding_two_names'),  # likewise
-    ('no note on an empty answer', '    if not data and checked.verified and not left:  # an answer', '    if False:  # an answer', 'test_a_failure_that_needs_no_input'),  # re-pointed F1 2026-12-20
+    ('no note on an empty answer', '    if not data and checked.verified and not left:  # an answer', '    if False:  # an answer', 'test_a_failure_that_needs_no_input'),  # re-pointed 2026-12-20: the line gained `and not left`
     # fresh-eyes review 2026-12-18 23:18 UTC: one per fix
     ('size left out of the stamp', 'Stamp(info.st_mtime_ns, info.st_size, info.st_ctime_ns,', 'Stamp(info.st_mtime_ns, 0, info.st_ctime_ns,', 'test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size', 'nt'),  # re-pointed 2026-12-19 fix3: a file in the latest tick is compared by bytes; on Linux ctime catches it too
     ('one long wait (Ctrl-C held)', "while concurrent.futures.wait(futures, timeout=1).not_done:", "while concurrent.futures.wait(futures).not_done:", 'test_ctrl_c_is_not_held_up'),

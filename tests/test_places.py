@@ -168,7 +168,7 @@ class PlacesTest(CliTest):
                               'total = sum(e.count("(") for e in exprs)\n'
                               'assert total < 3, "nesting budget exceeded"\n')
         # an old build of the user's: the build rewrites it, as the user's own run does, and
-        # whittle leaves it as the last run left it and names it (the lead's rule, loc-fix)
+        # whittle leaves it as the last run left it and names it
         self.write('built_prog.py', 'print("an old build of the user\'s")\n')
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'calc.py', '-j', '4', '--', PY, 'build.py', '{}')
@@ -333,15 +333,15 @@ class PlacesTest(CliTest):
 
 
 # needs helpers.py beside it and its own name; copied alone it says so in a line of its own and
-# then fails as it does where it is (lead, F1 item 5: "fails otherwise" next to identical text)
+# then fails as it does where it is (so "fails otherwise" must name that line)
 OWN = ('import os\nif not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),'
        ' "helpers.py")):\n    print("note: no helpers.py beside, using int")\n'
        'assert os.path.basename(__file__) == "job.py", "renamed"\n\n\n'
        'def parse(s):\n    return int(s)\n\n\n'
        + ''.join(f'v{i} = parse("{i}")\n' for i in range(12)) + 'parse("x")\n')
-# the q40 parser case (lead, F1): a test that imports src/parser.py by its name, run by a plain
-# python script (no `{}`: whittle gave each candidate on stdin, which nothing read); here
-# kvparse.py, since Python 3.9 has a built-in module `parser` that an import of parser.py gets
+# a test that imports src/kvparse.py by its name, run by a plain python script (no `{}`: each
+# candidate goes on stdin, which nothing reads); not parser.py, since Python 3.9 has a built-in
+# module `parser` that an import of parser.py gets
 PARSER = ('def parse_pair(text):\n    key, value = text.split("=")\n'
           '    return key.strip(), value.strip()\n\n\n'
           'def parse_lines(text):\n    out = {}\n    for line in text.splitlines():\n'
@@ -361,7 +361,8 @@ GOTEST = ('import os, re, sys\npath = sys.argv[1]\nname = os.path.basename(path)
 STORE = ''.join(f'// line {i}\n' for i in range(12)) + '// BUG\n' + '// end\n'
 # a build into out/ (as `javac -d out`), then a run of everything built there (as JUnit's
 # --scan-classpath): an empty source builds nothing, and what an earlier run built fails still
-BUILD = ('import os, sys\ndata = open(sys.argv[1], "rb").read()\nos.makedirs("out", exist_ok=True)\n'
+BUILD = ('import os, sys\ndata = open(sys.argv[1], "rb").read()\n'
+         'os.makedirs("out", exist_ok=True)\n'
          'if data.strip():\n    open(os.path.join("out", "Calc.class"), "wb").write(data)\n'
          'for name in sorted(os.listdir("out")):\n'
          '    if b"BUG" in open(os.path.join("out", name), "rb").read():\n'
@@ -369,7 +370,7 @@ BUILD = ('import os, sys\ndata = open(sys.argv[1], "rb").read()\nos.makedirs("ou
 
 
 class InPlaceOptInTest(CliTest):
-    """Follow-up F1: candidates go in the input's place only with --in-place; a command that never
+    """Candidates go in the input's place only with --in-place; a command that never
     sees the input is said, not shrunk to nothing."""
     def setUp(self):
         super().setUp()
@@ -390,7 +391,7 @@ class InPlaceOptInTest(CliTest):
         self.assertIn('job.py.whittle-backup', out)
         self.assertNotIn('target: ', out.split('copied alone')[-1])  # no search after
         self.assertEqual(snapshot(self.dir), before)  # nothing made, nothing changed
-        # item 5: the copy's line names what it printed that the original never did
+        # the copy's line names what it printed that the original never did
         self.assertIn('ValueError', out.split('copied alone')[1])
         self.assertIn('but it prints a line the original never did', out)
         self.assertIn('note: no helpers.py beside, using int', out)
@@ -459,7 +460,8 @@ class InPlaceOptInTest(CliTest):
         self.assertIn('an empty input fails the same way, so this failure does not depend on the '
                       'input', out)
 
-    # item 6 (lead's c11, JUnit): an empty answer "verified" only by what an earlier run built
+    # a build into out/ and a test scan of it (javac and JUnit): an empty answer must not be called
+    # verified only by what an earlier run built
     def test_an_empty_answer_that_fails_only_beside_what_runs_left_is_not_verified(self):
         self.write('build.py', BUILD)
         self.write('Calc.java', 'class Calc {\n  int f() { return 1; } // BUG\n}\n')
@@ -470,7 +472,7 @@ class InPlaceOptInTest(CliTest):
                       f'earlier runs left in the folder (out{os.sep})', out)
         self.assertNotIn('does not depend on the input', out)
 
-    # item 7 (lead's c34, `go test`): the answer saved under a name the tool never runs
+    # `go test` runs only *_test.go: the answer must not be saved under a name the tool never runs
     def test_a_test_file_s_answer_gets_a_name_its_tool_runs(self):
         self.write('gotest.py', GOTEST)
         self.write('store_test.go', STORE)

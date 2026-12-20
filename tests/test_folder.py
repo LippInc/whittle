@@ -224,7 +224,7 @@ class FolderTest(Project):
         self.assertEqual(read(path), mine, out)
         self.assertIn('settings.ini', out)  # named: changed since a run last wrote it, left
 
-    # the lead's rule (loc-fix): whittle never writes a file that was there before back; what the
+    # whittle never writes back a file that was there before (other than its input); what the
     # runs rewrote or made stays as they left it, as after the user's own runs, and is named
     def test_a_file_the_runs_rewrote_or_made_is_left_as_they_left_it_and_named(self):
         self.write('prog.py', PROG)
@@ -285,8 +285,9 @@ class FolderTest(Project):
         self.assertNotIn('beside it', out)
 
 
-class ReviewTest(Project):
-    """The fresh review of the location build (review-loc-r8-opus.md): one test per finding."""
+class UserFilesTest(Project):
+    """Your files while whittle runs where the input lives: your edits are kept, another whittle's
+    candidates are never written back, killed sessions are put back at the next start."""
 
     def lines(self, n, bug_at):
         return ''.join(f'row {i} of the data file{" BUG" if i == bug_at else ""}\n'
@@ -298,7 +299,7 @@ class ReviewTest(Project):
             time.sleep(0.05)
         self.assertTrue(done(), 'never happened')
 
-    # HIGH-1: a save while the first run goes was taken for the command's and written back over
+    # a save while the first run goes must not be taken for the command's and written back over
     def test_your_edit_saved_while_the_first_run_goes_is_kept(self):
         self.write('slow.py', SLOW)
         self.write('a.txt', self.lines(6, 3))
@@ -315,8 +316,8 @@ class ReviewTest(Project):
                          b'my notes v2 - important edit\n', out)
         self.assertIn('notes.txt changed while whittle ran', out)
 
-    # HIGH-2: another whittle's candidate, copied at this whittle's start, was written back over
-    # the original that other whittle had put back
+    # another whittle's candidate, seen at this whittle's start, must not be written back over the
+    # original that other whittle has put back
     def test_another_whittles_candidates_are_never_written_back(self):
         self.write('chk.py', CHK)
         self.write('slow.py', SLOW)
@@ -334,7 +335,7 @@ class ReviewTest(Project):
         self.assertEqual(read(os.path.join(self.dir, 'b.txt')), original, this + theirs)
         self.assertFalse(os.path.exists(backup))
 
-    # MED-1: in place mode, a save to the input was overwritten by the next candidate or the end
+    # in place mode, a save to the input must not be overwritten by the next candidate or the end
     def test_your_edit_to_the_input_while_candidates_run_in_its_place_is_kept(self):
         self.write('chk.py', CHK)
         self.write('marker', '')
@@ -369,8 +370,8 @@ class ReviewTest(Project):
                        'pid': dead.pid}, f)
         return path
 
-    # MED-2: one killed session whittle could not put back stopped every recovery, silently; the
-    # user's next whittle on that file read "another whittle is running"
+    # one killed session whittle cannot put back must not stop the others' recovery, and the
+    # user's next whittle on that file is told what holds it
     def test_a_killed_session_that_cannot_be_put_back_is_said_and_the_others_recovered(self):
         held_folder = os.path.join(self.dir, 'held')
         other_folder = os.path.join(self.dir, 'other')
@@ -396,7 +397,7 @@ class ReviewTest(Project):
         self.assertIn('could not be put back', out)
         self.assertEqual(read(held), b'my edit\n')  # never written over
 
-    # LOW-1: the lock on a dead session is held while its input is put back, so a second start
+    # the lock on a dead session is held while its input is put back, so a second start
     # cannot recover it too
     def test_a_dead_session_stays_locked_while_it_is_recovered(self):
         self.dead_session('a.json', self.dir, b'cand', b'ORIGINAL\n', [b'cand'])
@@ -419,14 +420,14 @@ class ReviewTest(Project):
         self.assertEqual(seen, ['locked'])
         self.assertEqual(read(os.path.join(self.dir, 'f.txt')), b'ORIGINAL\n')
 
-    # LOW-2: the sessions folder stayed, empty, after a start recovered the last session
+    # the sessions folder goes, once empty, after a start recovers the last session
     def test_the_sessions_folder_goes_with_the_last_session_a_start_recovers(self):
         self.dead_session('a.json', self.dir, b'cand', b'ORIGINAL\n', [b'cand'])
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')
         self.assertIn('back as it was', out)
         self.assertFalse(os.path.exists(self.sessions), out)
 
-    # LOW-3: whittle run again on a test file left its answers under several names a test
+    # whittle run again on a test file must not leave its answers under several names a test
     # runner collects
     def test_a_test_file_gets_one_answer_name_however_often_whittle_runs(self):
         self.write('runner.py', RUNNER)
@@ -443,7 +444,7 @@ class ReviewTest(Project):
             self.assertIn('verified: fails as the target', out)
             self.assertIn('named like a test file', out)
 
-    # LOW-5: diff in place printed GOOD's outcome from GOOD's own path, which its search never ran
+    # diff in place prints GOOD's outcome where its search runs it, not from GOOD's own path
     def test_diff_in_place_says_how_good_ends_where_its_search_runs_it(self):
         self.write('chk.py', CHK)
         self.write('marker', '')
@@ -475,7 +476,7 @@ FORMATTER = ('import sys\np = sys.argv[1]\ndata = open(p).read()\n'
 class SelfChangingTest(Project):
     """A command that deletes or rewrites the file it reads: every run of the original sees the
     original bytes, the input holds them again at the end, and an edit of yours is never lost."""
-    wait_until = ReviewTest.wait_until
+    wait_until = UserFilesTest.wait_until
 
     def lines(self, n, bug_at, blank=''):
         return ''.join(f'row {i}{blank}{" BUG" if i == bug_at else ""}\n' for i in range(n))

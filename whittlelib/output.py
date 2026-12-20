@@ -38,6 +38,14 @@ EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A
 EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
 RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
 GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
+# Go's crash: `panic: <message>` (` [recovered]`, and the panics raised while it ran on `\tpanic: ` lines under it) or
+# the runtime's `fatal error: <message>`, then a blank line and its goroutines, `goroutine 1 [running]:` first
+GO_PANIC = re.compile(r'^(?:panic|fatal error): \S', re.M)
+GOROUTINE = re.compile(r'^goroutine \d+ \[[^\]\n]*\]:[ \t]*$', re.M)
+# a frame under it: `main.parseRow({0x1524fed4770?, ...})` over `\t/src/main.go:23 +0xa5`
+GO_FRAME = re.compile(r'^(\S[^\n]*)\n\t([^\n]+?\.go):(\d+)(?: \+0x[0-9a-f]+)?[ \t]*$', re.M)
+# Go's own frames, above the program's: the runtime's (`panic({...})`, `runtime.gopanic`), the test runner's
+GO_RUNTIME = re.compile(r'^(?:panic\(|runtime\.|testing\.)|[/\\]src[/\\](?:runtime|testing)[/\\]')
 # a named thread or not, with its id or not, a drive or not
 RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at "
                             r"((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
@@ -640,8 +648,40 @@ def pytest_e_block(lines):
     return e_blocks[-1] if e_blocks else []
 
 
+def go_panic(text, inputs=None):
+    """Go's crash as a Failure: its `panic: ` (or `fatal error: `) message and the lines of it up to the blank one over
+    its goroutines (` [recovered]` and each `\\tpanic: ` raised while it ran), and the innermost frame of the first
+    goroutine that is the program's (not Go's runtime nor its test runner), with its place when that is not the input.
+    None when the output holds no such crash. Read by its frame line alone, `index out of range [12] with length 10`
+    and a nil dereference on one line were one failure (c36)."""
+    for head in GO_PANIC.finditer(text):
+        stack = GOROUTINE.search(text, head.start())
+        if not stack:
+            return None
+        said = []
+        for line in text[head.start():stack.start()].split('\n')[:8]:
+            if not line.strip():
+                break
+            said.append(line.strip())
+        frames = []
+        end = text.find('\n\n', stack.end())  # where the next goroutine begins
+        for frame in GO_FRAME.finditer(text, stack.end() + 1, len(text) if end < 0 else end):
+            func, path, number = frame.groups()
+            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):
+                continue
+            func = re.sub(r'\(.*\)$', '', func.strip())
+            frames = [f'{func} ({base_of(path)}:{number})' if inputs is not None and not inputs.is_input(path)
+                      else func]
+            break
+        return Failure(said, [], frames, sorted(set(FAILED_TEST.findall(text))), 'exception')
+    return None
+
+
 def single_failure(text, inputs=None):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    go = go_panic(text, inputs)
+    if go:
+        return go
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
     # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`

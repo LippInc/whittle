@@ -2809,6 +2809,16 @@ class Round6Test(unittest.TestCase):
         # a logger's error line is no status line: it stays in what is compared
         self.assertIn('disk full', signature(said.format(after='ERROR: disk full\n')))
 
+    def test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it(self):
+        # class 2 (Node): a message above a blank line, and under the blank line the program's own logger line before the
+        # frames. The logger's status line changes from run to run and is no part of the message; its error line is
+        stack = ('    at validate (C:\\app\\ledger.js:8:11)\n'
+                 '    at Module._compile (node:internal/modules/cjs/loader:1:1)\n')
+        said = 'Error: Invalid configuration\n\n{log}\n' + stack
+        for log in ('INFO: flushed 3 rows', 'INFO: flushed 9 rows now', '{"level":30,"msg":"flushed 3 rows"}'):
+            self.assertEqual(signature(said.format(log=log)), 'Error: Invalid configuration in validate', log)
+        self.assertIn('disk full', signature(said.format(log='ERROR: disk full')))
+
     def test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line(self):
         # class 2 (error_lines): with neither traceback nor diagnostic, the error line is the last one that looks like
         # an error. A logger's status line printed after it holds words like `failure` or `error`, and was taken for it

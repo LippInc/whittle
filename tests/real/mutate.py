@@ -10,7 +10,7 @@ USAGE = """usage: python3 tests/real/mutate.py [REPO [NAME ...]]
 
 Plants each known bug in a copy of REPO (default: the current folder, run from the repository root), runs the test that
 must catch it, and prints CAUGHT or MISSED for each, then how many were caught. NAME ... runs only the bugs of those
-names. MUTATE_DRY=1 only checks that each bug's text is found in the code once, and runs nothing. Exit 1 if any is missed."""
+names. MUTATE_DRY=1 only checks that each bug's text is found in the code once and that the planted code compiles, and runs nothing. Exit 1 if any is missed."""
 if sys.argv[1:2] in (['-h'], ['--help']):
     print(USAGE)
     sys.exit(0)
@@ -158,7 +158,7 @@ MUTANTS = [
     ('links walked in the work folder', '                    if linked(entry.path):\n                        links.append(relative + entry.name)', '                    if False:\n                        links.append(relative + entry.name)', 'test_a_run_that_swaps_a_file_and_a_folder'),  # re-pointed 2026-12-19 fix3
     ('a chained cause left out', "[f'(from {summary(c)})' for c in causes[-1:]]", "[]", 'test_a_chained_exception_names_its_cause'),
     ('colour codes kept', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", "    text = text.replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", 'test_colour_codes_are_not_part_of_it'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus  # re-pointed r8
-    ('CRLF preview printed as is', ".replace('\\r\\n', '\\n'))  # print writes", ")  # print writes", 'test_the_answer_on_screen_keeps_its_line_ends'),  # caught only on Windows
+    ('CRLF preview printed as is', ":02x}', text.replace('\\r\\n', '\\n'))", ":02x}', text)", 'test_the_answer_on_screen_keeps_its_line_ends'),  # re-pointed 12-20: printable() turns CRLF to LF now (L5)
     ('blank runs never cut to bytes', "unit.isalnum() or unit.isspace()", "unit.isalnum()", 'test_a_culprit_inside_a_long_run_of_blanks'),
     ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{runner.run_count} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
     # coverage gaps at e89b8f5 (98 %), tests by Gemini worker G, 2026-12-19 05:05 UTC: one per test
@@ -348,8 +348,8 @@ MUTANTS = [
     ("the JVM's prefix in the whole error (2)", '    rest = statement[0][first.end():] if first else statement[0]', '    rest = statement[0]', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed r8
     ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_a_set_of_names_printed_in_a_random_order_is_one_failure'),  # re-pointed r8
     # round 7 (merge/r8base): the code the other round-6 build had, ported; each mutant breaks one of its five behaviours
-    ('searches run a candidate twice (4g)', "hit = alike(target, ran((where(), digest), data))", "hit = alike(target, attempt(data).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: shrink
-    ('diff searches run a candidate twice (4g)', "lambda chosen: alike(target, outcome_of(chosen))", "lambda chosen: alike(target, attempt(chosen).outcome)", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: diff
+    ('searches run a candidate twice (4g)', "outcome = ran((where(), digest), data)", "outcome = attempt(data).outcome", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed 12-20: the outcome is kept for the slip count (L5)
+    ('diff searches run a candidate twice (4g)', "outcome = outcome_of(chosen)", "outcome = attempt(chosen).outcome", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed 12-20: the outcome is kept for the slip count (L5)
     ('diff rounds refine every edit again (r8)', '    by_hunk = [pieces for group in refined for pieces in group]', '    by_hunk = [refine(edit, good_lines.get(edit.slot)) for group in groups for edit in group]', 'test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran'),  # mutant worker's lead, fixed r8
     ('outcomes never remembered (4g)', "        outcome = self.seen.get(key)\n", "        outcome = None\n", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: Outcomes
     ('runs out of runs, file not saved (4b)', "    if checked.interrupted or checked.budget_exhausted:\n        saved.save(data)", "    if checked.interrupted:\n        saved.save(data)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),  # re-pointed r8
@@ -450,11 +450,19 @@ for name, old, new, test, *only in MUTANTS:
         continue
     path = where[0]
     module = os.path.relpath(path, os.path.join(work, 'r')).replace(os.sep, '/')
+    planted = texts[path].replace(old, new)
+    try:  # a mutant that does not compile fails every test that runs whittle, so its CAUGHT would prove nothing
+        compile(planted, path, 'exec')
+    except SyntaxError as error:
+        print(f'BROKEN! {name:32} in {module} (the planted code does not compile: {error.msg}, line {error.lineno})')
+        bad += 1
+        shutil.rmtree(work, True)
+        continue
     if DRY:
         print(f'FOUND   {name:32} in {module}')
         shutil.rmtree(work, True)
         continue
-    open(path, 'w', encoding='utf-8', newline='\n').write(texts[path].replace(old, new))
+    open(path, 'w', encoding='utf-8', newline='\n').write(planted)
     r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-k', test], cwd=os.path.join(work, 'r'), capture_output=True, text=True)
     ran = [l for l in r.stderr.splitlines() if l.startswith('Ran ')]
     caught = r.returncode and ran and ran[0] != 'Ran 0 tests'  # a filter that matched no test catches nothing

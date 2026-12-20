@@ -28,6 +28,9 @@ WIN_ROOT = "C:/Users/user/AppData/Local/Temp/wcapgen/win"  # as captured, scrubb
 WSL_TMP = "/tmp/wcap"  # as captured in WSL
 RUNNER_ROOT = "/home/runner/work/_temp/work"  # where the runner cases lived on GitHub's runner
 TMP = os.path.join(tempfile.gettempdir(), "whittle-ws")
+# node prints a stack frame's whole path, here a Windows one (C:\...\input.js): a whittle on Linux or macOS never sees
+# its input under such a path, so these captures are read on Windows only
+WINDOWS_PATHS = "captured on Windows: its stack frames name the input by a Windows path"
 
 
 def captured(tool, name):
@@ -152,6 +155,7 @@ class CapturedToolOutputTest(unittest.TestCase):
         self.assertNotEqual(a, self.signature("junit5", "b.txt", scope),
                             "another test's failed assertion is another failure")
 
+    @unittest.skipUnless(os.name == "nt", WINDOWS_PATHS)
     def test_node_real_output_thrown_error_is_named(self):
         # node v24.14.0, Windows
         scope = InputScope(WIN_ROOT + "/node", names=["input.js"])
@@ -162,6 +166,7 @@ class CapturedToolOutputTest(unittest.TestCase):
         self.assertNotEqual(a, self.signature("node", "b.txt", scope),
                             "another thrown message is another failure")
 
+    @unittest.skipUnless(os.name == "nt", WINDOWS_PATHS)
     def test_node_test_real_output_failed_assert_is_named(self):
         # node v24.14.0 --test, Windows
         scope = InputScope(WIN_ROOT + "/node-test", names=["input.test.js"])

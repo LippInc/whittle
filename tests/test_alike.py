@@ -165,14 +165,17 @@ class InputFolderTest(unittest.TestCase):
 
     def test_a_64_kb_run_of_slashes_is_read_in_bounded_time(self):
         # the work folder's name with any prefix (`_rel_re`) was tried inside a run of slashes too, and split it n^2 ways:
-        # 16,000 slashes took 6 s, a 64 KB line more than a minute
-        scope = InputScope(tempfile.gettempdir(), paths=[os.path.abspath('stats.py')], names=['stats.py'])
+        # 16,000 slashes took 6 s, a 64 KB line more than a minute. A work folder that starts with / (Linux, macOS:
+        # /tmp/...) did the same in its absolute form (12 s), and `file:` split the run between scheme and folder (2.6 s)
         n = 65536
-        for text in [' ' + '/' * n + ' x', ' ' + '\\' * n + ' x', ' ' + './' * (n // 2) + 'x', ' ' + '../' * (n // 3) + 'x',
-                     ' C:' + '/' * n + 'x', ' file:' + '/' * n + 'x', ' ' + '/' * n + scope.root_name + ' x']:
-            start = time.process_time()
-            scope.normalize(text)
-            self.assertLess(time.process_time() - start, 5, text[:12])
+        for temp in (tempfile.gettempdir(), '/tmp'):  # this machine's, and the POSIX form on any machine
+            scope = InputScope(temp, paths=[os.path.join(temp, 'proj', 'stats.py')], names=['stats.py'])
+            for text in [' ' + '/' * n + ' x', ' ' + '\\' * n + ' x', ' ' + './' * (n // 2) + 'x', ' ' + '../' * (n // 3) + 'x',
+                         ' C:' + '/' * n + 'x', ' file:' + '/' * n + 'x', ' ' + '/' * n + scope.root_name + ' x',
+                         ' ' + '..//' * (n // 4) + 'x', ' ' + '.' * n + '/x', ' ' + ('..' + '/' * 1000) * 60 + 'x']:
+                start = time.process_time()
+                scope.normalize(text)
+                self.assertLess(time.process_time() - start, 1, (temp, text[:12]))  # 0.05 s on a laptop: room for a slow runner
 
     def test_other_runners_test_names_read_the_input_by_its_name(self):
         here = os.path.join(os.getcwd(), 'tests', 'sum.test.ts')

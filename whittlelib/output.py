@@ -347,8 +347,11 @@ class InputScope:
             if not parts:
                 continue
             # a POSIX root may also be reached by climbing from the working folder (`../../../tmp/whittle-x/...`,
-            # how pytest names a test file outside its rootdir): the climb goes with the folder
-            lead = r'(?:(?:\.\.[/\\]+)*\.\.)?[/\\]+' if root.startswith(('/', '\\')) else ''
+            # how pytest names a test file outside its rootdir): the climb goes with the folder. Its slashes start only
+            # where a run of them begins: tried inside the run as well, 64 KB of slashes took 12 s on Linux, whose work
+            # folder starts with / (a later start can only fail where the run's start failed). A climb counts at most
+            # 33 levels, so one tried at every `..` of a long run of `../` stays linear too
+            lead = r'(?:(?:\.\.[/\\]+){0,32}\.\.)?(?<![/\\])[/\\]+' if root.startswith(('/', '\\')) else ''
             esc = lead + r'[/\\]+'.join(parts)
             # a URL's spelling too (`file:///C:/...`, `file:///tmp/...`): its scheme goes with the folder
             abs_pats.append(rf'(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
@@ -429,8 +432,10 @@ class InputScope:
             if parts:
                 lead = r'[/\\]+' if path.startswith(('/', '\\')) else ''
                 own.append(lead + r'[/\\]+'.join(parts))
+        # a URL's scheme takes its slashes only before a drive (`file:///C:/...`); before a POSIX folder they are the
+        # folder's (`file:///srv/...`): split between the two, `file:` and 64 KB of slashes took 2.6 s
         self._own_folder_re = re.compile(
-            rf'{start}(?:file:/*(?=[/\\]|[A-Za-z]:))?(?:{"|".join(own)})[/\\]+(?=(?:{names})(?![\w.-]))',
+            rf'{start}(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\])))?(?:{"|".join(own)})[/\\]+(?=(?:{names})(?![\w.-]))',
             flags) if own and names else None
         self._folder_re = re.compile(
             rf'{start}((?:file:)?(?:[A-Za-z]:)?(?:{FOLDER_PART})+)({names})(?![\w.-])', flags) if names else None

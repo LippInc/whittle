@@ -31,6 +31,7 @@ MUTANTS = [
     ('a run edit leaks (time ignored)', ' or stamp != stamps.get(path):', ' or False:', 'test_a_run_that_changes_its_tree'),  # re-pointed 2026-12-19 fix3
     ('big trees copied for every job', "if not single and runner.fewer_jobs(", "if False and runner.fewer_jobs(", 'test_a_large_tree_gets_fewer'),
     ('progress redrawn on every run', 'elif time.monotonic() - self.drawn_at < 1:', 'elif False:', 'test_a_terminal_gets_one_line'),
+    ('Ctrl-C line shown on every draw', '                self.hinted = True  # once: the line stays above the progress line', '                pass', 'test_a_long_search_says_once'),
     ('numbers not masked', "text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)", "text = NUMBER.sub(lambda m: m[0], text)", 'test_paths_numbers_addresses'),  # re-pointed 2026-12-19 r5-opus  # re-pointed 04:33 UTC 12-19 (batch E moved it)
     # hostile survey 2026-12-18 22:39 UTC (kickoff/checks/20261218-2239-hostile-survey.txt): one per fix
     ('NUL-ended dumps read as lines', "if text.endswith('\\0'):", "if False:", 'test_diff_environments_read_from_env_0'),
@@ -318,7 +319,7 @@ MUTANTS = [
     ("a logger's line starts the error (2)", '            statement = [l for l in lines[start:i] if not is_log_noise(l)]', '            statement = list(lines[start:i])', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     # was "a logger's lines between frames (2)" in the list as copied: the same job (a logger's line is no part of an error's text), where it is done now
     ("a logger's line under a Python message taken (2)", '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]', '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace()]', 'test_a_loggers_line_under_a_python_message_is_not_part_of_it'),  # re-pointed r8
-    ("a logger's line in the message above a blank line taken (2)", "                        statement = [l for l in lines[head:i] if not is_log_noise(l)]\n", "                        statement = list(lines[head:i])\n", 'test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it'),  # r8: a second place where the same rule is applied
+    ("a logger's line in the message above a blank line taken (2)", "                        statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]\n", "                        statement = [l for l in lines[head:i] if not code_frame(l)]\n", 'test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it'),  # r8: a second place where the same rule is applied; re-pointed after the Jest code-frame fix
     ("a logger's line is the error line (2)", '    quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling', '    quiet_telling = telling', 'test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line'),  # re-pointed r8
     ("a logger's line is the first error (2)", '                    or SUMMARY.search(plain) or is_log_noise(line) or PASS_LINE.match(line) \\\n', '                    or SUMMARY.search(plain) or PASS_LINE.match(line) \\\n', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     ('a JSON logger word level read as output (r8)', '    r\'"level"\\s*:\\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40)\\b)\', re.I', '    r\'"level"\\s*:\\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40))\\b\', re.I', 'test_a_json_loggers_word_level_and_pythons_dashed_format_are_status_lines'),  # mutant worker's lead, fixed r8
@@ -377,6 +378,9 @@ MUTANTS = [
     ('a code frame stops the message reader', "            framed = True\n            continue\n", "            framed = True\n            break\n", 'test_a_failed_tobe_keeps_its_values_past_the_code_frame'),
     ('an unnamed message above a code frame dropped', "        return top, False  # above a code frame", "        return nearest  # above a code frame", 'test_a_thrown_error_is_read_though_jest_prints_no_name'),
     ("Jest's diff head masks its numbers", "|[-+] (?:Expected|Received)\\s+[-+] \\d)')", ")')", 'test_a_toequal_diff_is_read_and_its_values_kept_in_the_final_check'),
+    # a work folder that starts with / exists only on Linux and macOS (InputScope makes /tmp absolute here: C:\\tmp)
+    ('a POSIX work folder tried inside a run of slashes', "\\.\\.)?(?<![/\\\\])[/\\\\]+' if root.startswith(", "\\.\\.)?[/\\\\]+' if root.startswith(", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
+    ('file: and a POSIX folder split the slashes', "(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\\\])))?(?:{", "(?:file:/*(?=[/\\\\]|[A-Za-z]:))?(?:{", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
     ('code frame lines kept in the message', "if not is_log_noise(l) and not code_frame(l)]", "if not is_log_noise(l)]", 'test_a_code_frame_never_becomes_part_of_the_message'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing

@@ -10,8 +10,9 @@ import threading
 
 from .text import cut
 from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
-from .output import (ASSERT_LINE, BANNER_DIAG, CMAKE_ERR, COLOUR, ERRORISH, ESBUILD_ERR, GUTTER, LINT_DIAG,
-                     NAMED, SOURCE_LINE, SUMMARY, TOOL_ERROR, WEBPACK_ERR, Failure, is_log_noise,
+from .scope import COLOUR
+from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, is_log_noise
+from .errors import (BANNER_DIAG, CMAKE_ERR, ESBUILD_ERR, LINT_DIAG, SUMMARY, TOOL_ERROR, WEBPACK_ERR,
                      single_failure)
 from .suites import test_failures
 
@@ -54,7 +55,7 @@ ENDS = re.compile(r'^[\s}\])]+|[\s,;{\[(]+$')
 # a number in punctuation, no word: a prefix alone (`==58==`)
 BARE = re.compile(r'[\W_]*\d[\W\d_]*')
 # a line of ^ and ~ that marks the text of the line above it
-# not output.CARET_LINE (which takes `-` too) nor MARKER (one run of marks): one for all three would change what is read
+# not errors.CARET_LINE (which takes `-` too) nor traces.MARKER (one run of marks): one for all three would change what is read
 MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')
 # a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's, javac's, Python's `x.py:3:
 # DeprecationWarning:`): a shrunk input warns of other things, as no failure

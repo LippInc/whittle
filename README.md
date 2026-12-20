@@ -142,7 +142,7 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
 
 1. **Trust the failure first** (`checking.py`). The failing case runs `--runs` times (default 3); passing or flaky cases stop here.
    Later runs time out at three times the slowest, plus a second.
-2. **Name the failure** (`output.py`, `suites.py`, `masking.py`, `fingerprint.py`). A fingerprint is how the run ended (exit code, signal or timeout) plus what survives input
+2. **Name the failure** (`scope.py`, `traces.py`, `errors.py`, `suites.py`, `masking.py`, `fingerprint.py`). A fingerprint is how the run ended (exit code, signal or timeout) plus what survives input
    changes: for test runners, every failing test and its failure; else the exception (any name; the languages in the table below), its message
    (all lines, 120 characters), cause and innermost frame (program lines kept; input lines masked); else a compiler's
    first error (coded or plain `error:`) and notes. Paths, numbers (not exit statuses), ids, quoted values (not keys,

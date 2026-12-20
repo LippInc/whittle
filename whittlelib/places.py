@@ -18,6 +18,7 @@ import threading
 import time
 
 from .files import delete, write_file
+from .scope import WORK_FOLDER
 from .text import plural
 
 
@@ -27,8 +28,8 @@ BACKUP = '.whittle-backup'  # FILE.whittle-backup: the original while candidates
 WATCHED = 20_000  # files a watch lists at the top of a folder
 KEPT = 256 * 1024  # files at the top of a watched folder up to this size are copied
 KEPT_FILES = 100  # and at most this many of them
-# a whittle work folder (tempfile.mkdtemp's 8 characters after the prefix)
-WORK = re.compile(r'[\\/]whittle-[a-z0-9_]{8}(?![a-z0-9_-])', re.I)
+# leading path separator required because names_work_folder() slices found.group(0)[1:] and listing() skips work dirs
+WORK = re.compile(rf'[\\/]{WORK_FOLDER}(?![a-z0-9_-])', re.I)
 LOCK_AT = 1 << 30  # the byte of a session file that is locked: past its text, which others can read
 # the bytecode Python writes for a module STEM: __pycache__/STEM.TAG.pyc, TAG being the cache tag
 # (cpython-313, pypy39), then pytest's -pytest-8.3.3 or an .opt-1

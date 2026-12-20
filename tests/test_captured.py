@@ -17,7 +17,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from whittlelib.output import InputScope  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
 from whittlelib.fingerprint import signature  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -92,7 +92,7 @@ class CapturedToolOutputTest(unittest.TestCase):
         # gcc 13.3.0 -fsanitize=address, Ubuntu 24.04 in WSL2
         # whittle once read only ASAN's first `==N==ERROR:` line, so the `WRITE of size N` / `READ of size N` line
         # under it was lost and a heap write overflow and a heap read overflow read as one failure; now the access
-        # and the program's innermost function are kept (sanitizer_report in output.py)
+        # and the program's innermost function are kept (sanitizer_report in traces.py)
         scope = InputScope(WSL_TMP + "/gcc-asan", names=["input.c"])
         a = self.signature("gcc-asan", "a.txt", scope)
         self.assertIn("AddressSanitizer: heap-buffer-overflow WRITE of size N in main", a)
@@ -190,7 +190,7 @@ class CapturedToolOutputTest(unittest.TestCase):
         # dotnet 9.0.311, Windows: an SDK-style project built offline
         # whittle once read MSBuild's project path in [...] into the diagnostic's message, and only a run-folder
         # prefix was stripped from paths: the same error read `[app.csproj]` when the project sat at the root but
-        # `[<path>` when it sat one folder deeper; now only the project's file name is kept (project_tail in output.py)
+        # `[<path>` when it sat one folder deeper; now only the project's file name is kept (project_tail in errors.py)
         # the capture's Windows paths are folded into the scope only on Windows; on Linux the tail alone is read
         # (no scope: the project's name is kept whatever folder the path names)
         scope = InputScope(WIN_ROOT + "/dotnet", names=["input.cs", "app.csproj"]) if os.name == "nt" else None

@@ -8,7 +8,7 @@ import sys
 
 from .text import noun, plural
 from .masking import Source
-from .output import InputScope
+from .scope import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .places import Original, Siblings, Watch, names_work_folder, same_length, shown

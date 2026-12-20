@@ -19,7 +19,8 @@ import uuid
 from typing import NamedTuple
 
 from .masking import Whole
-from .output import ERRORISH, work_folder_error
+from .scope import work_folder_error
+from .traces import ERRORISH
 from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
@@ -27,7 +28,7 @@ from .workspace import Workspace
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
 MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
-ERROR_WORD = re.compile(ERRORISH.pattern.encode(), re.I)  # output.ERRORISH in bytes: the middle is searched undecoded
+ERROR_WORD = re.compile(ERRORISH.pattern.encode(), re.I)  # traces.ERRORISH in bytes: the middle is searched undecoded
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')  # every control character but the tab and the line feed
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why

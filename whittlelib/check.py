@@ -1,7 +1,7 @@
 """check: run the command --runs times and show every way it ended."""
 import collections
 
-from .output import InputScope
+from .scope import InputScope
 
 
 def check(args, runner):

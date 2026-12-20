@@ -8,7 +8,8 @@ sections() reads those. The rest are laid out otherwise (a head of two lines, a 
 known by its indentation, one line per test, a list inside a section) and read on their own."""
 import re
 
-from .output import FRAME_LINE, PYTEST_E, SUMMARY
+from .traces import FRAME_LINE, PYTEST_E
+from .errors import SUMMARY
 
 
 TEST_DURATION = re.compile(

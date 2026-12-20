@@ -283,7 +283,9 @@ class InputScope:
             parts = [re.escape(p) for p in re.split(r'[\\/]+', root.rstrip('\\/')) if p]
             if not parts:
                 continue
-            lead = r'[/\\]+' if root.startswith(('/', '\\')) else ''
+            # a POSIX root may also be reached by climbing from the working folder (`../../../tmp/whittle-x/...`,
+            # how pytest names a test file outside its rootdir): the climb goes with the folder
+            lead = r'(?:(?:\.\.[/\\]+)*\.\.)?[/\\]+' if root.startswith(('/', '\\')) else ''
             esc = lead + r'[/\\]+'.join(parts)
             # a URL's spelling too (`file:///C:/...`, `file:///tmp/...`): its scheme goes with the folder
             abs_pats.append(rf'(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')

@@ -43,8 +43,10 @@ def diff(args, runner):
     number = {id(edit): n for n, edit in enumerate(edits)}
 
     def outcome_of(chosen):
+        """A candidate's outcome, remembered; GOOD itself (no change chosen) runs again each time: that is how a
+        GOOD that starts to fail during the search is caught."""
         key = tuple(number.get(id(edit), -1) for edit in chosen)
-        return attempt(chosen).outcome if -1 in key else ran(key, chosen)
+        return attempt(chosen).outcome if not key or -1 in key else ran(key, chosen)
 
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""

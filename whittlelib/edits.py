@@ -5,9 +5,10 @@ import itertools
 from typing import NamedTuple
 
 
-PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
-#                       all over (blank lines, `},`) out of its search for anchors, which matched every pair of them:
-#                       two 160,000-line JSON files took minutes, now 0.13 s, with the same two edits found
+# lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur all over (blank lines,
+# `},`) out of its search for anchors, which matched every pair of them: two 160,000-line JSON files took minutes, now
+# 0.13 s, with the same two edits found
+PRECISE_DIFF = 2_000
 
 
 class Slot(NamedTuple):

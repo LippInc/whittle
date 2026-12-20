@@ -9,8 +9,8 @@ from .search import search_cap
 
 # the fewest runs a search with every line in its check may take (see search_and_check)
 LINED_RUNS = 300
-# characters of output the searches keep (Ran outcomes), so that no search runs a candidate twice;
-# each outcome counts OUTCOME_SIZE more for itself
+# characters of output the searches keep (Ran outcomes), so that no search runs a candidate twice; each outcome counts
+# OUTCOME_SIZE more for itself
 SEEN_TEXT, OUTCOME_SIZE = 32_000_000, 200
 
 
@@ -102,9 +102,8 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
                     or not search_lined(runner, attempt, original, target, checked, what(answer)):
                 return checked
             set_aside = (what(answer), checked.how_it_differs())
-            # a search with every line in its check takes at most twice the first's runs
-            # (LINED_RUNS at least): where each run prints a line the original never did, it
-            # tries every candidate
+            # a search with every line in its check takes at most twice the first's runs (LINED_RUNS at least): where
+            # each run prints a line the original never did, it tries every candidate
             lined = True
             runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS)
             continue

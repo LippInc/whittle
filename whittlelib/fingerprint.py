@@ -16,31 +16,31 @@ from .output import (ASSERT_LINE, BANNER_DIAG, CMAKE_ERR, COLOUR, ERRORISH, ESBU
 from .suites import test_failures
 
 
-# a place: `x.rs:30`, `File "x.py", line 3`, C#'s `x.cs:line 25`, MSBuild's `x.cs(25,3):`; a
-# dotted name is read whole (`prog.whittled.rs` is the input's)
+# a place: `x.rs:30`, `File "x.py", line 3`, C#'s `x.cs:line 25`, MSBuild's `x.cs(25,3):`; a dotted name is read whole
+# (`prog.whittled.rs` is the input's)
 PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5})'
                    r'(?::(?:line )?|", line |\((?=\d+(?:,\d+)?\)\s*:))(\d+)')
-# a runner's progress (`.....E..F`, pytest's `..F [ 50%]`, or unittest's dotless `E` / `FF` alone
-# on a line): one mark per test run, so it shrinks with the tests
+# a runner's progress (`.....E..F`, pytest's `..F [ 50%]`, or unittest's dotless `E` / `FF` alone on a line): one mark
+# per test run, so it shrinks with the tests
 PROGRESS = re.compile(
     r'(?<!\S)(?:(?=[.EFsSxX]*\.)[.EFsSxX]+|[.EFsSxX]+(?=\s*\[\s*\d+%\])|^[EF]+$)(?!\S)'
 )
-# a stack frame in a test runner's own code, which changes with how many tests run (node --test's
-# `at Test.run (node:internal/test_runner/...)` is `at Test.start (...)` with one test left;
-# Python's `File ".../unittest/case.py", line 58, in testPartExecutor` is `line 634, in run`)
+# a stack frame in a test runner's own code, which changes with how many tests run (node --test's `at Test.run
+# (node:internal/test_runner/...)` is `at Test.start (...)` with one test left; Python's `File ".../unittest/case.py",
+# line 58, in testPartExecutor` is `line 634, in run`)
 RUNNER_FRAME = re.compile(r'\s*(?:at\s|File ")[^\n]*?(?:node:internal/test_runner/|node:async_hooks:'
                           r'|[\\/](?:_pytest|pluggy|jest-circus|jest-runner|vitest|mocha)[\\/]'
                           r'|[\\/]unittest[\\/](?:case|suite|main|runner|loader|async_case)\.py"'
                           r'|\borg\.junit\.|\borg\.testng\.)')
 PY_RUNNER_FRAME = re.compile(r'\s*File "')  # Python's: the lines indented under it are its source and marks
-# Passing-test lines (node --test, bun test, TAP, go test, pytest -v, dotnet test, cargo test):
-# a shrunk input that drops a second failing test may let it pass; a passing test is no new failure
+# Passing-test lines (node --test, bun test, TAP, go test, pytest -v, dotnet test, cargo test): a shrunk input that
+# drops a second failing test may let it pass; a passing test is no new failure
 PASS_LINE = re.compile(
     r'^\s*(?:[\u2714\u2713]\s|ok\s+\d+\s+-|---\s+PASS:|(?:PASSED|Passed)\s+\S'
     r'|PASS\s+\S+\.(?:[jt]sx?|mjs|cjs)\b|test\s+\S+\s+\.\.\.\s+ok\s*$|\(pass\)\s)'
 )
-# Compiler explain/help footers (rustc switches `an error ... E0308` -> `this error ... E0425`
-# when a second error is removed; the actual error lines themselves stay compared)
+# Compiler explain/help footers (rustc switches `an error ... E0308` -> `this error ... E0425` when a second error is
+# removed; the actual error lines themselves stay compared)
 EXPLAIN_FOOTER = re.compile(
     r'^\s*(?:Some errors have detailed explanations:'
     r'|For more information about (?:an|this) error, try\b)'
@@ -48,28 +48,28 @@ EXPLAIN_FOOTER = re.compile(
 WARN_SUMMARY = re.compile(r'^\s*\d+\s+warnings?\s*$', re.I)
 PYTEST_SRC = re.compile(r'^(?:    |>   )')
 PYTEST_LOCALS = re.compile(r'^[A-Za-z_]\w*\s*=\s*.+(?:,\s+[A-Za-z_]\w*\s*=|\s*$)')
-# what closes or opens around a line (node's lone `]`, its `,` after an item that is not the last,
-# its ` {` before an error's properties): an object's layout, not what it says
+# what closes or opens around a line (node's lone `]`, its `,` after an item that is not the last, its ` {` before an
+# error's properties): an object's layout, not what it says
 ENDS = re.compile(r'^[\s}\])]+|[\s,;{\[(]+$')
 # a number in punctuation, no word: a prefix alone (`==58==`)
 BARE = re.compile(r'[\W_]*\d[\W\d_]*')
 # a line of ^ and ~ that marks the text of the line above it
 # not output.CARET_LINE (which takes `-` too) nor MARKER (one run of marks): one for all three would change what is read
 MARKS = re.compile(r'[\s^~]*[\^~][\s^~]*')
-# a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's,
-# javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no
-# failure
+# a warning and the indented lines under it (rustc's `unused variable` with its notes, gcc's, javac's, Python's `x.py:3:
+# DeprecationWarning:`): a shrunk input warns of other things, as no failure
 WARNING = re.compile(r'(?:\S+:\d+(?::\d+)?:\s*)?(?:warning\b|\w*Warning:)', re.I)
-# gcc's lines that say where its next diagnostic is (`x.c: In function 'f':`, `At top level:`, `In file
-# included from x.h:2,` and its `from x.c:1:`): above a warning they belong to it (tester D t22: an
-# answer's `In function` header over a warning was a new line, and the search ran out of time)
+# gcc's lines that say where its next diagnostic is (`x.c: In function 'f':`, `At top level:`, `In file included from
+# x.h:2,` and its `from x.c:1:`): above a warning they belong to it (a shrunk C file that failed to link warned under
+# `link.c: In function 'f':`, that header read as a line the original never printed, and every such answer was searched
+# again until the time ran out)
 GCC_CONTEXT = re.compile(r'(?:\S[^:\n]*: )?(?:In (?:static |member )?(?:function|constructor|destructor|lambda function)\b'
                          r'|In instantiation of\b|At (?:top|global) level:|In file included from\b)|\s+from \S+[:,]\s*$')
 # a word's plural -s: `1 error` and `3 errors` are one line
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
-# a line that may begin an error (valgrind's `Invalid read of size 4`, ghc's `Variable not in
-# scope`), for the first error an answer must keep; so may one that names a place in the input
-# (INPUT_PLACE: perl's `Global symbol "$total" requires explicit package name ... at x.pl line 21.`)
+# a line that may begin an error (valgrind's `Invalid read of size 4`, ghc's `Variable not in scope`), for the first
+# error an answer must keep; so may one that names a place in the input (INPUT_PLACE: perl's `Global symbol "$total"
+# requires explicit package name ... at x.pl line 21.`)
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow'
                          r'|segmentation|undefined|not in scope|denied|no such', re.I)
 INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')
@@ -98,8 +98,8 @@ class Lines:
     def __init__(self, texts, source, inputs):
         self.source, self.inputs = source, inputs
         names = {name for name in getattr(inputs, 'names', ()) if name}
-        # a name without its extension too, but not a folder's (`Orders.whittled\Orders.java`):
-        # pylint's `Module billing_lint.whittled` (tester B t17)
+        # a name without its extension too (pylint names the module, `Module billing_lint.whittled`), but not a
+        # folder's (`Orders.whittled\Orders.java`)
         stems = {name.rpartition('.')[0] for name in names} - names - {''}
         self.names = names and re.compile('|'.join(
             rf'(?<![\w.-]){re.escape(name)}(?![\w.-]' + ('' if name in names else r'|[\\/]') + ')'
@@ -277,11 +277,11 @@ def token_bag(key):
 
 def volatile_pattern(strings, allow_str=True):
     """Compare distinct failure strings from runs of the same original input. Returns:
-    - `('unordered', None, None)` when all strings agree once flat `{...}` set/dict literals are sorted
-      (class 5e: Python set / Go map printed in random order);
-    - `('pattern', loose_re, exact_re)` when all strings share the same framing (exit/exception
-      plus at least 2 fixed message words) and differ in at most 2 volatile token positions (class
-      5a: random request token in a fixed message, never bare `KeyError: '<random>'`);
+    - `('unordered', None, None)` when all strings agree once flat `{...}` set/dict literals are sorted (a Python set
+      or a Go map, printed in an order that changes from run to run);
+    - `('pattern', loose_re, exact_re)` when all strings share the same framing (exit/exception plus at least 2 fixed
+      message words) and differ in at most 2 volatile token positions (a random request token in a fixed message,
+      `ValueError: bad payload at tok_3fa9c1e2z`; never a bare `KeyError: '<random>'`);
     - `None` otherwise."""
     if len(strings) < 2:
         return None

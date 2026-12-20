@@ -265,7 +265,7 @@ def build_cases():
         write_file(d, 'empty.txt', b'')
         return ['shrink', 'empty.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('empty_shrink_passes', 'empty', s_empty_shrink_passes,
-                           expect(code=1, contains='passes in all')))
+                           expect(code=3, contains='passes in all')))
 
     def s_empty_good_nonempty_bad(d):
         write_file(d, 'good.txt', b'')
@@ -280,7 +280,7 @@ def build_cases():
         s = write_file(d, 'always_fail.py', 'raise RuntimeError("fails on empty dir")\n')
         return ['diff', 'good', 'bad', '--', PY, s]
     cases.append(make_case('empty_two_folders', 'empty', s_empty_two_folders,
-                           expect(code=1, contains='GOOD fails the same way too')))
+                           expect(code=3, contains='GOOD fails the same way too')))
 
     def s_empty_good_folder_nonempty_bad(d):
         os.makedirs(os.path.join(d, 'good'))
@@ -301,7 +301,7 @@ def build_cases():
                        'import os\nif os.environ.get("BAD_FLAG") == "yes":\n    raise ValueError("bad flag")\n')
         return ['diff', 'good.env', 'bad.env', '--env', '--', PY, s]
     cases.append(make_case('empty_env_dump', 'empty', s_empty_env_dump,
-                           expect(code=1, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))  # refused: no KEY=VALUE
+                           expect(code=4, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))  # refused: no KEY=VALUE
 
     def s_empty_both_env_dumps(d):
         write_file(d, 'good.env', b'')
@@ -309,7 +309,7 @@ def build_cases():
         s = write_file(d, 'chk.py', 'raise ValueError("always fails")\n')
         return ['diff', 'good.env', 'bad.env', '--env', '--', PY, s]
     cases.append(make_case('empty_both_env_dumps', 'empty', s_empty_both_env_dumps,
-                           expect(code=1, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))
+                           expect(code=4, contains='good.env holds no KEY=VALUE lines, so it is no environment dump')))
 
     def s_empty_only_newlines(d):
         write_file(d, 'nl.txt', b'\n' * 40)
@@ -576,28 +576,28 @@ def build_cases():
                        'if n % 2 == 0:\n    raise RuntimeError("flaky half")\n')
         return ['shrink', 'in.txt', '-j', '1', '--', PY, s, os.path.join(d, 'cnt.txt'), '{}']
     cases.append(make_case('ambiguous_flaky_50pct', 'ambiguous', s_ambiguous_flaky_50pct,
-                           expect(code=1, contains='more than one way')))
+                           expect(code=3, contains='more than one way')))
 
     def s_ambiguous_good_also_fails(d):
         write_file(d, 'good.txt', b'BOOM\nalpha\n')
         write_file(d, 'bad.txt', b'BOOM\nbeta\n')
         return ['diff', 'good.txt', 'bad.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('ambiguous_good_also_fails', 'ambiguous', s_ambiguous_good_also_fails,
-                           expect(code=1, contains='GOOD fails the same way too')))
+                           expect(code=3, contains='GOOD fails the same way too')))
 
     def s_ambiguous_bad_passes(d):
         write_file(d, 'good.txt', b'BOOM\n')
         write_file(d, 'bad.txt', b'clean\n')
         return ['diff', 'good.txt', 'bad.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('ambiguous_bad_passes', 'ambiguous', s_ambiguous_bad_passes,
-                           expect(code=1, contains='passes in all')))
+                           expect(code=3, contains='passes in all')))
 
     def s_ambiguous_both_pass(d):
         write_file(d, 'good.txt', b'ok1\n')
         write_file(d, 'bad.txt', b'ok2\n')
         return ['diff', 'good.txt', 'bad.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('ambiguous_both_pass', 'ambiguous', s_ambiguous_both_pass,
-                           expect(code=1, contains='passes in all')))
+                           expect(code=3, contains='passes in all')))
 
     def s_ambiguous_changing_msg(d):
         write_file(d, 'in.txt', _lines_with_boom(20, 9))
@@ -659,7 +659,7 @@ def build_cases():
                        'raise ValueError(f"bad token word_{chr(65 + (n % 26))}")\n')
         return ['shrink', 'in.txt', '-j', '1', '--', PY, s, os.path.join(d, 'cnt.txt'), '{}']
     cases.append(make_case('ambiguous_unmasked_word', 'ambiguous', s_ambiguous_unmasked_word,
-                           expect(code=1, contains='more than one way')))
+                           expect(code=3, contains='more than one way')))
 
     # =========================================================================
     # 5. OPTIONS
@@ -704,7 +704,7 @@ def build_cases():
         write_file(d, 'in.txt', _lines_with_boom(10, 4))
         return ['shrink', 'in.txt', '--match', '[', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('opt_match_bad_regex', 'options', s_opt_match_bad_regex,
-                           expect(code=(1, 2))))
+                           expect(code=2)))
 
     def s_opt_match_empty(d):
         return ['check', '--runs', '2', '--match', '', '--', PY, '-c', 'print("hello")']
@@ -719,7 +719,7 @@ def build_cases():
         return ['shrink', 'in.txt', '--match', 'THIS_WILL_NEVER_MATCH_999', '--',
                 PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('opt_match_never', 'options', s_opt_match_never,
-                           expect(code=1, contains='was not found in the output')))
+                           expect(code=3, contains='was not found in the output')))
 
     def s_opt_any_failure_and_match(d):
         write_file(d, 'in.txt', _lines_with_boom(10, 4))
@@ -769,7 +769,7 @@ def build_cases():
     # =========================================================================
     cases.append(make_case('cmd_not_found', 'command',
                            lambda d: ['check', '--', 'nonexistent-whittle-prog-99999'],
-                           expect(code=1, contains='nonexistent-whittle-prog-99999')))
+                           expect(code=4, contains='nonexistent-whittle-prog-99999')))
 
     def s_cmd_hangs(d):
         write_file(d, 'hang.txt', _lines_with_boom(10, 5, boom=b'loop\n'))
@@ -863,13 +863,13 @@ def build_cases():
     # =========================================================================
     cases.append(make_case('path_missing', 'paths',
                            lambda d: ['shrink', 'does_not_exist.txt', '--', PY, '-c', 'pass'],
-                           expect(code=1, contains='does_not_exist.txt')))
+                           expect(code=4, contains='does_not_exist.txt')))
 
     def s_path_dir_to_shrink(d):
         os.makedirs(os.path.join(d, 'adir'))
         return ['shrink', 'adir', '--', PY, '-c', 'pass']
     cases.append(make_case('path_dir_to_shrink', 'paths', s_path_dir_to_shrink,
-                           expect(code=1)))
+                           expect(code=4)))
 
     def s_path_spaces_unicode(d):
         fname = 'my café тест 日本.txt'
@@ -885,7 +885,7 @@ def build_cases():
         os.chmod(ro, 0o555)
         return ['shrink', 'ro/in.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('path_readonly_out_dir', 'paths', s_path_readonly_out_dir,
-                           expect(code=1), posix_only=True))
+                           expect(code=4), posix_only=True))
 
     def s_path_git_bad_rev(d):
         git = lambda *a: subprocess.run(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@x.invalid', *a],
@@ -896,11 +896,11 @@ def build_cases():
         git('commit', '-q', '-m', 'init')
         return ['diff', 'HEAD', 'no-such-git-rev-999', '--', PY, '-c', 'pass']
     cases.append(make_case('path_git_bad_rev', 'paths', s_path_git_bad_rev,
-                           expect(code=1, contains='not a file, a directory or a git revision'), needs_git=True))
+                           expect(code=4, contains='not a file, a directory or a git revision'), needs_git=True))
 
     cases.append(make_case('path_git_outside_repo', 'paths',
                            lambda d: ['diff', 'HEAD~1', 'HEAD', '--', PY, '-c', 'pass'],
-                           expect(code=1, contains='not a file, a directory or a git revision'),
+                           expect(code=4, contains='not a file, a directory or a git revision'),
                            needs_git=True,
                            extra_env={'GIT_CEILING_DIRECTORIES': os.path.dirname(tempfile.gettempdir())}))
 
@@ -908,13 +908,13 @@ def build_cases():
         write_file(d, 'same.txt', b'a\nBOOM\nb\n')
         return ['diff', 'same.txt', 'same.txt', '--', PY, fixture('contains.py'), '{}', 'BOOM']
     cases.append(make_case('path_same_good_bad', 'paths', s_path_same_good_bad,
-                           expect(code=1, contains='GOOD fails the same way too')))
+                           expect(code=3, contains='GOOD fails the same way too')))
 
     def s_path_same_good_bad_dir(d):
         write_file(d, 'samedir/a.txt', b'BOOM\n')
         return ['diff', 'samedir', 'samedir', '--', PY, fixture('contains.py'), 'a.txt', 'BOOM']
     cases.append(make_case('path_same_good_bad_dir', 'paths', s_path_same_good_bad_dir,
-                           expect(code=1, contains='GOOD fails the same way too')))
+                           expect(code=3, contains='GOOD fails the same way too')))
 
     def s_path_diff_file_and_dir(d):
         write_file(d, 'good.txt', b'ok\n')
@@ -933,7 +933,7 @@ def build_cases():
     def s_path_git_dash_rev(d):
         return ['diff', '--output=evil.tar', 'HEAD', '--', PY, '-c', 'pass']
     cases.append(make_case('path_git_dash_rev', 'paths', s_path_git_dash_rev,
-                           expect(code=(1, 2))))
+                           expect(code=2)))
 
     def s_path_dotfile_shrink(d):
         write_file(d, '.myconfig', _lines_with_boom(15, 7))
@@ -952,17 +952,17 @@ def build_cases():
         return ['shrink', 'long.txt', '--runs', '1', '-j', '1', '--', PY, s, '{}']
 
     def check_sigint(rc, out, folder):
-        whittled = os.path.join(folder, 'long.whittled.txt')
+        whittled = os.path.join(folder, 'long.unverified.txt')  # Ctrl-C: not verified, and so named
         orig = os.path.join(folder, 'long.txt')
         if rc != 130:  # a run that ended before the Ctrl-C tests nothing about Ctrl-C
             return f'exit {rc}, not 130: the Ctrl-C did not land during the search'
         if not os.path.exists(whittled):
-            return 'no .whittled file saved after SIGINT'
+            return 'no .unverified file saved after SIGINT'
         data = read_bytes(whittled)
         if b'BOOM' not in data:
-            return '.whittled file lost BOOM after SIGINT'
+            return '.unverified file lost BOOM after SIGINT'
         if len(data) >= os.path.getsize(orig):
-            return f'.whittled file did not shrink before SIGINT ({len(data)}B vs {os.path.getsize(orig)}B)'
+            return f'.unverified file did not shrink before SIGINT ({len(data)}B vs {os.path.getsize(orig)}B)'
         return None
     cases.append(make_case('interrupt_sigint_shrink', 'interrupt', s_interrupt_sigint_shrink,
                            expect(custom=check_sigint), posix_only=True, sigint_after=1.0,

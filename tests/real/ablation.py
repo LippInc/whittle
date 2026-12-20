@@ -8,7 +8,7 @@ where whittlelib uses it before calling main(), so the code under test is the sh
   as shipped        whittle as it is
   no blocks         no indentation-block rounds: lines and tokens only (shrink), changes and lines only (diff)
   no comma tidy     a comma left before a closing bracket stays, so removing the last item of a list fails
-  type only         the fingerprint keeps the exception type but not its message
+  type only         a failure keeps its exception's type but not its message, in the signature and the whole error
   --any-failure     every non-zero exit counts as the same failure (what plain delta debugging does)
   -j 1              one run at a time: the answer must be identical, only the time changes
 
@@ -28,15 +28,21 @@ FIXTURES = ROOT / 'tests' / 'fixtures'
 PATCHES = {  # variant -> Python run in the child before whittle.main
     'as shipped': '',
     'no blocks': 'whittlelib.shrink.nested = whittlelib.diff.nested = lambda units, line=None: []',
-    'no comma tidy': "whittlelib.shrink.DANGLING = re.compile(rb'(?!)')",
-    'type only': "whittlelib.output.SAID = re.compile(r'(?!)')",
+    # replaces shrink.DANGLING, which finds the commas a removal leaves behind; the new pattern finds none, and keeps
+    # the one group that the code's `DANGLING.sub(rb'\1', ...)` reads (a pattern without it made every run crash)
+    'no comma tidy': "whittlelib.shrink.DANGLING = re.compile(rb'(?!)(\\s*)')",
+    # replaces fingerprint.single_failure, which reads every failure (a whole run's or one test's), by one that keeps only
+    # each exception's name: what the signature and the strict fingerprint then compare is the type without its message
+    'type only': "fp = whittlelib.fingerprint; read = fp.single_failure; kind = lambda s: fp.named(s)[0] or s[0]; "
+                 "fp.single_failure = lambda *a: (lambda f: f._replace(said=[kind(f.said)], "
+                 "causes=[[kind(c)] for c in f.causes if c]) if f.form == 'exception' and f.said else f)(read(*a))",
 }
 CULPRIT = 'c95e8a759fda80e97097d4776cfca2bfab9f9c77'  # git bisect's answer in run_15412: 'approx: improve typing'
 
 
 def whittle(variant, argv, cwd=ROOT, python=sys.executable):
     """Run whittle once with one decision undone; return (summary, target, seconds)."""
-    code = (f'import re, sys; sys.path.insert(0, {str(ROOT)!r}); import whittle, whittlelib.shrink, whittlelib.diff, whittlelib.output; {PATCHES.get(variant, "")}\n'
+    code = (f'import re, sys; sys.path.insert(0, {str(ROOT)!r}); import whittle, whittlelib.shrink, whittlelib.diff, whittlelib.fingerprint; {PATCHES.get(variant, "")}\n'
             f'sys.exit(whittle.main({argv!r}))')
     start = time.monotonic()
     done = subprocess.run([python, '-c', code], cwd=cwd, capture_output=True, text=True, errors='replace')
@@ -54,6 +60,7 @@ def row(target, variant, result):
 
 def main():
     py = sys.executable
+    print(f"{'target':<9} {'variant':<14} {'kept, in how many runs':<26} {'time':>8}   the failure it ended on", flush=True)
     prices = [str(FIXTURES / 'prices.json'), '--', py, str(FIXTURES / 'price.py'), '{}']
     for variant in ('as shipped', 'no blocks', 'no comma tidy', 'type only'):
         row('prices', variant, whittle(variant, ['shrink'] + prices))

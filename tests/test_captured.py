@@ -186,7 +186,9 @@ class CapturedToolOutputTest(unittest.TestCase):
         # whittle once read MSBuild's project path in [...] into the diagnostic's message, and only a run-folder
         # prefix was stripped from paths: the same error read `[app.csproj]` when the project sat at the root but
         # `[<path>` when it sat one folder deeper; now only the project's file name is kept (project_tail in output.py)
-        scope = InputScope(WIN_ROOT + "/dotnet", names=["input.cs", "app.csproj"])
+        # the capture's Windows paths are folded into the scope only on Windows; on Linux the tail alone is read
+        # (no scope: the project's name is kept whatever folder the path names)
+        scope = InputScope(WIN_ROOT + "/dotnet", names=["input.cs", "app.csproj"]) if os.name == "nt" else None
         a = self.signature("dotnet", "a.txt", scope)
         self.assertIn("error CS0103: The name 'totals' does not exist in the current context", a)
         self.assertEqual(a, self.signature("dotnet", "a2.txt", scope),

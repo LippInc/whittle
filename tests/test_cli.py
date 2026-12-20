@@ -131,15 +131,19 @@ class ShrinkTest(CliTest):
     def test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too(self):
         # held-out attack: keys of letters and _ only stayed in the fingerprint, so 'tax-rate' drifted to
         # 'unit-price' (and rate2 to price2, tax.rate to unit.price), with "verified"
-        for price, rate in (('unit-price', 'tax-rate'), ('price2', 'rate2'), ('unit.price', 'tax.rate')):
+        cases = (('unit-price', 'tax-rate'), ('price2', 'rate2'), ('unit.price', 'tax.rate'))
+
+        def shrink(number, price, rate):  # one folder of its own each, so the three searches run side by side
             items = [{'sku': f'A{i}', price: i + 0.5, rate: 0.2} for i in range(12)]
             del items[7][rate]
-            path = self.write('inv.json', json.dumps({'items': items}, indent=2))
-            script = self.write('inv.py', f'import json, sys\nfor item in json.load(open(sys.argv[1]))["items"]:\n'
-                                          f'    total = item["{price}"] * (1 + item["{rate}"])\n')
-            code, out = whittle('shrink', path, '--', PY, script, '{}')
+            path = self.write(f'{number}/inv.json', json.dumps({'items': items}, indent=2))
+            script = self.write(f'{number}/inv.py', f'import json, sys\nfor item in json.load(open(sys.argv[1]))["items"]:\n'
+                                                    f'    total = item["{price}"] * (1 + item["{rate}"])\n')
+            return script, whittle('shrink', path, '--', PY, script, '{}')
+        ran = together(*[lambda n=n, case=case: shrink(n, *case) for n, case in enumerate(cases)])
+        for n, ((_, rate), (script, (code, out))) in enumerate(zip(cases, ran)):
             self.assertEqual(code, 0, out)
-            done = subprocess.run([PY, script, os.path.join(self.dir, 'inv.whittled.json')], capture_output=True)
+            done = subprocess.run([PY, script, os.path.join(self.dir, str(n), 'inv.whittled.json')], capture_output=True)
             self.assertIn(f"KeyError: '{rate}'", done.stderr.decode(), out)  # the answer still lacks the rate
 
     def test_keys_differing_only_in_digits_are_different_failures(self):

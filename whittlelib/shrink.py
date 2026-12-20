@@ -11,7 +11,8 @@ from .masking import Source
 from .scope import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import Original, Siblings, Watch, names_work_folder, same_length, shown
+from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
+                     test_end, told, tool_caches)
 from .runner import decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
@@ -51,6 +52,8 @@ CLAUSE_SPLIT = re.compile(
     rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|'
     rb'[ \t]*(?:&&|\|\||[+*,-])[ \t]*[^;{}\r\n+*,&|]*'
 )
+# what pytest and unittest collect, `go test` runs, jest and vitest find
+TEST_FILE = re.compile(r'test_.*\.py|.*_test\.(?:py|go)|.*\.(?:test|spec)\.[cm]?[jt]sx?', re.I)
 
 
 def strip_dangling_outside_strings(data):
@@ -136,13 +139,15 @@ def shrink(args, runner):
     string_commas = not keep_commas and bool(DANGLING.search(original))
     saved = AnswerFile(path)
     place = Original(path)
+    place.whole = original  # at the end FILE holds these bytes again, or whittle says where they are
+    info = os.stat(path)
+    mode, place.times = info.st_mode, (info.st_atime_ns, info.st_mtime_ns)
     siblings = Siblings(path)
     beside = []  # set once the candidates run as siblings of the original
+    placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
     if os.path.lexists(place.backup):
-        raise SystemExit(f'whittle: {place.backup} is there: another whittle is running candidates '
-                         f'in place of {path}, or a file of that name is in the way; wait for it '
-                         'to end, or move it')
-    watch = watched(runner, path, original, place, saved, siblings)
+        raise SystemExit(in_the_way(path, place.backup))
+    watch = watched(runner, path, place, saved, siblings)
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
@@ -281,29 +286,51 @@ def shrink(args, runner):
         under it instead; one that fails by its signature but not on every run of the saved file is
         run once more as a candidate (when the search did not compare whole errors: not
         `strict`)."""
-        if not saved.save(data):
+        if not saved.save(data) or (place.taken and not placeholder):
+            # with no `{}` the program reads FILE by its name: the answer is checked there
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
+        def all_in_full(outcomes):  # every run fails as the target, its whole error too
+            return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes)
+
+        def fits(outcomes):  # and prints no line the original never did
+            return all_in_full(outcomes) and (
+                target.lines is None
+                or not target.lines.new([outcome.text or '' for outcome in outcomes]))
         ended = saved.run(runner, here, data)
         # each run past the check's own must fit under --max-runs too
-        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
-                or not has_room(runner, 1):
+        if fits(ended) or not has_room(runner, 1):
             return ended, True
         probe = attempt(data).outcome
-        if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
+        # only the `.whittled.` name broke it: its runs fail otherwise, or print a new line that a
+        # candidate under a name as long as the original's did not
+        if not saved.kept_name and all_in_full([probe]) \
+                and (not all_in_full(ended) or fits([probe])):
             if not has_room(runner, args.runs):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
-            # then one as long as the original's (a runner cuts long report lines to fit)
+            # then one as long as the original's (a runner cuts long report lines to fit: a
+            # longer name may cut a line elsewhere, a new line); also for any test file, whose
+            # runner imports it by its name (`test_x.py`) or reads only names with its ending
+            # (`go test`: *_test.go, jest: *.test.js), when its candidates ran as copies
+            test_file = test_end(os.path.splitext(name)[0]) or TEST_FILE.fullmatch(name)
             for as_long in (False, True):
-                if beside and saved.move_to_sibling_name(data, as_long):
+                if (beside or test_file) and saved.move_to_sibling_name(data, as_long):
                     ended = saved.run(runner, here, data)
-                    if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
-                            or not has_room(runner, args.runs):
-                        return ended, True
-            if not saved.move_to_original_name(data):
-                return ended, True
-            runner.inputs.add_path(saved.path)
-            return saved.run(runner, here, data), True
+                    # a new line the candidate printed too, under a name as long as the
+                    # original's, is not the name's doing: a longer name would not help
+                    if fits(ended) or not has_room(runner, args.runs) \
+                            or all_in_full(ended) and not fits([probe]):
+                        break
+            else:
+                if not all_in_full(ended) and saved.move_to_original_name(data):
+                    runner.inputs.add_path(saved.path)
+                    ended = saved.run(runner, here, data)
+            # run as the search ran it, it fails as the target: if saved it does not, its name may
+            # be why (a tool that runs only files named as it expects)
+            saved.misnamed = sum(same_in_full(target, outcome) for outcome in ended) < args.runs
+            return ended, True
+        if all_in_full(ended):  # a new line under any name: the verdict says so, or searches again
+            return ended, True
         if not strict and same(target, probe) \
                 and not all(same(target, outcome) for outcome in ended) \
                 and has_room(runner, args.runs - 1):
@@ -316,12 +343,33 @@ def shrink(args, runner):
     if uses_stdin(runner):
         print("no `{}` in the command, so whittle sends the input on stdin")
     first = [runner.run(path)]  # the original where it is: the target is what the command does
-    wrote = watch.first_run()
+    wrote = watch.first_run(tool_caches(runner.cmd))
     if wrote:
         runner.fewer_jobs(1)
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
               f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
               'what the runs before it left, as yours do')
+    try:
+        if place.first_ran(original, mode):
+            runner.fewer_jobs(1)
+            print(f'the command changes {name} itself when it runs, so whittle gives each run of the '
+                  f'original its original bytes (kept in {shown(place.backup)} until whittle puts '
+                  'them back at the end)')
+            plain_run = runner.run
+
+            def guarded_run(*given, **named):
+                # every run, not only the original's: one that writes the input by its name (no
+                # `{}`, or beside the copy it is given) changes it as the original's runs do
+                place.before_run()
+                try:
+                    return plain_run(*given, **named)
+                finally:
+                    place.after_run()
+            runner.run = guarded_run
+    except OSError as error:
+        raise SystemExit(f'whittle: the command changed {path} when it ran, and whittle cannot keep '
+                         f'its original bytes beside it to give each run the same input '
+                         f'({error.strerror or error}: {error.filename})')
 
     def original_here(_):
         with contextlib.suppress(IndexError):
@@ -337,7 +385,9 @@ def shrink(args, runner):
                          'caused it, not the input (another whittle running at the same time, '
                          'whose folder the command walked into); run whittle again once it has '
                          'ended')
-    if not runs_as_here(runner, target, in_copy(original).outcome,
+    # a command with no `{}` that reads FILE by its name never sees a candidate: the check of the
+    # answer on disk at the end says so (reads_original)
+    if not runs_as_here(runner, target, lambda: in_copy(original).outcome,
                         lambda: beside_it(original).outcome, name, place, siblings):
         beside.append(True)
     saved.look_before_writing()
@@ -349,7 +399,7 @@ def shrink(args, runner):
             and (not data or uses_stdin(runner)) and has_room(runner, 1)):
         run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
         checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
-            reads_original(run_answer, place, data, target, runner)
+            reads_original(place.probing(run_answer), place, data, target, runner)
         )
     for line in [place.put_back()] + siblings.remove():
         if line:
@@ -360,12 +410,17 @@ def shrink(args, runner):
     # hold what the size line names
     if checked.interrupted or checked.budget_exhausted:
         saved.save(data)
+    # an empty answer of a command that writes its folder may fail only beside what its runs left
+    left = watch.changes() if not data and checked.verified and watch.writes else []
+    if left:
+        left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
+        checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
     print(f'{plural(len(original), "byte")} -> {plural(len(data), "byte")} '
           f'({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner)}')
+          f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner, saved)}')
     if runner.slipped:
         print(runner.slip_line())
-    if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
+    if not data and checked.verified and not left:  # an answer of nothing reads like a bug otherwise
         print('an empty input fails the same way, so this failure does not depend on the input'
               + hint(runner, target, disk_checked=checked.disk_checked or in_place))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
@@ -375,7 +430,7 @@ def shrink(args, runner):
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
-    return 0 if checked.verified and not saved.error else 1
+    return 0 if checked.verified and not saved.error and not place.changed and not left else 1
 
 
 def reads_original(run_answer, place, data, target, runner):
@@ -418,7 +473,10 @@ def reads_original(run_answer, place, data, target, runner):
         return False, None, None, f'could not write {name}: {error.strerror or error}'
     if alike(run_answer().outcome):
         return True, None, probe, None
-    if place.put_back():
+    said = place.put_back()  # what files it kept, or why the original stays in its backup
+    if said:
+        print(said, file=sys.stderr)
+    if place.guarded or place.changed:
         return False, None, None, f'could not put {name} back to confirm the change'
     if not has_room(runner, 1):
         return False, None, None, (f'--max-runs {runner.args.max_runs} ran out before whittle '
@@ -428,65 +486,80 @@ def reads_original(run_answer, place, data, target, runner):
     return True, None, probe, None
 
 
-def runs_as_here(runner, target, copied, side, name, place, siblings):
-    """Where the search runs, from the original's run copied alone (`copied`) and, if that fails
+def runs_as_here(runner, target, copy, side, name, place, siblings):
+    """Where the search runs, from the original's run copied alone (`copy()`) and, if that fails
     otherwise than where it is, beside itself under another name (`side()`): True when copies do
-    (side by side, as fast as before); False when siblings do (side by side too); else candidates
-    are written in the original's place, one at a time. A line says which, unless copies do."""
+    (side by side, as fast as before); False when siblings do (side by side too); else, only with
+    --in-place, candidates are written in the original's place, one at a time (without it whittle
+    stops here, exit 2, the user's file untouched). With --in-place and no `{}` (the program finds
+    the input by its name) straight there. A line says which, unless copies do."""
     def alike(outcome):  # the original, run another way, fails as it does where it is
         return same_in_full(target, outcome) \
             and (target.lines is None or not target.lines.new([outcome.text or '']))
-    if alike(copied):
+
+    straight = runner.args.in_place and not any('{}' in word for word in runner.cmd)
+    if straight:
+        side, cannot = None, ''
+        how = f'the command has no `{{}}` and the program finds {name} by its name'
+    else:
+        copied = copy()
+        if alike(copied):
+            siblings.remove()
+            return True
+        try:
+            side = side()
+        except OSError as error:  # a folder whittle cannot write in: no sibling, nor a backup
+            side, cannot = None, f'cannot write there: {error.strerror or error}'
+        if side is not None and alike(side):
+            mine = os.path.basename(siblings.mine()[0])
+            print(f'copied alone, {name} fails otherwise ({told(target, copied)}), so whittle '
+                  f'writes each candidate beside it ({mine}, ...), which goes at the end')
+            return False
         siblings.remove()
-        return True
-    try:
-        side = side()
-    except OSError as error:  # a folder whittle cannot write in: no sibling, nor a backup
-        side, cannot = None, f'cannot write there: {error.strerror or error}'
-    if side is not None and alike(side):
-        print(f'copied alone, {name} fails otherwise ({copied}), so whittle writes each candidate '
-              f'beside it ({os.path.basename(siblings.mine()[0])}, ...), which goes at the end')
-        return False
-    siblings.remove()
+        how = (f'copied alone or beside itself under another name, {name} fails otherwise '
+               f'({told(target, copied)}; {cannot if side is None else told(target, side)})')
+        if not runner.args.in_place:
+            print(f'whittle: {how}, so its candidates would have to be written at '
+                  f'{shown(place.path)} itself, which whittle has not touched; run again with '
+                  f'--in-place to let it (the original kept as {shown(place.backup)} and put '
+                  'back at the end)', file=sys.stderr)
+            raise SystemExit(2)
     try:
         place.take()
     except OSError as error:
-        print(f'whittle: copied alone or beside itself, {name} fails otherwise ({copied}), and '
-              f'whittle cannot write candidates in its place ({error.strerror or error}: '
-              f'{error.filename}): the search runs on copies, so its answer may fail otherwise '
-              'beside the original')
+        print(f'whittle: {how}, and whittle cannot write candidates in its place '
+              f'({error.strerror or error}: {error.filename}): the search runs on copies, so its '
+              'answer may fail otherwise beside the original')
         return True
     runner.fewer_jobs(1)
-    print(f'copied alone or beside itself under another name, {name} fails otherwise ({copied}; '
-          f'{cannot if side is None else side}), so whittle writes each candidate in its place, '
-          f'one at a time; the original is in {shown(place.backup)} until whittle puts it back')
+    print(f'{how}, so whittle writes each candidate in its place (--in-place), one at a time; the '
+          f'original is in {shown(place.backup)} until whittle puts it back')
     return True
 
 
-def watched(runner, path, original, place, saved, siblings):
+def watched(runner, path, place, saved, siblings):
     """The start folder and the input's folder, watched for what runs write there (see Watch),
     whittle's own files left out: the answer (and its folder, when it keeps the original's name),
     the backup, the siblings, and the input while whittle writes candidates in its place. The input
-    is watched otherwise, as any file there before: a command that rewrites it (a formatter) gets
-    the original back at the end. Its put-backs run when whittle ends, however it ends."""
+    is watched otherwise, as any file there before. The original's put-back, the siblings' removal
+    and what the end says run when whittle ends, however it ends."""
     def own(candidate):
         answer = os.path.abspath(saved.stem)
         mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
-                answer + '.whittled.d'}
-        if place.taken:
+                answer + '.whittled.d', *place.kept, *place.saved}
+        if place.first is not None:
+            mine.add(place.first[0])
+        if place.taken or place.changed or place.handled:  # said by place
             mine.add(place.path)
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)
 
     watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own)
-    with contextlib.suppress(OSError):
-        watch.kept[place.path] = (original, os.stat(path).st_mtime_ns)
-    runner.watches.append(watch)
     runner.workspace.put_back += [lambda: [place.put_back()], siblings.remove, watch.finish]
     return watch
 
 
-def verdict(checked, runner):
+def verdict(checked, runner, saved):
     """The line that says whether the answer is verified, and if not, why not."""
     runs = runner.args.runs
     if checked.interrupted:
@@ -542,6 +615,10 @@ def verdict(checked, runner):
                 f"{name} from disk instead (emptying {name} changed the failure to: "
                 f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "
                 'name, or use `whittle diff GOOD BAD -- ...` on two folders')
+    if getattr(checked, 'left', ''):
+        return (f'NOT verified: an empty input fails the same way, but only beside what earlier '
+                f'runs left in the folder ({checked.left}); remove that and run whittle again to '
+                'tell whether the failure depends on the input')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} {noun(runs, "run")}'
     if checked.new:
@@ -550,6 +627,11 @@ def verdict(checked, runner):
     if checked.other is not None:
         return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} '
                 f'{noun(runs, "run")}, but {checked.how_it_differs()}')
+    if saved.misnamed:
+        return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} '
+                f'{noun(runs, "run")} as saved, though it does run as the search ran its '
+                'candidates: the tool may not run a file of the name it is saved under (not a '
+                'flaky failure)')
     return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} {noun(runs, "run")}, '
             'so the failure is flaky (`whittle check` shows how often) or depends on something outside the input'
             + checked.late)
@@ -597,6 +679,7 @@ class AnswerFile:
         self.previous = None  # (path, bytes, mtime_ns) of a file that was there before whittle
         self.kept_name = False  # saved under the original's name, in its own folder
         self.alias = None  # as STEM_whittled.EXT: (that stem, the original's), as its output reads
+        self.misnamed = False  # it fails as the target run as a candidate, not under its name
         self.error = None  # why the answer could not be saved, if it could not
         self.discarded = False  # bogus non-answer removed or rolled back because the command read the original from disk
         if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
@@ -648,43 +731,56 @@ class AnswerFile:
     def run(self, runner, here, data):
         """The saved answer's outcomes in --runs runs, run as the user will run it: where it is
         saved, beside the original (in its own folder once it keeps the original's name), from the
-        start folder (`here`). Each run sees what the runs before it left, as the user's repeated
-        runs do, a rewrite of the answer too (a formatter); after the last the file holds `data`."""
-        ended = [outcome for outcome, _ in
-                 runner.repeat(lambda _: here(str(self.path), self.alias), self.path)]
-        with contextlib.suppress(OSError):
-            if self.path.read_bytes() != data:
-                write_file(self.path, data)
+        start folder (`here`). Each run sees what the runs before it left in the folder, as the
+        user's repeated runs do, but the answer itself as saved: a command that deletes or rewrites
+        what it reads (a formatter) gets it again, as each run of the original does; after the last
+        the file holds `data`."""
+        def as_saved():
+            with contextlib.suppress(OSError):
+                if not self.path.is_file() or self.path.read_bytes() != data:
+                    write_file(self.path, data)
+
+        def one(_):  # (a command that changes what it reads runs one at a time: see first_ran)
+            as_saved()
+            return here(str(self.path), self.alias)
+        ended = [outcome for outcome, _ in runner.repeat(one, self.path)]
+        as_saved()
         return ended
 
     def move_to_sibling_name(self, data, as_long=False):
-        """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`
-        for `x_test.py`), when candidates ran beside the original under such names: a test runner
-        imports `test_x.whittled.py` as a package `test_x`, and in a folder of its own the answer
-        loses the conftest.py beside the original. FILE.whittled.EXT goes unless a file was there
-        before whittle. False when it cannot be written there (or a file of that name is there)."""
+        """Save the answer as STEM_whittled.EXT beside the original instead, before a test-name
+        ending (`x_whittled_test.py` for `x_test.py`, `calc_whittled.test.js` for
+        `calc.test.js`), when candidates ran beside the original under such names or the name is
+        a test file's: a test runner imports `test_x.whittled.py` as a package `test_x`, finds
+        only names with its ending (jest's *.test.js), and in a folder of its own the answer
+        loses the conftest.py beside the original. One name per input: a file of that name (an
+        earlier whittle's answer) is replaced, as FILE.whittled.EXT is. The answer file whittle
+        moves from goes unless it was there before whittle. False when it cannot be written."""
         stem, ext = os.path.splitext(self.name)
-        new = f'{stem[:-5]}_whittled_test' if stem.endswith('_test') and stem != '_test' \
-            else f'{stem}_whittled'
+        end = test_end(stem)
+        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'
         new = same_length(stem, 'wd') if as_long else new
         path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
-        if not new or path.exists():
+        if not new or (path.exists() and not path.is_file()):
             return False
+        again = path == self.path  # a later check of an answer saved under this name already
+        replaced = self.replaced if again else \
+            ' (replacing the file that was there)' if path.exists() else ''
         try:
             write_file(path, data)
         except OSError:
             return False
-        if not self.replaced or self.alias:
+        if not self.replaced and not again:
             with contextlib.suppress(OSError):
                 self.path.unlink()
-        self.path, self.replaced, self.alias = path, '', (new, stem)
+        self.path, self.replaced, self.alias = path, replaced, (new, stem)
         return True
 
     def move_to_original_name(self, data):
         """Save the answer as STEM.whittled/FILE instead (STEM.whittled.d/FILE when a file has that folder's name),
         and remove FILE.whittled.EXT unless a file was there before whittle. False, with the reason kept in `error`,
         when it cannot be written there."""
-        if not self.replaced or self.alias:
+        if not self.replaced:
             with contextlib.suppress(OSError):
                 self.path.unlink()
         self.alias = None
@@ -706,4 +802,7 @@ class AnswerFile:
         """Where the answer went, for the report."""
         if self.error or self.discarded:
             return '; not saved'
-        return f"; saved to {self.path}{' (kept original name)' if self.kept_name else ''}{self.replaced}"
+        test = ' (named like a test file: a test runner run on this folder collects it too)' \
+            if TEST_FILE.fullmatch(self.path.name) else ''
+        kept = ' (kept original name)' if self.kept_name else ''
+        return f'; saved to {self.path}{kept}{self.replaced}{test}'

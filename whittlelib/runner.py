@@ -159,7 +159,6 @@ class Runner:
         self.slipped = 0  # candidates of this search that failed another way than the target (see count_slip)
         self.slip_seen = set()  # the keys of those already counted: a remembered candidate asked about again is one
         self.slipping = threading.Lock()  # runs are judged on worker threads
-        self.watches = []  # places.Watch: the user's folders, looked at around each run
         self.timed = None  # (the slowest of trust()'s runs, the timeout it set), when it set one (no --timeout)
         self.yardstick = None  # (attempt, original): how the search runs the original (see again)
         self.measuring = threading.Lock()  # one yardstick at a time; the others wait for its result
@@ -209,14 +208,7 @@ class Runner:
 
     def run(self, arg=None, cwd=None, env=None, alias=None):
         """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the
-        first is read as the second in the output (a candidate beside the original, named apart).
-        Each of `watches` (places.Watch) lists the user's folders right before and after it."""
-        with contextlib.ExitStack() as watching:
-            for watch in self.watches:
-                watching.enter_context(watch.run())
-            return self.run_once(arg, cwd, env, alias)
-
-    def run_once(self, arg, cwd, env, alias):
+        first is read as the second in the output (a candidate beside the original, named apart)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
         # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays empty

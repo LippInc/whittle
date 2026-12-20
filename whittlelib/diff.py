@@ -9,7 +9,7 @@ from .masking import Source
 from .scope import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
-from .places import Original, Watch, names_work_folder, shown
+from .places import Original, Watch, in_the_way, names_work_folder, shown, told, tool_caches
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, hit_internal_cap, reduce, search_cap
@@ -34,7 +34,8 @@ class Changes:
     def __init__(self, edits, rounds, attempt, show, source, scope, in_trees):
         self.edits, self.rounds, self.attempt, self.show = edits, rounds, attempt, show
         self.source, self.scope, self.in_trees = source, scope, in_trees
-        self.first = self.settle = self.put_back = lambda *_: None
+        self.first = self.put_back = lambda *_: None
+        self.settle = lambda *_: ''
         self.where = lambda: 'copy'  # where candidates run (InPlace.where for two single files)
 
 
@@ -98,10 +99,12 @@ def diff(args, runner):
                          'whittle caused it, not BAD (another whittle running at the same time, '
                          'whose folder the command walked into); run whittle again once it has '
                          'ended')
+    where = changes.settle(target)  # first: GOOD's runs below are where the search runs them
     clean = [outcome for outcome, _ in runner.repeat(attempt, [])]
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
           f'{compared_by(target)})')
-    changes.settle(target)
+    if where:
+        print(where)
     if target.lines is not None:  # what GOOD prints is no new failure either
         target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
                          original=False)
@@ -192,7 +195,7 @@ def diff(args, runner):
         good_again = runner.repeat(attempt, []) if reverted else [attempt([])]
         if any(same_in_full(target, outcome) for outcome, _ in good_again):
             good_failed()
-    changes.put_back()
+    left = changes.put_back()  # True: BAD changed while whittle ran, and is left as it is
     print(f'{len(answer)} of {len(edits)} changes cause it ({plural(checked.searched, "run")}):')
     print(printable(show(answer)), end='')
     print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
@@ -200,7 +203,7 @@ def diff(args, runner):
           f'{verdict(checked, reverted, reverted_runs, runner=runner, revert_note=revert_note)}')
     if runner.slipped:
         print(runner.slip_line())
-    return 0 if checked.verified else 1
+    return 0 if checked.verified and not left else 1
 
 
 def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
@@ -315,7 +318,7 @@ def file_changes(args, runner):
                              'keep apart (it ignores case in names); run whittle where names keep their case '
                              '(Linux, WSL)')
 
-    here = single and InPlace(args, runner, good[single], bad[single])
+    here = single and InPlace(args, runner)
 
     def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
         files = materialize(slots, chosen, good, bad)
@@ -348,29 +351,39 @@ class InPlace:
     the search runs on copies side by side (`where` is 'copy'), else each candidate is written in
     BAD's place, one at a time ('place'), BAD kept in BAD.whittle-backup and put back at the end.
     Runs that write into the folders they run in go one at a time; each sees what the runs before
-    it left (Watch)."""
+    it left (Watch). A command that changes the file it reads (deletes or rewrites it) gets GOOD's
+    and BAD's original bytes on every run, and both hold them again at the end (Original)."""
 
-    def __init__(self, args, runner, good, bad):
+    def __init__(self, args, runner):
         self.runner, self.good_path, self.bad_path = runner, args.inputs[0], args.inputs[1]
         self.where = 'here'
         self.place = Original(self.bad_path)
-        if os.path.lexists(self.place.backup):
-            raise SystemExit(f'whittle: {self.place.backup} is there: another whittle is '
-                             f'running candidates in place of {self.bad_path}, or a file of that '
-                             'name is in the way; wait for it to end, or move it')
+        self.good = Original(self.good_path)
+        for original in (self.place, self.good):
+            if os.path.lexists(original.backup):
+                raise SystemExit(in_the_way(original.path, original.backup))
+            with open(original.path, 'rb') as f:
+                original.whole = f.read()
+            info = os.stat(original.path)
+            original.start_mode, original.times = info.st_mode, (info.st_atime_ns, info.st_mtime_ns)
 
         def own(path):
             path = os.path.normcase(path)
-            return path == os.path.normcase(self.place.backup) \
-                or (self.place.taken and path == os.path.normcase(self.place.path))
+            for original in (self.place, self.good):
+                mine = [original.backup, *original.kept, *original.saved]
+                if original.first is not None:
+                    mine.append(original.first[0])
+                if original.taken or original.changed or original.handled:
+                    mine.append(original.path)
+                if path in {os.path.normcase(p) for p in mine}:
+                    return True
+            return False
         self.watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(self.good_path)),
                             os.path.dirname(self.place.path)], own)
-        for path, data in ((self.bad_path, bad), (self.good_path, good)):  # one rewrites its input
-            with contextlib.suppress(OSError):
-                self.watch.kept[os.path.abspath(path)] = (data, os.stat(path).st_mtime_ns)
         self.firsts = []
-        runner.watches.append(self.watch)
-        runner.workspace.put_back += [lambda: [self.place.put_back()], self.watch.finish]
+        self.good_ran = False
+        runner.workspace.put_back += [lambda: [self.place.put_back(), self.good.put_back()],
+                                      self.watch.finish]
 
     def here(self, arg):
         """A run from the start folder; what it leaves there, the next run sees (see Watch)."""
@@ -378,44 +391,80 @@ class InPlace:
 
     def first(self):
         self.firsts.append(self.runner.run(self.bad_path))
-        wrote = self.watch.first_run()
+        wrote = self.watch.first_run(tool_caches(self.runner.cmd))
         if wrote:
             self.runner.fewer_jobs(1)
             print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
                   f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run '
                   'sees what the runs before it left, as yours do')
+        self.guard(self.place)
+
+    def guard(self, original):
+        """After the first run of GOOD or BAD where it is: a command that changed that file gets
+        its original bytes on each later run (Original.first_ran)."""
+        try:
+            if original.first_ran(original.whole, original.start_mode):
+                self.runner.fewer_jobs(1)
+                print(f'the command changes {os.path.basename(original.path)} itself when it '
+                      'runs, so whittle gives each run of it its original bytes (kept in '
+                      f'{shown(original.backup)} until whittle puts them back at the end)')
+        except OSError as error:
+            raise SystemExit(f'whittle: the command changed {original.path} when it ran, and '
+                             'whittle cannot keep its original bytes beside it to give each run '
+                             f'the same input ({error.strerror or error}: {error.filename})')
 
     def run(self, data, is_bad):
-        if self.where == 'place':
+        if self.where == 'place':  # GOOD too, where the search runs it
             self.place.write(data)
             return self.here(self.bad_path)
         with contextlib.suppress(IndexError):
             if is_bad:
                 return self.firsts.pop()
-        return self.here(self.bad_path if is_bad else self.good_path)
+        if not is_bad and not self.good_ran:
+            self.good_ran = True
+            try:
+                return self.here(self.good_path)
+            finally:
+                self.guard(self.good)
+        original = self.place if is_bad else self.good
+        original.before_run()
+        try:
+            return self.here(self.bad_path if is_bad else self.good_path)
+        finally:
+            original.after_run()
 
     def settle(self, target, attempt, edits):
+        """Where the search runs ('copy' or 'place'): what to say of it, or ''."""
         self.where = 'copy'
         copied = attempt(edits).outcome
         if same_in_full(target, copied) \
                 and (target.lines is None or not target.lines.new([copied.text or ''])):
-            return
+            return ''
         name = os.path.basename(self.bad_path)
+        copied = told(target, copied)
+        if not self.runner.args.in_place:
+            print(f'whittle: copied alone, {name} fails otherwise ({copied}), so its candidates '
+                  f'would have to be written at {shown(self.place.path)} itself, which whittle '
+                  'has not touched; run again with --in-place to let it (the original kept as '
+                  f'{shown(self.place.backup)} and put back at the end)', file=sys.stderr)
+            raise SystemExit(2)
         try:
             self.place.take()
         except OSError as error:
-            print(f'whittle: copied alone, {name} fails otherwise ({copied}), and whittle '
-                  f'cannot write candidates in its place ({error.strerror or error}: '
-                  f'{error.filename}): the search runs on copies, so its answer may fail '
-                  'otherwise beside BAD')
-            return
+            return (f'whittle: copied alone, {name} fails otherwise ({copied}), and whittle '
+                    f'cannot write candidates in its place ({error.strerror or error}: '
+                    f'{error.filename}): the search runs on copies, so its answer may fail '
+                    'otherwise beside BAD')
         self.where = 'place'
         self.runner.fewer_jobs(1)
-        print(f'copied alone, {name} fails otherwise ({copied}), so whittle writes each candidate '
-              f'in its place, one at a time; it is in {shown(self.place.backup)} until whittle '
-              'puts it back')
+        return (f'copied alone, {name} fails otherwise ({copied}), so whittle writes each '
+                f'candidate in its place, one at a time; it is in {shown(self.place.backup)} '
+                'until whittle puts it back')
 
     def put_back(self):
-        line = self.place.put_back()
-        if line:
-            print(line, file=sys.stderr)
+        """GOOD's and BAD's originals back: True when one changed while whittle ran and is left as
+        it is."""
+        for line in (self.place.put_back(), self.good.put_back()):
+            if line:
+                print(line, file=sys.stderr)
+        return self.place.changed or self.good.changed

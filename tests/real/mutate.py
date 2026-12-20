@@ -382,6 +382,11 @@ MUTANTS = [
     ('a POSIX work folder tried inside a run of slashes', "\\.\\.)?(?<![/\\\\])[/\\\\]+' if root.startswith(", "\\.\\.)?[/\\\\]+' if root.startswith(", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
     ('file: and a POSIX folder split the slashes', "(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\\\])))?(?:{", "(?:file:/*(?=[/\\\\]|[A-Za-z]:))?(?:{", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
     ('code frame lines kept in the message', "if not is_log_noise(l) and not code_frame(l)]", "if not is_log_noise(l)]", 'test_a_code_frame_never_becomes_part_of_the_message'),
+    # fix/verdict 2026-12-20 (attack-fresh2 t04, t26; attack-fresh c36): one per rule of Lines.other_numbers
+    ('numbers not compared (t26, c36)', "                other = self.other_numbers(text or '')", "                other = ''", 'test_a_go_panic_with_other_indexes_is_searched_again_keeping_them'),
+    ('a place in the input read as a number (c05)', "messages = [WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', ' '.join(", "messages = [(PLACE.sub(' ', ' '.join(", 'test_a_number_that_says_where_in_the_input_may_change'),
+    ("a list item's subscript read as a number", "                           r'|(?<=[\\w\\]])\\[\\d+\\]', re.I)", "                           r'', re.I)", 'test_a_message_of_several_lines_keeps_its_reason'),
+    ("a number the original's runs differ in compared", 'if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)', 'if any(number != runs[0][at]', 'test_a_number_that_changes_from_run_to_run_may_change'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

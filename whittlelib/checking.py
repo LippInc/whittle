@@ -206,7 +206,8 @@ def search_lined(runner, attempt, original, target, checked, what):
     checked.new = target.lines.new([outcome.text for outcome in checked.ended])
     if checked.new:
         print(f'{what} fail as the target, but the answer {checked.new}\n'
-              'so whittle searches again from the start, comparing every line too')
+              'so whittle searches again from the start, comparing every line too'
+              + ', and the numbers of the error' * target.lines.numbered)
     return bool(checked.new)
 
 

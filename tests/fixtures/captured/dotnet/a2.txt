@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored C:\Users\user\AppData\Local\Temp\wcapgen\win\dotnet\a2\sub\app.csproj (in 89 ms).
+C:\Users\user\AppData\Local\Temp\wcapgen\win\dotnet\a2\sub\input.cs(9,31): error CS0103: The name 'totals' does not exist in the current context [C:\Users\user\AppData\Local\Temp\wcapgen\win\dotnet\a2\sub\app.csproj]
+
+Build FAILED.
+
+C:\Users\user\AppData\Local\Temp\wcapgen\win\dotnet\a2\sub\input.cs(9,31): error CS0103: The name 'totals' does not exist in the current context [C:\Users\user\AppData\Local\Temp\wcapgen\win\dotnet\a2\sub\app.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.76

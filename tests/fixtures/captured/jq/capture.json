@@ -1,0 +1,8 @@
+{
+  "tool": "jq",
+  "version": "jq-1.7",
+  "os": "Ubuntu 24.04 (WSL2, 6.6.87.2-microsoft-standard-WSL2) on Windows 11 Home 10.0.26300",
+  "command": "jq -r '.cart.rows[].price' input.json",
+  "date": "2026-12-20",
+  "a2": "a2: the same bug A in another folder, three lines lower (sources/a2/sub/...)"
+}

@@ -1,0 +1,5 @@
+input.c: In function ‘get_cell’:
+input.c:9:24: error: ‘total’ undeclared (first use in this function)
+    9 |     return cells[at] + total;   /* bug: `total` is not declared anywhere */
+      |                        ^~~~~
+input.c:9:24: note: each undeclared identifier is reported only once for each function it appears in

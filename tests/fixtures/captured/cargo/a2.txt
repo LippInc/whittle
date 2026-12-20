@@ -1,0 +1,15 @@
+   Compiling cart v0.1.0 (C:\Users\user\AppData\Local\Temp\wcapgen\win\cargo\a2\sub)
+error[E0425]: cannot find value `totals` in this scope
+ --> src\main.rs:7:16
+  |
+7 |     println!("{totals} of {}", rows.len());   // bug: `totals` is not in scope
+  |                ^^^^^^
+  |
+help: a local variable with a similar name exists
+  |
+7 -     println!("{totals} of {}", rows.len());   // bug: `totals` is not in scope
+7 +     println!("{total} of {}", rows.len());   // bug: `totals` is not in scope
+  |
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `cart` (bin "cart") due to 1 previous error

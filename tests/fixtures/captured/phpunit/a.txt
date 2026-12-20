@@ -1,0 +1,29 @@
+PRE: php /home/runner/phpunit.phar --colors=never tests
+PHPUnit 10.5.67 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.1.2-1ubuntu2.29
+
+..F.                                                                4 / 4 (100%)
+
+Time: 00:00.002, Memory: 25.04 MB
+
+There was 1 failure:
+
+1) PriceTest::testSplitsEvenly
+Failed asserting that two arrays are identical.
+--- Expected
++++ Actual
+@@ @@
+ Array &0 [
+-    0 => 334,
++    0 => 333,
+     1 => 333,
+-    2 => 333,
++    2 => 334,
+ ]
+
+/home/runner/work/_temp/work/c16-phpunit-diff/bad/tests/PriceTest.php:22
+
+FAILURES!
+Tests: 4, Assertions: 4, Failures: 1.
+[pre exit 1]

@@ -1,0 +1,4 @@
+input.c:6:24: error: use of undeclared identifier 'item_count'
+    6 |     return cells[at] + item_count;   /* bug: `item_count` is not declared anywhere */
+      |                        ^
+1 error generated.

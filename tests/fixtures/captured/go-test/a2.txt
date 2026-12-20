@@ -1,0 +1,8 @@
+PRE: go test -count=1 ./...
+--- FAIL: TestTotalWithCoupon (0.00s)
+    cart_test.go:28: computed in 120ns
+    cart_test.go:30: Total = 7649, want 7648 (cart of 2 lines)
+FAIL
+FAIL	cart	0.003s
+FAIL
+[pre exit 1]

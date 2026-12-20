@@ -668,7 +668,7 @@ def build_cases():
     def s_opt_jobs_1000(d):
         write_file(d, 'in.txt', _lines_with_boom(25, 13))
         return ['shrink', 'in.txt', '-j', '1000', '--', PY, fixture('contains.py'), '{}', 'BOOM']
-    cases.append(make_case('opt_jobs_1000', 'options', s_opt_jobs_1000,  # -j capped at 256 since batch B
+    cases.append(make_case('opt_jobs_1000', 'options', s_opt_jobs_1000,  # -j is capped at 256
                            expect(code=2, contains='-j must be at least 1 and at most 256, not 1000')))
 
     cases.append(make_case('opt_timeout_0', 'options',

@@ -349,7 +349,7 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(mask(tagged).replace('<\x00\x00>', '').replace('<\x00>', ''), mask(plain))
 
     def test_mask_keeps_a_stray_slot_tag_in_the_input(self):
-        # round 3 (C1): the strict mask's second tag, '<\x01>' (where a copy of the input goes), had no test; an output
+        # the strict mask's second tag, '<\x01>' (where a copy of the input goes), had no test; an output
         # holding it keeps it as it is, and a copy of the input still reads <in>
         source = 'price col1 value'
         for tagged in ("KeyError: <\x01> 'col1' and <\x01\x01> 'zebra'", "<\x01>'col1'<\x01>"):
@@ -360,7 +360,7 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(mask("KeyError: <\x01> 'col1'"), "KeyError: <\x01> 'col1'")
 
     def test_the_cache_of_searched_pieces_stays_bounded_and_right(self):
-        # round 3 (C2): the cache of pieces searched for in the input is emptied at 4,096 entries; no test reached it
+        # the cache of pieces searched for in the input is emptied at 4,096 entries; no test reached it
         source = Source('alpha beta ' + ''.join(f'x{i}y' for i in range(5000)))
         for i in range(5000):
             self.assertTrue(source.holds(f'{i}y', [1]))
@@ -629,7 +629,7 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(mask("KeyError: '1 item' 'first  name'"), 'KeyError: <str> <str>')
 
     def test_output_that_is_not_utf8_keeps_its_bytes_apart(self):
-        # round 3 (L6): on Linux the fallback code page is UTF-8 too, and every byte it cannot read became U+FFFD:
+        # on Linux the fallback code page is UTF-8 too, and every byte it cannot read became U+FFFD:
         # `caf\xe9` and `caf\xe8` (Latin-1) were one failure
         with mock.patch.object(locale, 'getpreferredencoding', lambda *_: 'UTF-8'):
             one, other = decoded(b'Error: bad value caf\xe9\n'), decoded(b'Error: bad value caf\xe8\n')
@@ -637,14 +637,14 @@ class FormatsTest(unittest.TestCase):
         self.assertEqual(signature(one), 'Error: bad value caf\\xe9')
 
     def test_an_escape_before_a_path_keeps_two_failures_apart(self):
-        # cross-test with fix/r2-opus, which masks `\x81\foo` whole as a path: `\x81` and `\x82` then read alike, and
+        # another build masked `\x81\foo` whole as a path: `\x81` and `\x82` then read alike, and
         # two bugs became one, the worst outcome. Here the escape stays and only the path after it is masked.
         self.assertEqual(mask(r'in \x81\foo now'), r'in \x81<path> now')
         self.assertNotEqual(signature(r'ValueError: bad byte \x81\foo'), signature(r'ValueError: bad byte \x82\foo'))
         self.assertEqual(signature(r'ValueError: bad byte \x81\foo'), signature(r'ValueError: bad byte \x81\bar'))
 
     def test_an_input_quoted_through_json_escapes_is_one_quoted_value(self):
-        # round 3 (N2): JSON.stringify(raw) and json.dumps(raw) escape every " of a JSON input as \"; the quote ended at
+        # JSON.stringify(raw) and json.dumps(raw) escape every " of a JSON input as \"; the quote ended at
         # the first one and the keys stayed in the fingerprint (5f78182 stalled at 72 of 93 bytes)
         raw = '{"alpha": "hello world", "culprit": "BAD"}'
         for said in ('Error: Rejected payload: ' + json.dumps(raw), "ValueError: Rejected payload: " + json.dumps(raw)):
@@ -741,10 +741,10 @@ class FormatsTest(unittest.TestCase):
                          'ValueError: bad: in validate')
 
     def test_a_python_message_runs_on_past_a_blank_line_in_any_wording(self):
-        # round 2b (k7): `Invalid configuration`, a blank line, `port: must be positive` at the margin; the message
+        # `Invalid configuration`, a blank line, `port: must be positive` at the margin; the message
         # stopped at the blank line, and a shrink ended at 0 bytes failing with `host: missing`, "verified". Text after
         # a blank line is the message's in any wording (no colon, no key, more paragraphs, more lines); taking in too
-        # much can only make whittle stricter, too little made two bugs one. Fix/r2-opus kept 'later output' out.
+        # much can only make whittle stricter, too little made two bugs one. Another build kept 'later output' out.
         for said, other in (('ConfigError: Invalid configuration\n\nport: must be positive',
                              'ConfigError: Invalid configuration\n\nhost: missing'),
                             ('ValueError: rejected\n\nthe port is below one', 'ValueError: rejected\n\nthe host is missing'),
@@ -826,7 +826,7 @@ class StrictTest(unittest.TestCase):
 
     def test_with_no_whole_error_only_the_very_same_fingerprint_will_do(self):
         # same()'s <str> takes any quoted text; with no whole error to check behind it, it may not
-        # (round 5: the line check now catches the CLI case, so this asks for it directly)
+        # (the line check now catches the CLI case, so this asks for it directly)
         target, other = Outcome("exit 1: KeyError: <str>"), Outcome("exit 1: KeyError: 'x'")
         self.assertTrue(same(target, other))
         self.assertIsNone(target.full)
@@ -927,11 +927,12 @@ class StrictTest(unittest.TestCase):
         self.assertLess(held, 2_000_000)
 
 
-class Round4FormatsTest(unittest.TestCase):
-    """Round 4: test runners, uncoded compiler errors, long missing keys, non-input stack line numbers, honesty net."""
+class ToolOutputTest(unittest.TestCase):
+    """Failures as real tools print them: test runners, compiler errors without a code, long missing keys, stack
+    frames of the program and of the input, panics, drivers and valgrind; and the note on weak evidence."""
 
     def test_test_runners_name_every_failing_test_and_its_failure(self):
-        # 1. node --test (t13): failing test names, assertions, and noise-free durations
+        # 1. node --test: failing test names, assertions, and noise-free durations
         nt_orig = (
             '✔ case 0 (1.5778ms)\n✖ case 4 (0.6405ms)\n✖ case 13 (0.1668ms)\n'
             'ℹ tests 30\nℹ fail 2\nℹ duration_ms 92.0557\n\n'
@@ -965,7 +966,7 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertEqual(signature(tap_a), signature(tap_b))
         self.assertNotEqual(signature(tap_a), signature(tap_c))
 
-        # 2. unittest with several failing tests (t09): changing test_row_13 ValueError -> KeyError is another failure
+        # 2. unittest with several failing tests: changing test_row_13 ValueError -> KeyError is another failure
         ut_base = (
             '======================================================================\n'
             'ERROR: test_row_13 (test_rows.TotalTests.test_row_13)\n'
@@ -989,7 +990,7 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertNotEqual(signature(ut_orig), signature(ut_key))
         self.assertNotEqual(signature(ut_orig), signature(ut_other))
 
-        # 3. cargo test (t19): real panic, thread id & duration noise ignored, summary line ignored, order-independent
+        # 3. cargo test: real panic, thread id & duration noise ignored, summary line ignored, order-independent
         cargo = (
             '    Finished `test` profile [unoptimized + debuginfo] target(s) in {t1}s\n'
             '     Running unittests src\\lib.rs (target\\debug\\deps\\sums-2c09c104d3e0bcf1.exe)\n\n'
@@ -1110,7 +1111,7 @@ class Round4FormatsTest(unittest.TestCase):
             'Traceback (most recent call last):\n  File "t.py", line 1, in f\nValueError: bad\nFAILED (failures=1)\n'))
 
     def test_compiler_first_error_counts_without_a_code(self):
-        # cargo build / rustc: an uncoded syntax `error:` before `error[E0425]:` must win (t20)
+        # cargo build / rustc: an uncoded syntax `error:` before `error[E0425]:` must win
         orig = ('error[E0425]: cannot find value `customer_shipping_address_line_one` in this scope\n'
                 '  --> src\\lib.rs:93:16\n   |\n93 |     let line = customer_shipping_address_line_one;\n'
                 '   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in this scope\n\n'
@@ -1183,7 +1184,7 @@ class Round4FormatsTest(unittest.TestCase):
     def test_program_frame_keeps_its_line_number_while_input_frame_is_masked(self):
         with tempfile.TemporaryDirectory() as tmp:
             scope_data = InputScope(tmp, paths=[os.path.join(tmp, 'feed.json')], names=['feed.json'])
-            # Node JSON.parse (<anonymous>) called from read_feed.js line 6 vs line 3 (t12)
+            # Node JSON.parse (<anonymous>) called from read_feed.js line 6 vs line 3
             node_t = ('SyntaxError: Unexpected token \']\', "[1,2,]" is not valid JSON\n'
                       '    at JSON.parse (<anonymous>)\n'
                       '    at Object.<anonymous> (C:\\progs\\node12\\read_feed.js:{line}:24)\n'
@@ -1263,8 +1264,8 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertFalse(scope.is_input(os.path.join(os.path.realpath(link), 'other.json')))
 
     def test_a_rust_panic_keeps_its_program_place_in_every_form(self):
-        # round 5, tester B t19 (a named thread, its id, a Windows drive: the place was masked) and t04
-        # (RUST_BACKTRACE=1: frame `8: core::hint::black_box` was read as the error, at panicking.rs)
+        # a Rust panic in a named thread, with its id and a Windows drive (the place was masked); and with
+        # RUST_BACKTRACE=1, frame `8: core::hint::black_box` was read as the error, at panicking.rs
         with tempfile.TemporaryDirectory() as tmp:
             scope = InputScope(tmp, paths=[os.path.join(tmp, 'ledger.dat')], names=['ledger.dat'])
             note = 'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
@@ -1285,7 +1286,7 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertIn('app.rs:30', signature(in_std, scope))  # in Rust's library: the program's own frame
 
     def test_a_compiler_error_with_its_message_under_its_header_is_the_first(self):
-        # round 5, class 5 (tester A t09, ghc): `x.hs:18:27: error:` with the message under it was passed over for
+        # ghc: `x.hs:18:27: error:` with the message under it was passed over for
         # the second error, whose message is on its header line
         ghc = ('input.hs:18:27: error:\n    Variable not in scope: nam :: [Char]\n    Suggested fix: Perhaps use '
                '\u2018name\u2019 (line 18)\n   |\n18 | greet name = "Hello, " ++ nam\n   |                           ^^^\n\n'
@@ -1296,7 +1297,7 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertNotEqual(signature(ghc), signature(ghc.split('\n\n', 1)[1]))
 
     def test_a_threads_error_printed_before_the_programs_own_counts(self):
-        # round 5, class 3 (tester B t13): `RuntimeError: worker pool finished with 1 failed` over a thread's
+        # `RuntimeError: worker pool finished with 1 failed` over a thread's
         # KeyError; a 0-byte answer whose thread raised EOFError was verified
         thread = ('Exception in thread Thread-2 (ingest_worker):\nTraceback (most recent call last):\n'
                   '  File "C:\\py\\Lib\\threading.py", line 1041, in _bootstrap_inner\n    self.run()\n'
@@ -1311,8 +1312,8 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertEqual(signature(alone), 'KeyError: N in f')
 
     def test_a_drivers_line_over_the_error_is_not_the_error(self):
-        # round 5, class 4: perl -c's `had compilation errors` (tester A t12), make's `*** [..] Error 1` (A t13),
-        # a script's own `ERROR: Failed to ...` (tester B t05, cmd.exe) were taken for the error
+        # perl -c's `had compilation errors`, make's `*** [..] Error 1` and a cmd.exe script's own
+        # `ERROR: Failed to ...` were taken for the error
         perl = ('Global symbol "$total" requires explicit package name (did you forget to declare "my $total"?) at '
                 '/x/in.pl line 21.\nsyntax error at /x/in.pl line 26, near "@samples"\n/x/in.pl had compilation errors.\n')
         self.assertTrue(signature(perl).startswith('Global symbol <str> requires'), signature(perl))  # the first
@@ -1327,7 +1328,7 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertIn('make: ***', signature('make: *** [in.mk:3: build] Error 127\n'))  # alone, it is all there is
 
     def test_an_error_line_in_the_middle_of_a_long_output_is_read(self):
-        # round 5, class 7 (tester A t21, audit2): the error lines sat between a 155 KB banner and a 155 KB dump,
+        # an audit tool: the error lines sat between a 155 KB banner and a 155 KB dump,
         # outside the first and last 64 KB, and whittle compared the closing count line alone
         with tempfile.TemporaryFile() as out:
             out.write(b'banner line\n' * 15000 + b"error: record 17: negative amount: -5\n" + b'dump line\n' * 15000)
@@ -1341,7 +1342,7 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertLess(time.process_time() - start, 2)
 
     def test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut(self):
-        # round 5, class 10 (tester B t15): Java's StackOverflowError ended in HashMap.getNode one run and in the
+        # Java's StackOverflowError ended in HashMap.getNode one run and in the
         # recursing method the next, so whittle refused: "ends in more than one way"
         with tempfile.TemporaryDirectory() as tmp:
             scope = InputScope(tmp, paths=[os.path.join(tmp, 'deps.graph')], names=['deps.graph'])
@@ -1362,7 +1363,7 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertIn('in f', signature(once, scope))
 
     def test_valgrinds_error_is_read_under_its_prefix(self):
-        # round 5, class 6 (tester A t06): `==PID==` on every line, and whittle compared the exit code and `==N==`
+        # valgrind: `==PID==` on every line, and whittle compared the exit code and `==N==`
         with tempfile.TemporaryDirectory() as tmp:
             scope = InputScope(tmp, paths=[os.path.join(tmp, 'input.cfg')], names=['input.cfg'])
             grind = ('==581675== Invalid read of size 4\n==581675==    at 0x10951E: {} (prog.c:{})\n'
@@ -1378,7 +1379,7 @@ class Round4FormatsTest(unittest.TestCase):
             self.assertIn('Conditional jump', signature(jump, scope))
 
     def test_what_an_assertion_received_is_part_of_the_whole_error(self):
-        # round 5, class 8 (tester B t06, bun): `Received: 1900` (the bug in calculateVatCents) and `Received: 10000`
+        # bun test: `Received: 1900` (the bug in calculateVatCents) and `Received: 10000`
         # (a literal left in the test) read alike, and the answer dropped the function
         bun = ('error: expect(received).toBe(expected)\n\nExpected: 0\nReceived: {}\n\n'
                '      at <anonymous> (C:\\x\\billing.test.js:59:50)\n')
@@ -1388,8 +1389,8 @@ class Round4FormatsTest(unittest.TestCase):
         self.assertTrue(whole_alike(strict(bun.format(1900), source), strict(bun.format(1900), source)))
 
     def test_one_failing_test_is_the_target_and_the_others_may_go(self):
-        # round 5, class 11 (Q1 t09: unittest's answer kept every failing test, 1,297 B): the test
-        # the runner reported first fails as it did; another may go, but not change or come
+        # unittest's answer kept every failing test (1,297 B): the test the runner reported first
+        # fails as it did; another may go, but not change or come
         runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None,
                                                           any_failure=False))
         runner.source = Source('rows')
@@ -1420,7 +1421,7 @@ class Round4FormatsTest(unittest.TestCase):
             runner.close()
 
     def test_every_inner_error_of_an_aggregate_counts(self):
-        # round 5, class 9 (tester B t02): an answer keeping 1 of 3 inner errors was verified; each counts, once
+        # an answer keeping 1 of 3 inner errors was verified; each counts, once
         group = ('  + Exception Group Traceback (most recent call last):\n  |   File "x.py", line 3, in <module>\n'
                  '  | ExceptionGroup: batch failed ({} sub-exceptions)\n  +-+---------------- 1 ----------------\n'
                  '    | Traceback (most recent call last):\n    |   File "x.py", line 9, in work\n'
@@ -1475,7 +1476,7 @@ class Round4FormatsTest(unittest.TestCase):
 
 
 class BaseBugsTest(unittest.TestCase):
-    """Round 5, class 14: three bugs a code-quality builder found, and a mutant no test caught."""
+    """Three bugs a code review found, and a mutant no test caught."""
 
     def test_a_volatile_quoted_value_does_not_lift_the_message_limit(self):
         # (b) the missing-key test read the raw message: a quoted uuid read as a key, and lifted the 120-character
@@ -1520,7 +1521,7 @@ class LinesTest(unittest.TestCase):
         return Lines(originals, Source(source), self.SCOPE).new([answer])
 
     def test_a_line_the_original_never_printed_fails_and_a_planted_one_still_does(self):
-        # tester B t05 (cmd.exe): `Divide by zero error.` became `Missing operand.` under the same last line
+        # a cmd.exe script: `Divide by zero error.` became `Missing operand.` under the same last line
         original = '[19/12 14:21:06] Loading C:\\x\\job.cfg\nDivide by zero error.\nERROR: Failed to calculate\n'
         self.assertEqual(self.new([original], original.replace('14:21:06', '09:00:01')), '')
         said = self.new([original], original.replace('Divide by zero error.', 'Missing operand.'))
@@ -1534,7 +1535,7 @@ class LinesTest(unittest.TestCase):
                  'Ran 1 test in 0.001s\nFAILED (errors=1)\n'
         self.assertEqual(self.new([original], answer), '')
         self.assertNotEqual(self.new([original], answer + 'Ran 1 test in 0.001s, 1 skipped\n'), '')
-        # the input's name without its extension (tester B t17, pylint), but not another name
+        # the input's name without its extension (pylint prints it), but not another name
         self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.whittled\n'), '')
         self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progress\n'), '')
 
@@ -1575,13 +1576,13 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(self.new([original], answer), '')
         self.assertIn('Error: bang', self.new([original], answer + 'Error: bang\n'))
         self.assertIn('test_y.py', self.new([original], answer + 'test_y.py F [100%]\n'))
-        # node's `,` after an item that is no longer the last (tester B t02)
+        # node's `,` after an item that is no longer the last
         items = '  [errors]: [\n    Error: mirror 1 disabled,\n    TypeError: Invalid URL\n  ]\n'
         answer = '  [errors]: [\n    Error: mirror 1 disabled\n  ]\n'
         self.assertEqual(self.new([items], answer), '')
 
     def test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is(self):
-        # Q1 t18 (rustc): a shrunk function warned `unused variable`, and every answer that did was searched again
+        # rustc: a shrunk function warned `unused variable`, and every answer that did was searched again
         original = 'error[E0425]: cannot find value `x` in this scope\n --> src/lib.rs:2:16\n'
         warned = original + ('\nwarning: unused variable: `customer`\n --> src/lib.rs:1:8\n  |\n1 | fn one(customer: '
                              '&str) {\n  |        ^^^^^^^^ help: prefix it with an underscore\n  |\n  = note: '
@@ -1597,7 +1598,7 @@ class LinesTest(unittest.TestCase):
         self.assertNotEqual(self.new(runs, 'session w7y6c5vb stopped\nError: boom\n'), '')
 
     def test_a_place_outside_the_input_must_be_one_the_original_named(self):
-        # tester B t04/t19 (Rust): the panic moved from app.rs:30 to app.rs:7, every line alike once masked
+        # Rust: the panic moved from app.rs:30 to app.rs:7, every line alike once masked
         original = "thread 'main' (209) panicked at C:\\prog\\app.rs:30:41:\ncalled `unwrap()` on a `None` value\n"
         answer = original.replace('209', '242').replace('app.rs:30:41', 'app.rs:7:27')
         self.assertIn('names a place the original never did, app.rs:7', self.new([original], answer))
@@ -1608,7 +1609,7 @@ class LinesTest(unittest.TestCase):
         self.assertIn('worker.py:12', self.new([python], python.replace('28', '12')))
 
     def test_an_answer_that_loses_the_first_error_fails(self):
-        # tester A t21 (audit) and t06 (valgrind): the answer keeps a later error the original printed too
+        # an audit tool and valgrind: the answer keeps a later error the original printed too
         audit = "banner\nerror: record 17: negative amount: -5\nerror: record 33: unknown unit 'xx'\nend\n"
         self.assertIn("first error:\n  original: error: record 17: negative amount: -5",
                       self.new([audit], "banner\nerror: record 1: unknown unit 'xx'\nend\n"))
@@ -1618,12 +1619,12 @@ class LinesTest(unittest.TestCase):
         self.assertIn('get_cell', self.new([grind], '==61== Invalid read of size 4\n==61==    at 0x5: sum_row '
                                                     '(prog.c:28)\n==61==    by 0x2: main (prog.c:52)\n'))
         self.assertEqual(self.new([grind], grind.replace('==58==', '==61==')), '')
-        perl = ('Global symbol "$total" requires explicit package name at /in/prog.rs line 21.\n'  # tester A t12
+        perl = ('Global symbol "$total" requires explicit package name at /in/prog.rs line 21.\n'  # perl -c
                 'syntax error at /in/prog.rs line 26, near "@x"\n/in/prog.rs had compilation errors.\n')
         self.assertIn('Global symbol', self.new([perl], perl.split('\n', 1)[1]))
 
     def test_a_long_output_is_read_quickly(self):
-        # tester B t02: node's AggregateError of 116 errors, each with its frames; the prototype took 30 minutes
+        # node's AggregateError of 116 errors, each with its frames; the prototype took 30 minutes
         lines = ''.join(f'    Error: mirror {i} disabled in pool\n        at probe (C:\\x\\app.js:8:11)\n'
                         f'        at async Promise.any (index {i})\n' for i in range(3000))
         original = Lines([lines] * 3, Source('{"mirrors": []}'), self.SCOPE)
@@ -2050,7 +2051,7 @@ class LargeTreeTest(unittest.TestCase):
         self.assertIn('f3.txt:1', out.getvalue())
 
     def test_a_small_good_against_a_large_bad_gets_fewer_parallel_runs(self):
-        # round 3 (N3): the budget counted GOOD's files only; a 1-file GOOD against a 7,000-file BAD at -j 16 could
+        # the budget counted GOOD's files only; a 1-file GOOD against a 7,000-file BAD at -j 16 could
         # copy 112,000 files at once. A candidate holds at most every file of GOOD and of BAD.
         with tempfile.TemporaryDirectory() as folder:
             for side, count in (('good', 1), ('bad', 12)):
@@ -2078,7 +2079,7 @@ class StageTest(unittest.TestCase):
         self.addCleanup(self.runner.close)
 
     def test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content(self):
-        # round 3 (L4): Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
+        # Linux moves a file's times in steps of about 4 ms; a fast run (a C program) that rewrote a file
         # in place within the step in which whittle wrote it left time, size and change time as they were, and 6 runs
         # in 15 saw the rewritten file. A clock that does not move is played here by handing back the old stamps.
         folder = self.runner.workspace.stage({'cfg.txt': b'one\n'})  # one file: one tick of a clock that stands still
@@ -2112,7 +2113,7 @@ class StageTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'Windows has no folder a program cannot open or write in by its mode')
     def test_folders_a_run_made_read_only_or_unreadable_still_go(self):
-        # round 3 (L3): rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
+        # rmtree's retry made a file write-only (chmod 0200) and took r-x from a folder; a folder a run
         # left at 555 or 000 kept the work folder in /tmp
         folder = self.runner.workspace.stage({'sub/f.txt': b'one'})
         for name in ('made', 'made2/deep'):
@@ -2411,13 +2412,13 @@ class WaitTest(unittest.TestCase):
         self.assertTrue(stub.wait.call_args.args or 'timeout' in stub.wait.call_args.kwargs)
 
 
-class Round6Test(unittest.TestCase):
-    """Round 6 classes: saved-name spellings, interleaved logs, all error-report shapes, compiler
-    detail lines, whittle run folders and work-folder errors, unequal diff line pairing, speed
-    helpers, random/reordered messages, and JSON trailing commas."""
+class MixedOutputTest(unittest.TestCase):
+    """Outputs that mix other lines into the failure: the input's saved name in any spelling, interleaved logs,
+    every error-report shape, compiler detail lines, whittle's run folders and work-folder errors, random and
+    reordered messages; and the rounds such inputs need (diff's line pairing, letters, comma items)."""
 
     def test_the_inputs_saved_name_in_any_spelling_is_no_new_line_and_a_new_one_still_is(self):
-        # class 1 (C t03/t19 pylint, Java/C# stems, dotted paths, quoted, lower-cased)
+        # pylint's module name, Java/C# stems, dotted paths, quoted, lower-cased
         with tempfile.TemporaryDirectory(prefix='whittle-') as tmp:
             scope = InputScope(tmp, paths=[os.path.join(tmp, 'Prog.java'),
                                            os.path.join(tmp, 'Prog.whittled.java')],
@@ -2451,7 +2452,7 @@ class Round6Test(unittest.TestCase):
                           py_scope.normalize('prog.whittled/helper.py:12: error: oops'))
 
     def test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay(self):
-        # class 2 (C t08 java.util.logging + Python/log4j/Go/Rust/Node JSON loggers)
+        # java.util.logging, and Python, log4j, Go, Rust and Node JSON loggers
         trace = (
             'Exception in thread "main" java.util.concurrent.ExecutionException: '
             'java.lang.IllegalStateException: row 6: invalid value for port\n'
@@ -2501,7 +2502,7 @@ class Round6Test(unittest.TestCase):
         self.assertNotEqual(Lines([jerr1], Source(''), scope).new([jerr2]), '')
 
     def test_first_error_holds_for_every_error_report_shape(self):
-        # class 3: Elm banner, rustc with --> span, webpack/esbuild, tsc, indented MSBuild,
+        # Elm banner, rustc with --> span, webpack/esbuild, tsc, indented MSBuild,
         # linter per-file blocks, jq JSONL
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'),
                            names=['Main.elm', 'app.ts', 'Program.cs', 'app.py', 'events.jsonl'])
@@ -2556,7 +2557,7 @@ class Round6Test(unittest.TestCase):
         self.assertNotIn('beta', signature(flake))
 
     def test_compiler_detail_lines_and_missing_symbol_decide(self):
-        # class 4 (J T08 javac symbol:/location:, gcc/clang/mypy note:)
+        # javac's symbol:/location: lines, gcc/clang/mypy note: lines
         javac_orig = (
             'Prog.java:2: error: cannot find symbol\n'
             'import java.util.Lsit;          // bug A: no such package\n'
@@ -2606,7 +2607,7 @@ class Round6Test(unittest.TestCase):
         self.assertNotEqual(signature(mypy1), signature(mypy2))
 
     def test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart(self):
-        # class 4d (E t01/t17/t20 pytest & unittest test ids with whittle run folder)
+        # pytest and unittest test ids holding whittle's run folder
         with tempfile.TemporaryDirectory(prefix='whittle-') as tmp:
             root = os.path.basename(tmp)
             scope = InputScope(tmp, paths=[os.path.join(tmp, 'tests', 'test_invoice.py'),
@@ -2663,7 +2664,7 @@ class Round6Test(unittest.TestCase):
         self.assertEqual(late_runs(ended[:1], set_itself), '')  # none went past it
 
     def test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched(self):
-        # class 4e (E t11/t16: pytest walks shared %TEMP% and hits another whittle's vanished dir)
+        # pytest walks the shared temp folder and hits another whittle's folder, gone mid-walk
         runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None,
                                                           any_failure=False))
         try:
@@ -2688,7 +2689,7 @@ class Round6Test(unittest.TestCase):
             runner.close()
 
     def test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines(self):
-        # class 4b & 5c: unittest/pytest dotless `F`/`E` progress and node:internal/test_runner
+        # unittest/pytest progress of `F`/`E` without dots, and node:internal/test_runner frames
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cart.json'])
         ut_orig = '....E..F\nERROR: test_a (t.T)\nValueError: bad\n'
         ut_ans = 'E\nERROR: test_a (t.T)\nValueError: bad\n'
@@ -2717,7 +2718,7 @@ class Round6Test(unittest.TestCase):
         self.assertEqual(_pair_lines([b'x = 3'], [b'x = 1', b'x = 2']), [(0, 1)])
 
     def test_unequal_diff_replace_hunk_pairs_matching_lines(self):
-        # class 4f (E t04: 3 old lines replaced by 4 new lines in a JSON object)
+        # 3 old lines replaced by 4 new lines in a JSON object
         good = (b'{\n  "server": {\n    "port": 8080,\n    "hosts": ["10.0.0.1"],\n'
                 b'    "debug": false\n  }\n}\n')
         bad = (b'{\n  "server": {\n    "port": 80,\n    "hosts": ["10.0.0.1", "10.0.0.9"],\n'
@@ -2736,13 +2737,13 @@ class Round6Test(unittest.TestCase):
         self.assertEqual(json.loads(reverted)['server']['port'], 8080)
 
     def test_letters_only_splits_long_runs_without_retrying_every_token(self):
-        # class 4g: letters() must only mark split >16-byte runs removable, not every other token
+        # letters() must only mark split >16-byte runs removable, not every other token
         groups = letters(b'fn main() { let x = aaaaaaaaaaaaaaaaaaaaa; }')
         non_long_removable = [u for u, rem in groups if rem and u != [b'a']]
         self.assertEqual(non_long_removable, [])
 
     def test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask(self):
-        # class 5c (asyncio Task-N) & 5e (set/dict printed in different order)
+        # asyncio's Task-N numbers, and a set or dict printed in another order
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['jobs.json'])
         t17 = "future: <Task finished name='Task-17' coro=<work() done> exception=ValueError('x')>\n"
         t2 = t17.replace('Task-17', 'Task-2')
@@ -2758,7 +2759,7 @@ class Round6Test(unittest.TestCase):
         self.assertNotEqual(Lines([s1, s2], Source(''), scope).new([s4]), '')
 
     def test_bun_build_first_error_bun_test_no_echoed_source_and_jq_line_number(self):
-        # class 3 & 5c: bun build keeps FIRST error (not last under `at`); bun test never pulls
+        # bun build keeps the FIRST error (not last under `at`); bun test never pulls
         # echoed `54 | test(...)` context lines into target; jq `(at <stdin>:4)` line number masked
         bun_build = (
             '46 | const LIMITS = { max: 10 };\n'
@@ -2799,7 +2800,7 @@ class Round6Test(unittest.TestCase):
         self.assertEqual(signature(jq4), signature(jq1))
 
     def test_passing_test_lines_and_tool_lock_chatter_are_no_new_lines(self):
-        # class 4b & Q1 t19: passing-test lines & cargo file-lock chatter never false-flag Lines
+        # passing-test lines and cargo's file-lock chatter are never new lines (Lines)
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cart.json'])
         orig = '✖ price parses [gadget] (0.5ms)\n  AssertionError: bad price\n'
         with_pass = (
@@ -2820,7 +2821,7 @@ class Round6Test(unittest.TestCase):
             [orig + 'FAILED tests/test_a.py::test_other - ValueError: boom\n']), '')
 
     def test_item_rounds_split_comma_items_and_empty_brackets(self):
-        # class 6 & 5c: comma-separated items inside containers + emptying single-item brackets
+        # comma-separated items inside containers, and emptying single-item brackets
         from whittlelib.rounds import item_rounds
         data = b'{"a":1,"b":2,"c":3}'
         rounds = item_rounds(data)
@@ -2838,7 +2839,7 @@ class Round6Test(unittest.TestCase):
         self.assertTrue(any(b'customer: &str' in items for items in rs_rems), rs_rems)
 
     def test_a_failure_about_the_inputs_own_folder_named_like_a_work_folder_is_not_whittles(self):
-        # class 4e: only a failure about a whittle work folder is whittle's doing. A folder the input lies in is the
+        # only a failure about a whittle work folder is whittle's doing. A folder the input lies in is the
         # user's own, though it be named like one (a project folder `whittle-...` under the temp folder here)
         runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False))
         try:
@@ -2853,7 +2854,7 @@ class Round6Test(unittest.TestCase):
             runner.close()
 
     def test_a_loggers_line_under_a_python_message_is_not_part_of_it(self):
-        # class 2 (Python logging): what follows an exception's message past a blank line is the message's, but a
+        # Python logging: what follows an exception's message past a blank line is the message's, but a
         # logger's status line printed there is the program's own output: it changes from run to run, and split one
         # failure in two
         said = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
@@ -2865,7 +2866,7 @@ class Round6Test(unittest.TestCase):
         self.assertIn('disk full', signature(said.format(after='ERROR: disk full\n')))
 
     def test_a_json_loggers_word_level_and_pythons_dashed_format_are_status_lines(self):
-        # class 2 (mutant worker's lead, r8): `{"level":"info",...}` (pino/winston/bunyan with a word level) and Python's
+        # `{"level":"info",...}` (pino/winston/bunyan with a word level) and Python's
         # `%(asctime)s - %(levelname)s - %(message)s` were read as program output, so a row count in them that changes
         # from run to run was a new line, and under a message a part of the error
         said = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
@@ -2883,7 +2884,7 @@ class Round6Test(unittest.TestCase):
             self.assertNotEqual(Lines([first], Source(''), scope).new([second]), '', first)
 
     def test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it(self):
-        # class 2 (Node): a message above a blank line, and under the blank line the program's own logger line before the
+        # Node: a message above a blank line, and under the blank line the program's own logger line before the
         # frames. The logger's status line changes from run to run and is no part of the message; its error line is
         stack = ('    at validate (C:\\app\\ledger.js:8:11)\n'
                  '    at Module._compile (node:internal/modules/cjs/loader:1:1)\n')
@@ -2893,7 +2894,7 @@ class Round6Test(unittest.TestCase):
         self.assertIn('disk full', signature(said.format(log='ERROR: disk full')))
 
     def test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line(self):
-        # class 2 (error_lines): with neither traceback nor diagnostic, the error line is the last one that looks like
+        # error_lines: with neither traceback nor diagnostic, the error line is the last one that looks like
         # an error. A logger's status line printed after it holds words like `failure` or `error`, and was taken for it
         for noise in ('INFO: retrying after failure\n', '2026-12-19 20:00:01 INFO worker: still failing\n',
                       '{"level":30,"msg":"giving up after error"}\n'):
@@ -2903,7 +2904,7 @@ class Round6Test(unittest.TestCase):
                       signature('Divide by zero error.\n2026-12-19 20:00:01 ERROR worker: bad checksum\n'))
 
     def test_an_answer_that_keeps_a_banners_heading_alone_loses_the_first_error(self):
-        # class 3 (Elm, CMake): the blank line under a banner heading is crossed, so the paragraph under the heading is
+        # Elm, CMake: the blank line under a banner heading is crossed, so the paragraph under the heading is
         # part of its first error: the heading alone is not that error
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['Main.elm'])
         elm = ('-- TYPE MISMATCH -------------------------------------------- src/Main.elm\n\n'
@@ -2918,8 +2919,9 @@ class Round6Test(unittest.TestCase):
         self.assertNotEqual(Lines([elm], Source('add "one" 2'), scope).new([heading]), '')
 
 
-class Round6ReviewTest(unittest.TestCase):
-    """What the review of round 6 found (each red on 9872a39)."""
+class OutputEdgeCasesTest(unittest.TestCase):
+    """Six cases a code review found in reading output: logger lines, a long token, rustc's first error, an empty
+    quoted value, a random word (each fails on 9872a39, before the fixes)."""
 
     def test_a_loggers_error_line_is_no_test_summary(self):
         # `%(levelname)s %(name)s - %(message)s` prints `ERROR loader - ...` like a pytest summary line: read as the
@@ -2987,7 +2989,7 @@ class Round6ReviewTest(unittest.TestCase):
 
 
 class LinkerTest(unittest.TestCase):
-    """A linker's errors say no `error:` of their own (tester D t22: every link failure was read as gcc's last line
+    """A linker's errors say no `error:` of their own (every link failure was read as gcc's last line
     `collect2: error: ld returned 1 exit status`, so an answer missing another symbol was verified)."""
 
     GNU = ("/usr/bin/ld: /tmp/ccgTJkp7.o: in function `summarize_region':\n"
@@ -3030,7 +3032,7 @@ class LinkerTest(unittest.TestCase):
         self.assertIn('undefined symbol: load_monthly_sales_totals', signature(lld))
 
     def test_gccs_where_line_over_a_warning_is_no_new_line_but_over_an_error_it_is(self):
-        # tester D t22 with the linker read: a shrunk link.c warned under `link.c: In function 'f':`, that header was
+        # with the linker read: a shrunk link.c warned under `link.c: In function 'f':`, that header was
         # a line the original never printed, and every such answer was searched again until the time ran out
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['link.c', 'link.whittled.c'])
         lines = Lines([self.GNU], Source('int f(void) { return g(); }\n'), scope)
@@ -3054,8 +3056,10 @@ class LinkerTest(unittest.TestCase):
                                  'make: *** [in.mk:11: build] Error 1\n')[4], 'diagnostic')
 
 
-class Port7Test(unittest.TestCase):
-    """Round 7: five things the other round-6 build did, ported (each red on eb3941d)."""
+class VaryingOutputTest(unittest.TestCase):
+    """What changes from run to run or from runner to runner is no new failure: a set's order, a test runner's own
+    frames, whittle's run folders in every spelling (each fails on eb3941d, before they were ported from another
+    build)."""
     ROOT = os.path.join(tempfile.gettempdir(), 'whittle-t2rpmwcj')
 
     def scope(self, name='test_invoice.py'):
@@ -3063,7 +3067,7 @@ class Port7Test(unittest.TestCase):
         return InputScope(self.ROOT, names=[name, f'{stem}.whittled{ext}'])
 
     def test_a_set_printed_in_another_order_is_the_same_failure(self):
-        # round 5's open 5e: Python prints a set in an order that changes with each process's
+        # Python prints a set in an order that changes with each process's
         # string hashes, so the original's runs can agree and the answer's print another order
         said = ('Traceback (most recent call last):\n  File "x.py", line 3, in <module>\n'
                 'ValueError: unknown keys {}\n')
@@ -3081,7 +3085,7 @@ class Port7Test(unittest.TestCase):
                             signature(said.format("{'b': 2, 'a': 1}")))
 
     def test_a_test_runners_own_frames_are_no_new_line(self):
-        # tester J T04 (node --test, capped): with one test left node's stack shows its runner's
+        # node --test under --max-runs: with one test left node's stack shows its runner's
         # `Test.start` where the original's showed `Test.run`: NOT verified for the right answer
         frames = ("AssertionError [ERR_ASSERTION]: price is not a number: 1,50\n"
                   "    at TestContext.<anonymous> (C:\\x\\test_cart.test.js:9:12)\n"
@@ -3108,7 +3112,7 @@ class Port7Test(unittest.TestCase):
                             .new([mine.format('stock')]), '')
 
     def test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling(self):
-        # tester E t01: pytest's test ids carried the run folder, which differs per worker
+        # pytest's test ids carried the run folder, which differs per worker
         pytest = ('FAILED {}::test_rate_bad_divisor - ZeroDivisionError: division by zero\n'
                   "FAILED {}::test_rate_missing_country - KeyError: 'IT'\n"
                   '3 failed, 9 passed in 0.1s\n')

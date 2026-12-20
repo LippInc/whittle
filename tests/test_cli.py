@@ -2458,8 +2458,10 @@ class NumbersTest(CliTest):
         self.assertIn(b'AssertionError: 95 != 100', ran.stderr, out)
 
     def test_a_number_that_says_where_in_the_input_may_change(self):
-        # a place moves as the input shrinks (jq's `line 21` was `line 4`, c05): no search again for it
-        path = self.write('cfg.json', '{\n' + ''.join(f'  "k{i}": {i},\n' for i in range(30)) + '  "bad": nope\n}\n')
+        # a place moves as the input shrinks (jq's `line 21` was `line 4`, c05), also where the input holds the word
+        # `line` (read as copied from it, then the number was compared)
+        path = self.write('cfg.json', '{\n' + ''.join(f'  "line{i}": {i},\n' for i in range(30))
+                          + '  "column": "char",\n  "bad": nope\n}\n')
         code, out = whittle('shrink', path, '--', PY, '-c', 'import json, sys; json.load(open(sys.argv[1]))', '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('Expecting value: line N column N (char N)', out)

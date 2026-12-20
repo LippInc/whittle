@@ -568,9 +568,10 @@ def numbers_said(parsed, source):
     if form == 'tests':
         return {name: numbers_said(sub, source).get('', []) for name, sub in said if sub}
     statements = ([[diagnostic(said)[1]]] if form == 'diagnostic' else [said] * bool(said)) + list(causes)
-    messages = [' '.join(line.strip() for line in statement if line.strip()) for statement in statements]
-    text = ' '.join(mask(message, source, 2000, numbers=True) for message in messages)
-    return {'': NUMERAL.findall(WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', text)))}
+    # places and positions go first: the strict mask reads `line` as <in> where the input has that word (c05)
+    messages = [WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', ' '.join(line.strip() for line in statement if line.strip())))
+                for statement in statements]
+    return {'': NUMERAL.findall(' '.join(mask(message, source, 2000, numbers=True) for message in messages))}
 
 
 def failing_tests(parsed, source=None):

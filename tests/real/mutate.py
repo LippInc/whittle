@@ -370,7 +370,7 @@ MUTANTS = [
     ('missing-key words looked for in all the text before each quote', 'm = MISSING_KEY_BEFORE.search(text, after, start)', 'm = MISSING_KEY_BEFORE.search(text, 0, start)', 'test_many_quoted_values_take_no_time'),
     # fix/verdict 2026-12-20 (attack-fresh2 t04, t26; attack-fresh c36): one per rule of Lines.other_numbers
     ('numbers not compared (t26, c36)', "                other = self.other_numbers(text or '')", "                other = ''", 'test_a_go_panic_with_other_indexes_is_searched_again_keeping_them'),
-    ('a place in the input read as a number (c05)', "NUMERAL.findall(WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', text)))", "NUMERAL.findall(PLACE.sub(' ', text))", 'test_a_number_that_says_where_in_the_input_may_change'),
+    ('a place in the input read as a number (c05)', "messages = [WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', ' '.join(", "messages = [(PLACE.sub(' ', ' '.join(", 'test_a_number_that_says_where_in_the_input_may_change'),
     ("a number the original's runs differ in compared", 'if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)', 'if any(number != runs[0][at]', 'test_a_number_that_changes_from_run_to_run_may_change'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing

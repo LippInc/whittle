@@ -10,7 +10,9 @@ Run from the repository root:   python -m unittest discover -s tests -k test_bus
 import json
 import os
 import re
+import subprocess
 import sys
+import time
 import unittest
 
 from test_cli import PY, CliTest, read, whittle
@@ -21,24 +23,43 @@ from whittlelib.search import CHECKS, PROBES  # noqa: E402
 LOAD = 2.5  # seconds each run sleeps once the machine is 'busy': past the ~1.2-1.5 s whittle sets for a quick script
 RAISED = 'the machine is slower than when whittle timed your command: timeout raised to'
 
-# argv: the input, the folder its runs are counted in, how many runs are quick, then how long every run sleeps
+# argv: the input, the folder its runs are counted in, how many runs are quick, then how long every run sleeps, and how
+# long a run sleeps once the machine is 'busy' (LOAD, or more where this machine is slow already: see calibrated_load)
 LOADED = '''import json, os, sys, time, uuid
-path, runs, fast, base = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4])
+path, runs, fast, base, load = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5])
 data = open(path, 'rb').read()
 before = len(os.listdir(runs))
 with open(os.path.join(runs, uuid.uuid4().hex), 'w') as f:
     json.dump({'path': os.path.abspath(path), 'data': data.decode()}, f)
 if before >= fast:
-    time.sleep(%r)
+    time.sleep(load)
 if b'X' in data and b'Y' not in data:
     time.sleep(600)
 time.sleep(base)
 if b'BUG' in data:
     raise ValueError('bad input: BUG')
-''' % LOAD
+'''
 
 SHRINK_FAST = 4  # shrink: the original where it is, twice more (trust), then copied alone once (runs_as_here)
 DIFF_FAST = 7  # diff of two files: BAD where it is 3x (trust), GOOD 3x, then BAD copied alone once (settle)
+
+
+def calibrated_load(script, folder):
+    """How long a 'busy' run must sleep here: LOAD where a quick run takes what it takes on a quiet machine, more where
+    this machine is slow already. whittle's timeout is 3x its slowest quick run + 1 s; a run that sleeps less than that
+    never goes past it, and the search never raises it (a full suite on a loaded machine: 'timeout raised' missing).
+    The slowest of three quick runs (a whole process each, as whittle times them) stands for the machine now."""
+    runs = os.path.join(folder, 'calibration')
+    os.makedirs(runs)
+    data = os.path.join(folder, 'calibration.txt')
+    with open(data, 'w') as f:
+        f.write('alpha\n')
+    slowest = 0.0
+    for _ in range(3):
+        start = time.monotonic()
+        subprocess.run([PY, script, data, runs, '3', '0', '0'], check=True)
+        slowest = max(slowest, time.monotonic() - start)
+    return max(LOAD, 6 * slowest + 1.8)
 
 
 class BusyMachineTest(CliTest):
@@ -47,7 +68,8 @@ class BusyMachineTest(CliTest):
         script = self.write('loaded.py', LOADED)
         runs = self.state('runs')
         os.makedirs(runs)
-        return [PY, script, '{}', runs, str(fast), str(base)], runs
+        load = calibrated_load(script, os.path.join(self.dir, 'calibrate'))
+        return [PY, script, '{}', runs, str(fast), str(base), str(load)], runs
 
     def runs(self, folder):
         """Every run the fixture made: (the path it was given, its input's text)."""

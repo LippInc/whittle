@@ -4,6 +4,7 @@ Run from the repository root with only the standard library:   python -m unittes
 The git tests skip themselves when git is not installed.
 """
 import collections
+import concurrent.futures
 import contextlib
 import json
 import re
@@ -32,6 +33,14 @@ def whittle(*args, cwd=None, env=None, timeout=600):
     """Run whittle; return (exit code, everything it printed)."""
     done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, env=env, timeout=timeout)
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')
+
+
+def together(*jobs):
+    """Run each job (a function of no arguments) in a thread of its own, side by side, and return what each returned,
+    in order; a job's exception is raised here. For whittle runs that do not touch one another: each waits on
+    processes, so the test takes as long as its slowest run, not all of them."""
+    with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
+        return [future.result() for future in [pool.submit(job) for job in jobs]]
 
 
 def price_list(items=40, bad_at=23):
@@ -122,15 +131,19 @@ class ShrinkTest(CliTest):
     def test_a_key_with_a_dash_a_dot_or_a_digit_is_a_different_failure_too(self):
         # held-out attack: keys of letters and _ only stayed in the fingerprint, so 'tax-rate' drifted to
         # 'unit-price' (and rate2 to price2, tax.rate to unit.price), with "verified"
-        for price, rate in (('unit-price', 'tax-rate'), ('price2', 'rate2'), ('unit.price', 'tax.rate')):
+        cases = (('unit-price', 'tax-rate'), ('price2', 'rate2'), ('unit.price', 'tax.rate'))
+
+        def shrink(number, price, rate):  # one folder of its own each, so the three searches run side by side
             items = [{'sku': f'A{i}', price: i + 0.5, rate: 0.2} for i in range(12)]
             del items[7][rate]
-            path = self.write('inv.json', json.dumps({'items': items}, indent=2))
-            script = self.write('inv.py', f'import json, sys\nfor item in json.load(open(sys.argv[1]))["items"]:\n'
-                                          f'    total = item["{price}"] * (1 + item["{rate}"])\n')
-            code, out = whittle('shrink', path, '--', PY, script, '{}')
+            path = self.write(f'{number}/inv.json', json.dumps({'items': items}, indent=2))
+            script = self.write(f'{number}/inv.py', f'import json, sys\nfor item in json.load(open(sys.argv[1]))["items"]:\n'
+                                                    f'    total = item["{price}"] * (1 + item["{rate}"])\n')
+            return script, whittle('shrink', path, '--', PY, script, '{}')
+        ran = together(*[lambda n=n, case=case: shrink(n, *case) for n, case in enumerate(cases)])
+        for n, ((_, rate), (script, (code, out))) in enumerate(zip(cases, ran)):
             self.assertEqual(code, 0, out)
-            done = subprocess.run([PY, script, os.path.join(self.dir, 'inv.whittled.json')], capture_output=True)
+            done = subprocess.run([PY, script, os.path.join(self.dir, str(n), 'inv.whittled.json')], capture_output=True)
             self.assertIn(f"KeyError: '{rate}'", done.stderr.decode(), out)  # the answer still lacks the rate
 
     def test_keys_differing_only_in_digits_are_different_failures(self):
@@ -261,15 +274,18 @@ class ShrinkTest(CliTest):
 
     def test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts(self):
         path = os.path.join(self.dir, 'list.mbox')
-        subprocess.run([PY, fixture('make_mailbox.py'), path, '200'], check=True)
-        code, out = whittle('shrink', path, '--', PY, fixture('mailstats.py'), '{}')
+        subprocess.run([PY, fixture('make_mailbox.py'), path, '40'], check=True)  # both stdlib bugs are in 40 messages too
+        drift = os.path.join(self.dir, 'drift.mbox')  # a copy of its own: the two searches run side by side
+        shutil.copyfile(path, drift)
+        (code, out), (_, _) = together(
+            lambda: whittle('shrink', path, '--', PY, fixture('mailstats.py'), '{}'),
+            lambda: whittle('shrink', drift, '--any-failure', '--', PY, fixture('mailstats.py'), '{}'))
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: IndexError: .+ in startswith_fws')
         result = read(os.path.join(self.dir, 'list.whittled.mbox'))
         self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
         self.assertLess(len(result), 120)
-        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.py'), '{}')
-        self.assertEqual(read(os.path.join(self.dir, 'list.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
+        self.assertEqual(read(os.path.join(self.dir, 'drift.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
 
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())
@@ -281,10 +297,11 @@ class ShrinkTest(CliTest):
         self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
 
     def test_same_answer_with_one_or_four_jobs(self):
+        paths = {jobs: self.write(f'j{jobs}.json', price_list(items=12, bad_at=7)) for jobs in ('1', '4')}
+        ran = together(*[lambda jobs=jobs: whittle('shrink', paths[jobs], '-j', jobs, '--', PY, fixture('price.py'), '{}')
+                         for jobs in paths])  # side by side: the two searches share nothing
         results = []
-        for jobs in ('1', '4'):
-            path = self.write(f'j{jobs}.json', price_list(items=12, bad_at=7))
-            code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.py'), '{}')
+        for jobs, (code, out) in zip(paths, ran):
             self.assertEqual(code, 0, out)
             results.append(read(os.path.join(self.dir, f'j{jobs}.whittled.json')))
         self.assertEqual(results[0], results[1])
@@ -487,7 +504,9 @@ class ShrinkTest(CliTest):
 
     def test_nothing_to_remove_reads_100_percent(self):
         code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
+        self.assertEqual(read(os.path.join(self.dir, 'x.whittled.txt')), b'BOOM')  # nothing went: the answer is the input
 
     def test_a_long_answer_is_saved_not_printed(self):
         lines = ''.join(f'line {i}\n' for i in range(100)) + 'BOOM\n'  # --max-runs 6: the first runs and the check,
@@ -615,7 +634,9 @@ class ShrinkTest(CliTest):
                 stderr=subprocess.STDOUT, start_new_session=True)))
         for number, temp, pids, proc in cases:
             deadline = time.monotonic() + 30
-            while not (os.path.exists(pids) and len(read(pids).split()) >= 2) and time.monotonic() < deadline:
+            # the first run, which times the original, starts alone and hangs (no timeout is set yet): no second run
+            # ever starts, so a wait for two pids always ran out its 30 s (61 s for the two cases). Any run's pid will do.
+            while not (os.path.exists(pids) and read(pids).split()) and time.monotonic() < deadline:
                 time.sleep(0.1)
         time.sleep(0.5)
         for number, temp, pids, proc in cases:
@@ -1375,7 +1396,7 @@ class DiffTest(CliTest):
     def test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran(self):
         # the same for two files: the by-hunk round refined every edit a second time, so no
         # candidate from round 2 on was known again by diff's memory and the second search ran them all again. Ten
-        # one-line changes, each between kept lines; the answer is A2's. 24 runs here, 27 when they run again
+        # one-line changes, each between kept lines; the answer is A2's. 25 runs here, 28 when they run again
         alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
 
         def prog(a1, a2, f):
@@ -1384,7 +1405,9 @@ class DiffTest(CliTest):
                 lines += [f'F{i} = {f}\n', '# keep\n']
             return ''.join(lines) + 'for v in (A2, A1):\n    if v != "ok":\n        raise ValueError(f"bad value {v!r}")\n'
         good, bad = self.write('g.py', prog('ok', 'ok', 0)), self.write('b.py', prog(beta, alpha, 1))
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, '{}')
+        # --timeout 60: no run is near it, and with one given a run that a loaded machine slows past the timeout whittle
+        # would set (3x the slowest first run + 1 s) is not run again: that extra run made 26 of the 25 counted below
+        code, out = whittle('diff', good, bad, '-j', '1', '--timeout', '60', '--', PY, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('1 of 10 changes cause it', out)
@@ -2740,22 +2763,20 @@ class MixedOutputCliTest(CliTest):
         self.assertIn('verified: fails as the target in 5/5 runs', out)
 
     def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
+        # three searches that share nothing: they run side by side, each in a folder of its own
         # a message with a random token and a long echo of the input shrinks to the minimal input
         prog_a = self.write(
-            'rand_echo.py',
+            'a/rand_echo.py',
             'import secrets, sys\n'
             't = open(sys.argv[1], encoding="utf-8").read()\n'
             'tok = "tok_" + secrets.token_hex(4) + "z"\n'
             'if "BOOM" in t:\n'
             '    raise ValueError(f"bad payload {t!r} at {tok}")\n',
         )
-        p_a = self.write('echo.txt', 'a' * 30 + 'BOOM' + 'b' * 30)
-        code, out = whittle('shrink', p_a, '-j', '2', '--runs', '3', '--', PY, prog_a, '{}')
-        self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'echo.whittled.txt')), b'BOOM')
+        p_a = self.write('a/echo.txt', 'a' * 30 + 'BOOM' + 'b' * 30)
         # long >120-char error with random tail token + echoed field triggers steady()+2nd search
         prog_long = self.write(
-            'rand_long.py',
+            'long/rand_long.py',
             'import json, secrets, sys\n'
             'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'if d.get("bad"):\n'
@@ -2765,14 +2786,10 @@ class MixedOutputCliTest(CliTest):
             'organization workspace during async validation check: bad value on field for '
             'sku {sku!r} [span={tok}]")\n',
         )
-        p_long = self.write('long.json', json.dumps({'pad': 'x' * 60, 'sku': 'ITEM-1', 'bad': 1}))
-        code, out = whittle('shrink', p_long, '-j', '2', '--runs', '2', '--', PY, prog_long, '{}')
-        self.assertEqual(code, 0, out)
-        self.assertIn('verified: fails as the target in 2/2 runs', out)
-        self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long.whittled.json')))
+        p_long = self.write('long/long.json', json.dumps({'pad': 'x' * 60, 'sku': 'ITEM-1', 'bad': 1}))
         # a set printed in another order by each process
         prog_e = self.write(
-            'set_order.py',
+            'set/set_order.py',
             'import random, sys\n'
             't = open(sys.argv[1], encoding="utf-8").read()\n'
             'if "BAD" in t:\n'
@@ -2781,11 +2798,19 @@ class MixedOutputCliTest(CliTest):
             '    s = "{" + ", ".join(repr(x) for x in items) + "}"\n'
             '    raise ValueError(f"missing required keys {s} in config")\n',
         )
-        p_e = self.write('set.txt', 'ok1\nok2\nBAD\nok3\n')
-        code, out = whittle('shrink', p_e, '-j', '2', '--runs', '3', '--', PY, prog_e, '{}')
+        p_e = self.write('set/set.txt', 'ok1\nok2\nBAD\nok3\n')
+        (code, out), (code_long, out_long), (code_e, out_e) = together(
+            lambda: whittle('shrink', p_a, '-j', '2', '--runs', '3', '--', PY, prog_a, '{}'),
+            lambda: whittle('shrink', p_long, '-j', '2', '--runs', '2', '--', PY, prog_long, '{}'),
+            lambda: whittle('shrink', p_e, '-j', '2', '--runs', '3', '--', PY, prog_e, '{}'))
         self.assertEqual(code, 0, out)
-        self.assertIn('verified: fails as the target in 3/3 runs', out)
-        self.assertEqual(read(os.path.join(self.dir, 'set.whittled.txt')).strip(), b'BAD')
+        self.assertEqual(read(os.path.join(self.dir, 'a', 'echo.whittled.txt')), b'BOOM')
+        self.assertEqual(code_long, 0, out_long)
+        self.assertIn('verified: fails as the target in 2/2 runs', out_long)
+        self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long', 'long.whittled.json')))
+        self.assertEqual(code_e, 0, out_e)
+        self.assertIn('verified: fails as the target in 3/3 runs', out_e)
+        self.assertEqual(read(os.path.join(self.dir, 'set', 'set.whittled.txt')).strip(), b'BAD')
 
     def test_json_trailing_commas_shrink_even_when_strings_hold_commas(self):
         # a JSON file with `[,]` inside a string still drops the trailing commas outside strings
@@ -2808,8 +2833,9 @@ class MixedOutputCliTest(CliTest):
 
     def test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields(self):
         # asyncio's Task-N numbers: 12 tasks shrink to 1; and single-line JSON drops the fields it does not need
+        # (two searches that share nothing: side by side, each in a folder of its own)
         async_prog = self.write(
-            'async_app.py',
+            'async/async_app.py',
             'import asyncio, gc, json, sys\n'
             'rows = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'async def work(r):\n'
@@ -2825,26 +2851,27 @@ class MixedOutputCliTest(CliTest):
             'asyncio.run(main())\n',
         )
         rows = [{'id': i, 'name': f'item_{i}'} for i in range(12)] + [{'id': 99, 'bad': True}]
-        ap = self.write('tasks.json', json.dumps(rows, indent=2))
-        code, out = whittle('shrink', ap, '-j', '4', '--runs', '2', '--', PY, async_prog, '{}')
-        self.assertEqual(code, 0, out)
-        ans = json.loads(read(os.path.join(self.dir, 'tasks.whittled.json')))
-        self.assertEqual(len(ans), 1, out)
-        self.assertTrue(ans[0].get('bad'), ans)
-        # single-line JSON: no `"":400` or `"":{}` remnants left behind
+        ap = self.write('async/tasks.json', json.dumps(rows, indent=2))
         jprog = self.write(
-            'jone.py',
+            'one/jone.py',
             'import json, sys\n'
             'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'if d.get("code") == 1 and d.get("msg") == "boom":\n'
             '    raise ValueError("disk full")\n',
         )
-        jp = self.write('one.json',
+        jp = self.write('one/one.json',
                         '{"id":1,"code":1,"meta":{"a":"x","b":"y"},"msg":"boom","status":400}')
-        code, out = whittle('shrink', jp, '-j', '4', '--runs', '2', '--', PY, jprog, '{}')
+        (code, out), (code_one, out_one) = together(
+            lambda: whittle('shrink', ap, '-j', '4', '--runs', '2', '--', PY, async_prog, '{}'),
+            lambda: whittle('shrink', jp, '-j', '4', '--runs', '2', '--', PY, jprog, '{}'))
         self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'one.whittled.json')),
-                         b'{"code":1,"msg":"boom"}', out)
+        ans = json.loads(read(os.path.join(self.dir, 'async', 'tasks.whittled.json')))
+        self.assertEqual(len(ans), 1, out)
+        self.assertTrue(ans[0].get('bad'), ans)
+        # single-line JSON: no `"":400` or `"":{}` remnants left behind
+        self.assertEqual(code_one, 0, out_one)
+        self.assertEqual(read(os.path.join(self.dir, 'one', 'one.whittled.json')),
+                         b'{"code":1,"msg":"boom"}', out_one)
 
 
 if __name__ == '__main__':

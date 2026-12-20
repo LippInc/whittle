@@ -2581,6 +2581,22 @@ class Round6Test(unittest.TestCase):
             real_b = real_a.replace('pkg_a', 'pkg_b')
             self.assertNotEqual(signature(real_a, scope), signature(real_b, scope))
 
+    def test_a_run_folder_reached_by_climbing_from_the_working_folder_leaves_no_dots(self):
+        # CI 12-20 (Linux): pytest names a candidate outside its rootdir as ../../../tmp/whittle-x/r3/test_invoice.py,
+        # and the target read '../../../..test_invoice.py::test_a'
+        with tempfile.TemporaryDirectory(prefix='whittle-') as tmp:
+            cand = os.path.join(tmp, 'r3', 'test_invoice.py')
+            try:
+                climb = os.path.relpath(cand, os.getcwd()).replace('\\', '/')
+            except ValueError:  # Windows: the temp folder on another drive has no relative path
+                self.skipTest('no relative path to the temp folder')
+            scope = InputScope(tmp, names=['test_invoice.py'])
+            self.assertEqual(scope.normalize(f'{climb}::test_a: KeyError'), 'test_invoice.py::test_a: KeyError')
+            self.assertEqual(scope.normalize(f'FAILED {climb}::test_a'), 'FAILED test_invoice.py::test_a')
+            # a real relative path that climbs to another folder stays as it is
+            self.assertEqual(scope.normalize('../../srv/app/test_invoice.py::test_a'),
+                             '../../srv/app/test_invoice.py::test_a')
+
     def test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched(self):
         # class 4e (E t11/t16: pytest walks shared %TEMP% and hits another whittle's vanished dir)
         runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None,

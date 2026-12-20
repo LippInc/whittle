@@ -210,6 +210,12 @@ def _match_case(sample, replacement):
     return replacement
 
 
+def forms(path):
+    """A path as given and with its links resolved: a program names its own file by the resolved path (macOS: the temp
+    folder /var/... is /private/var/...; a project reached through a link)."""
+    return {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}
+
+
 class InputScope:
     """Which file paths belong to the input being changed during a search (their line numbers move as the input
     shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
@@ -220,7 +226,7 @@ class InputScope:
         self.temp = os.path.normcase(os.path.abspath(temp))
         self.real_temp = os.path.normcase(os.path.realpath(temp))
         self.root_name = os.path.basename(self.temp.rstrip('\\/'))
-        self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+        self.paths = {form for p in paths if p for form in forms(p)}
         self.names = {os.path.normcase(n) for n in names if n}
         self.raw_names = [n for n in names if n]
         self.relative_is_input = relative_is_input
@@ -241,7 +247,7 @@ class InputScope:
 
     def add_path(self, path):
         if path:
-            self.paths.add(os.path.normcase(os.path.abspath(path)))
+            self.paths |= forms(path)
             base = os.path.basename(path)
             self.names.add(os.path.normcase(base))
             if base not in self.raw_names:
@@ -377,11 +383,12 @@ class InputScope:
             return True
         norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
         if norm:
-            try:
-                if os.path.commonpath([self.temp, norm]) == self.temp:
-                    return True
-            except ValueError:
-                pass
+            for root in (self.temp, self.real_temp):
+                try:
+                    if os.path.commonpath([root, norm]) == root:
+                        return True
+                except ValueError:
+                    pass
             if norm in self.paths:
                 return True
         base = os.path.normcase(os.path.basename(path.replace('\\', '/')))

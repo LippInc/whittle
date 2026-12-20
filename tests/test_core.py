@@ -16,7 +16,7 @@ import tarfile
 import sys
 import tempfile
 import threading
-import time
+import time  # speed asserts on in-process work use process_time: load elsewhere cannot fail them
 import tracemalloc
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -1215,6 +1215,29 @@ class Round4FormatsTest(unittest.TestCase):
             rel_py = 'Traceback (most recent call last):\n  File "pkg/app.py", line {line}, in run\nValueError: bad\n'
             self.assertEqual(signature(rel_py.format(line=10), scope_tree),
                              signature(rel_py.format(line=25), scope_tree))
+
+    def test_a_run_folder_reached_through_a_link_is_still_the_input(self):
+        # macOS CI: the temp folder /var/... is /private/var/..., and Python names its script by the resolved path,
+        # so a file in whittle's run folder was read as the fixed program and kept its moving line number
+        with tempfile.TemporaryDirectory() as real:
+            link = real + '-link'
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', link, real], capture_output=True, check=True)
+            else:
+                os.symlink(real, link)
+            self.addCleanup(os.rmdir if os.name == 'nt' else os.remove, link)
+            resolved = os.path.join(os.path.realpath(link), '7', 'run.py')
+            given = os.path.join(link, '7', 'run.py')
+            self.assertNotEqual(os.path.normcase(resolved), os.path.normcase(given))
+            outside = os.path.join(os.path.dirname(real), 'prog', 'run.py')
+            for said in (resolved, given):  # the run folder is what mkdtemp gave: the link
+                scope = InputScope(link, names=['run.py'])  # as whittle makes it: the input's name is known
+                self.assertTrue(scope.is_input(said), said)
+                self.assertFalse(scope.is_input(outside))
+                frame = f'Traceback (most recent call last):\n  File "{said}", line {{}}, in run\nValueError: bad\n'
+                self.assertEqual(signature(frame.format(10), scope), signature(frame.format(25), scope))
+            scope = InputScope(link, paths=[os.path.join(link, 'data.json')], names=['data.json'])
+            self.assertTrue(scope.is_input(os.path.join(os.path.realpath(link), 'data.json')))
 
     def test_a_rust_panic_keeps_its_program_place_in_every_form(self):
         # round 5, tester B t19 (a named thread, its id, a Windows drive: the place was masked) and t04

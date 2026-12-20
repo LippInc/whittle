@@ -1,7 +1,20 @@
 # Known-bad check for the whittle test suite (instrument-validation rule): plants each mutant in a copy of the repo
 # and runs the named test; every line must say CAUGHT. Usage: python tests/real/mutate.py .   (from the repository root)
-import glob, os, shutil, subprocess, sys, tempfile
-repo = sys.argv[1]
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+USAGE = """usage: python3 tests/real/mutate.py [REPO [NAME ...]]
+
+Plants each known bug in a copy of REPO (default: the current folder, run from the repository root), runs the test that
+must catch it, and prints CAUGHT or MISSED for each, then how many were caught. NAME ... runs only the bugs of those
+names. MUTATE_DRY=1 only checks that each bug's text is found in the code once, and runs nothing. Exit 1 if any is missed."""
+if sys.argv[1:2] in (['-h'], ['--help']):
+    print(USAGE)
+    sys.exit(0)
+repo = sys.argv[1] if sys.argv[1:] else '.'
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
 MUTANTS = [
     ('ddmin restarts at n=2', 'n = max(n - 1, 2)', 'n = 2', 'test_granularity'),  # re-pointed r8
@@ -449,5 +462,7 @@ for name, old, new, test, *only in MUTANTS:
     bad += not caught
     shutil.rmtree(work, True)
 shutil.rmtree(snapshot, True)
-print(f'{len(MUTANTS) - bad - skipped} of {len(MUTANTS) - skipped} mutants ' + ('located (dry run: nothing ran)' if DRY else 'caught') + (f' ({skipped} skipped here: only another OS catches them)' if skipped else ''))
+ran_here = len(MUTANTS) - skipped
+print(f'{ran_here - bad} of {ran_here} planted bugs ' + ('located (dry run: nothing ran)' if DRY else 'caught by the tests')
+      + (f' ({skipped} more only another OS can catch)' if skipped else ''))
 sys.exit(1 if bad else 0)

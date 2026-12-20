@@ -653,6 +653,42 @@ class SelfChangingTest(Project):
         self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-original')), out)
 
+    def test_run_inside_the_temp_folder_whittles_own_sessions_are_not_the_commands(self):
+        # run from the temp folder, where whittle keeps its sessions, with a command that rewrites its input (its
+        # session stays open): whittle named its own whittle.sessions as written by the command, and ran it -j 1
+        for name, text in (('cmd.py', CHANGES), ('in.txt', self.lines(6, 4))):
+            with open(os.path.join(self.temp, name), 'w') as f:
+                f.write(text)
+        self.assertFalse(os.path.exists(self.sessions))
+        done = subprocess.run([PY, WHITTLE, 'shrink', 'in.txt', '--', PY, 'cmd.py', '{}'], capture_output=True,
+                              cwd=self.temp, timeout=600, env=self.env)
+        out = (done.stdout + done.stderr).decode('utf-8', 'replace')
+        self.assertIn('verified: fails as the target', out)
+        self.assertNotIn('whittle.sessions', out)
+        self.assertNotIn('writes into the folder it runs in', out)
+
+    def test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original(self):
+        # the first run deletes in.txt and makes a folder there: whittle stopped (exit 4), dropped its copy in temp,
+        # then failed to read the folder at the end, so the original bytes were nowhere (shrink and diff alike)
+        self.write('swap.py', 'import os, sys\np = sys.argv[1]\ndata = open(p, "rb").read()\n'
+                              'if b"BUG" in data:\n    os.remove(p)\n    os.mkdir(p)\n    raise ValueError("bug")\n')
+        original = self.lines(6, 4).encode()
+        for mode, inputs in (('shrink', ['in.txt']), ('diff', ['good.txt', 'in.txt'])):
+            with self.subTest(mode=mode):
+                aside = os.path.join(self.dir, 'in.txt.whittle-original')
+                if os.path.isdir(os.path.join(self.dir, 'in.txt')):  # the last subtest's
+                    os.rmdir(os.path.join(self.dir, 'in.txt'))
+                if os.path.exists(aside):
+                    os.remove(aside)
+                self.write('in.txt', original)
+                self.write('good.txt', self.lines(6, -1))
+                code, out = self.run_here(mode, *inputs, '--', PY, 'swap.py', '{}')
+                self.assertEqual(code, 4, out)
+                self.assertTrue(os.path.isdir(os.path.join(self.dir, 'in.txt')), out)  # as the command left it
+                self.assertEqual(read(aside), original, out)
+                self.assertIn('in.txt.whittle-original', out)
+                self.assertNotIn('cannot keep its original bytes', out)
+
     def test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept(self):
         # whittle cannot tell at once whether the first run or you changed the input: the second
         # run, which leaves it, tells

@@ -667,7 +667,11 @@ class Original:
         it is left as it is and the original stays in the backup (`changed`)."""
         with self.lock:
             self.closed = True
-            self.drop_copy()  # stopped during the first run: nothing guarded yet (unguarded says)
+            if self.copy is not None:  # stopped during the first run, or it could not be guarded: nothing guarded
+                said = '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
+                if self.copy not in self.saved:  # the copy in temp goes once the original bytes are safe
+                    self.drop_copy()
+                return said
             if self.session is None:
                 return '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
             said = self.kept_said()
@@ -715,7 +719,10 @@ class Original:
         the original bytes go to a free name beside it, and the line says where."""
         if self.whole is None or self.changed or self.saved:  # said once (put_back runs again at exit)
             return ''
-        held = read_or_none(self.path)
+        try:
+            held = read_or_none(self.path)
+        except OSError:  # a folder now (the command made one there), or unreadable: the bytes go beside it
+            held = False
         if held == self.whole:
             return ''
         if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep
@@ -738,6 +745,11 @@ class Original:
             aside = free_name(self.path + '.whittle-original')
             write_file(aside, self.whole)
         except OSError as error:
+            if self.copy is not None:  # the first run's copy in temp holds them: it stays
+                self.saved.append(self.copy)
+                return (f'whittle: {shown(self.path)} changed while whittle ran, and whittle could not '
+                        f'keep its original bytes beside it ({error.strerror or error}); they are in '
+                        f'{self.copy}')
             return (f'whittle: {shown(self.path)} changed while whittle ran, and whittle could not '
                     f'keep its original bytes beside it ({error.strerror or error})')
         self.saved.append(aside)
@@ -1191,7 +1203,8 @@ class Watch:
                     streams.append(info)
 
         def mine(path):
-            if skip(path):
+            # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1)
+            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):
                 return True
             if not streams:
                 return False

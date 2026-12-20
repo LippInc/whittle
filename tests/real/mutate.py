@@ -629,6 +629,9 @@ MUTANTS = [
     ("thread lines printed first not counted", "            announced += bool(THREAD_DIED.match(lines[i]))", "            announced += 0", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
     ('a hang is a full target', "            outcome.basis = 'timeout only'", "            outcome.basis = None", 'test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified'),
     ('an empty hang told as a failure', "        if target == 'timeout':", "        if False:", 'test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified'),
+    ('a folder at FILE read at the end', "        except OSError:  # a folder now (the command made one there), or unreadable: the bytes go beside it", "        except KeyError:", 'test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original'),
+    ('first-run copy dropped first', "            if self.copy is not None:  # stopped during the first run, or it could not be guarded: nothing guarded", "            if False:", 'test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original'),
+    ('own sessions blamed on the command', "            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):", "            if skip(path):", 'test_run_inside_the_temp_folder_whittles_own_sessions_are_not_the_commands'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

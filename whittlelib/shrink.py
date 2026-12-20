@@ -367,7 +367,7 @@ def shrink(args, runner):
         guarded = place.first_ran(original, mode)
     except OSError as error:
         raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot '
-                          f'keep its original bytes beside it to give each run the same input '
+                          f'put its original bytes back there for each run '
                           f'({error.strerror or error}: {error.filename})')
     wrote = watch.first_run(tool_caches(runner.cmd))
     if guarded:  # the input is whittle's to watch now, and said below

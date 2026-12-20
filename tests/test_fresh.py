@@ -216,8 +216,16 @@ class ArityTest(unittest.TestCase):
     def test_real_paths_still_mask(self):
         for text, masked in [('open src/a.py failed', 'open <path> failed'), ('at /tmp/x/y.txt', 'at <path>'),
                              ('C:\\x\\y.txt here', '<path> here'), ('GET /user/123 failed', 'GET <path> failed'),
-                             ('see items/3/edit', 'see <path>'), ('in out/run2', 'in out<path>')]:
+                             ('see items/3/edit', 'see <path>'), ('in out/run2', 'in out/runN')]:
             self.assertEqual(mask(text), masked, text)
+
+    def test_prose_with_a_slash_is_not_a_path(self):
+        # a slash inside a word joins two words of a message, it starts no path: `int/float` and `int/str` were
+        # one failure, and so were `read/write` and `read/only`
+        for one, other in [('TypeError: expected int/float, got str', 'TypeError: expected int/str, got str'),
+                           ('read/write failed', 'read/only failed'), ('bad unit km/h', 'bad unit km/s')]:
+            self.assertNotEqual(mask(one), mask(other), one)
+        self.assertEqual(mask('I/O error and/or more'), 'I/O error and/or more')
 
 
 @unittest.skipUnless(shutil.which('jq'), 'jq not installed')

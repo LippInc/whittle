@@ -143,6 +143,7 @@ def shrink(args, runner):
     place.whole = original  # at the end FILE holds these bytes again, or whittle says where they are
     info = os.stat(path)
     mode, place.times = info.st_mode, (info.st_atime_ns, info.st_mtime_ns)
+    place.start_mode = mode
     siblings = Siblings(path)
     beside = []  # set once the candidates run as siblings of the original
     placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
@@ -358,35 +359,42 @@ def shrink(args, runner):
     runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
     if uses_stdin(runner):
         print("no `{}` in the command, so whittle sends the input on stdin")
+    place.keep_copy(original)  # a hard kill during the first run, at FILE, loses nothing
     first = [runner.run(path)]  # the original where it is: the target is what the command does
+    try:
+        guarded = place.first_ran(original, mode)
+    except OSError as error:
+        raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot '
+                          f'keep its original bytes beside it to give each run the same input '
+                          f'({error.strerror or error}: {error.filename})')
     wrote = watch.first_run(tool_caches(runner.cmd))
+    if guarded:  # the input is whittle's to watch now, and said below
+        wrote = [w for w in wrote if os.path.abspath(w) != place.path and w != shown(place.path)]
     if wrote:
         runner.fewer_jobs(1)
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
               f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
               'what the runs before it left, as yours do')
-    try:
-        if place.first_ran(original, mode):
-            runner.fewer_jobs(1)
-            # the run's doing, or an edit saved while it ran: the next run tells (after_run)
-            print(f'{name} changed while the command first ran (by the command itself, or by you '
-                  'or another program), so whittle gives each run of the original its original '
-                  f'bytes (kept in {shown(place.backup)} until whittle puts them back at the end)')
-            plain_run = runner.run
+    if guarded:
+        runner.fewer_jobs(1)
+        # the run's doing, or an edit saved while it ran: the next run at FILE tells (after_run)
+        print(f'{name} changed while the command first ran (by the command itself, or by you '
+              'or another program), so whittle gives each run of the original its original '
+              f'bytes (kept in {shown(place.backup)} until whittle puts them back at the end)')
+        plain_run = runner.run
 
-            def guarded_run(*given, **named):
-                # every run, not only the original's: one that writes the input by its name (no
-                # `{}`, or beside the copy it is given) changes it as the original's runs do
-                place.before_run()
-                try:
-                    return plain_run(*given, **named)
-                finally:
-                    place.after_run()
-            runner.run = guarded_run
-    except OSError as error:
-        raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot keep '
-                          f'its original bytes beside it to give each run the same input '
-                          f'({error.strerror or error}: {error.filename})')
+        def guarded_run(*given, **named):
+            # every run, not only the original's: one that writes the input by its name (no
+            # `{}`, or beside the copy it is given) changes it as the original's runs do; only a
+            # run of the original at FILE tells whose the first change was
+            at_file = bool(given) and given[0] is not None \
+                and os.path.abspath(given[0]) == place.path
+            place.before_run()
+            try:
+                return plain_run(*given, **named)
+            finally:
+                place.after_run(at_file)
+        runner.run = guarded_run
 
     def original_here(_):
         with contextlib.suppress(IndexError):

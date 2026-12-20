@@ -350,6 +350,48 @@ class PlacesTest(CliTest):
         self.assertEqual(read(path + places.BACKUP), original, said)
         self.assertIn('in.txt.whittle-backup', said)
 
+    def test_an_input_a_kill_left_changed_during_the_first_run_is_back_at_the_next_start(self):
+        # no backup yet: the copy in whittle's temp folder is what the next start puts back
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        place = places.Original(path)
+        place.whole, place.times = original, (1_000_000_000, 1_000_000_000)
+        place.start_mode = os.stat(path).st_mode
+        place.keep_copy(original)
+        self.write('in.txt', 'REWRITTEN BY THE COMMAND\n')  # the first run's doing, then the kill
+        place.session.file.close()  # a kill: the lock goes, the session file stays
+        said = '\n'.join(places.recover())
+        self.assertEqual(read(path), original, said)
+        self.assertEqual(os.stat(path).st_mtime_ns, 1_000_000_000, said)
+        self.assertIn('it is back as it was', said)
+        self.assertEqual(read(path + '.whittle-killed'), b'REWRITTEN BY THE COMMAND\n', said)
+        self.assertFalse(os.path.exists(place.copy), said)
+        self.assertFalse(os.path.isdir(self.sessions) and os.listdir(self.sessions), said)
+
+    def test_an_input_brought_back_after_a_run_deleted_it_has_its_own_mode(self):
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        os.chmod(path, 0o400 if os.name == 'nt' else 0o750)  # read-only is all Windows keeps
+        self.addCleanup(lambda: os.path.exists(path) and os.chmod(path, 0o600))
+        place = places.Original(path)
+        place.whole, place.start_mode = original, os.stat(path).st_mode
+        os.chmod(path, 0o600)
+        os.remove(path)  # a later run of the command deleted it
+        said = place.unguarded()
+        self.assertEqual(read(path), original, said)
+        self.assertEqual(os.stat(path).st_mode & 0o777, place.start_mode & 0o777, said)
+
+    def test_a_whole_backup_a_kill_left_before_its_rename_is_put_back(self):
+        path = os.path.abspath(self.write('job.py', 'CORRUPTED_BY_CMD\n'))
+        self.write('job.py' + places.BACKUP + '.partial', JOB)  # whole: killed before its rename
+        said, done = places.restore(path, path + places.BACKUP,
+                                    [places.digest(b'CORRUPTED_BY_CMD\n')],
+                                    original=places.digest(JOB.encode()))
+        self.assertTrue(done, said)
+        self.assertEqual(read(path).decode(), JOB, said)
+        self.assertNotIn('part of it', said)
+        self.assertFalse(os.path.exists(path + places.BACKUP + '.partial'), said)
+
     def test_an_empty_file_left_by_a_kill_mid_write_is_not_kept(self):
         # write_file opens the input's place with 'wb' (emptied at once) and fills it at close: a kill in between
         # (seen once on a Windows CI runner) leaves an empty file that is neither candidate the session noted

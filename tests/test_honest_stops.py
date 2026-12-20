@@ -272,7 +272,9 @@ class HonestStopsTest(CliTest):
 
     def test_stdin_non_empty_answer_depending_on_disk_is_not_verified(self):
         # MED-2: in stdin mode, run the disk-emptying probe for every verified answer, not only
-        # 0-byte ones. A command reading stdin AND helper.py from disk must NOT verify.
+        # 0-byte ones. A command reading stdin AND helper.py from disk must NOT verify. The
+        # answer stays saved and printed under the refusal (LOW-1, round 3): the refusal costs
+        # the wording, not the answer.
         helper_src = 'def run_calc():\n    return 1 / 0\n'
         self.write('c1/helper.py', helper_src)
         self.write(
@@ -291,9 +293,10 @@ class HonestStopsTest(CliTest):
         self.assertIn('putting the answer in place of helper.py on disk changed the failure', out)
         self.assertNotIn('emptying', out)
         self.assertIn('reads helper.py from disk', out)
-        self.assertIn('; not saved', out)
+        self.assertIn('; saved to helper.whittled.py', out)
+        self.assertNotIn('not saved', out)
         self.assertEqual(read(os.path.join(c1_dir, 'helper.py')), helper_src.encode())
-        self.assertFalse(os.path.exists(os.path.join(c1_dir, 'helper.whittled.py')), out)
+        self.assertEqual(read(os.path.join(c1_dir, 'helper.whittled.py')), b'run', out)
 
     def test_diff_clean_revert_cap_says_search_stopped(self):
         # LOW-1: when diff's clean-revert search hits its internal cap or --max-runs without
@@ -720,6 +723,134 @@ class HonestStopsTest(CliTest):
             self.assertIn('; not saved', out)
             self.assertIn('verified: fails as the target in 2/2 runs', out)
             self.assertNotIn('NOT verified', out)
+
+    def test_slow_probe_run_on_a_busy_machine_still_verifies(self):
+        # MED-1 (round 3): the probe runs get the same patience a check run gets past whittle's
+        # own timeout (Runner.repeat): with no --timeout, a run past the 3x-slowest+1 s timeout
+        # whittle set itself runs once more at PATIENCE times as long before 'timeout' counts.
+        # One slow run on a busy machine must not refuse a right answer, nor blame the disk.
+        # The fixture sleeps only while the answer sits in data.txt's place (the probe: the
+        # search, the check and the confirm all see the original there), so both probe runs hang
+        # past whittle's own ~1.5 s, and the retry that confirms them needs the patience.
+        self.write('fxs/data.txt', 'one\nBAD\nthree\n')
+        self.write(
+            'fxs/main.py',
+            'import sys, time\n'
+            's = sys.stdin.read()\n'
+            'if "BAD" in s:\n'
+            '    if open("data.txt", "rb").read() == b"BAD":\n'
+            "        time.sleep(3)  # the probe: the answer sits in data.txt's place\n"
+            '    raise ValueError("bad record")\n',
+        )
+        fxs_dir = os.path.join(self.dir, 'fxs')
+        code, out = whittle('shrink', 'data.txt', '-j', '1', '--', PY, 'main.py', cwd=fxs_dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertNotIn('NOT verified', out)
+        self.assertNotIn('reads data.txt from disk', out)
+        self.assertEqual(read(os.path.join(fxs_dir, 'data.whittled.txt')), b'BAD', out)
+        self.assertEqual(read(os.path.join(fxs_dir, 'data.txt')), b'one\nBAD\nthree\n', out)
+
+    def test_disk_blamed_on_flaky_probe_runs_keeps_a_non_empty_answer(self):
+        # LOW-1 (round 3): two flaky passes in a row on the probe runs are blamed on the disk,
+        # and the answer does not reproduce as the file -- honest, but the answer is still the
+        # smallest failing input (the target is merely flaky), so a non-empty one stays saved
+        # and printed under the refusal: a false blame costs the wording, not the answer.
+        # An empty answer is still discarded (t24, hang): as a non-answer it is bogus exactly then.
+        # Passes on the 13th and 14th calls only (measured on this branch: the probe pair; the
+        # search, the check and the confirm see the original on disk and fail as the target).
+        self.write('fxp/data.txt', 'one\nBAD\nthree\n')
+        self.write(
+            'fxp/main.py',
+            'import os, sys\n'
+            f'c = {os.path.join(self.dir, "fxp_count.txt")!r}\n'
+            'n = int(open(c).read()) + 1 if os.path.exists(c) else 1\n'
+            'open(c, "w").write(str(n))\n'
+            's = sys.stdin.read()\n'
+            'if "BAD" in s and str(n) not in ("13", "14"):\n'
+            '    raise ValueError("bad record")\n',
+        )
+        fxp_dir = os.path.join(self.dir, 'fxp')
+        code, out = whittle('shrink', 'data.txt', '-j', '1', '--', PY, 'main.py', cwd=fxp_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('putting the answer in place of data.txt on disk changed the failure (pass)', out)
+        self.assertIn('the command reads data.txt from disk too', out)
+        self.assertIn('; saved to data.whittled.txt', out)
+        self.assertNotIn('not saved', out)
+        self.assertEqual(read(os.path.join(fxp_dir, 'data.whittled.txt')), b'BAD', out)
+        self.assertIn('---\nBAD', out)  # the kept answer prints under the refusal
+        self.assertEqual(read(os.path.join(fxp_dir, 'data.txt')), b'one\nBAD\nthree\n', out)
+
+    def test_max_runs_ran_out_during_the_disk_probe_says_what_it_saw(self):
+        # LOW-2 + LOW-3 (round 3): --max-runs can bite mid-disk-probe (c1's answer in
+        # helper.py's place does fail otherwise: a NameError), and the verdict must say so --
+        # naming what the probe saw, never a bare `ran out` that hides it. The retry before the
+        # ran-out arm is what the probe pair costs on this branch (calls 6 and 7 at --max-runs 7):
+        # 'twice', with both outcomes; the arm before the retry ('once') is not reachable from the
+        # CLI (a plain check leaves the probe at cap+runs, under the cap), so it has no test.
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        for cap in ('7', '8'):
+            case = 'c1m' + cap
+            self.write(case + '/helper.py', helper_src)
+            self.write(
+                case + '/main.py',
+                'import sys\n'
+                's = sys.stdin.read()\n'
+                'if "run" in s:\n'
+                '    import helper\n'
+                '    helper.run_calc()\n',
+            )
+            case_dir = os.path.join(self.dir, case)
+            code, out = whittle('shrink', 'helper.py', '--runs', '1', '--max-runs', cap,
+                                '--', PY, 'main.py', cwd=case_dir)
+            self.assertEqual(code, 1, out)
+            self.assertIn('NOT verified: whittle could not check whether the command also reads '
+                          'helper.py from disk (', out)
+            self.assertIn('putting the answer in place of helper.py on disk changed the failure '
+                          'twice (', out)
+            self.assertIn(f'), and --max-runs {cap} ran out before whittle could confirm it', out)
+            self.assertIn('stopped early', out)
+            self.assertIn('; saved to helper.whittled.py', out)  # the answer is saved, just unproven
+            self.assertEqual(read(os.path.join(case_dir, 'helper.py')), helper_src.encode(), out)
+
+    def test_disk_probe_cannot_write_in_place_is_not_verified(self):
+        # LOW-2 (round 3, write arm): when the write of `data` into the original's place fails
+        # with the original already moved aside, whittle must not print `verified`: it must say
+        # why it could not check the disk, and put the original back as it was. No way to fail
+        # that one write alone exists from the command line (the name is free once the original
+        # is renamed away, so no lock reaches it), so the fault is injected here, in process.
+        import contextlib
+        import io
+        import unittest.mock
+        from whittlelib import cli
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        self.write('cw/helper.py', helper_src)
+        self.write(
+            'cw/main.py',
+            'import sys\n'
+            's = sys.stdin.read()\n'
+            'if "run" in s:\n'
+            '    import helper\n'
+            '    helper.run_calc()\n',
+        )
+        cw_dir = os.path.join(self.dir, 'cw')
+        own, said, errors = os.getcwd(), io.StringIO(), io.StringIO()
+        os.chdir(cw_dir)
+        try:
+            with unittest.mock.patch.object(
+                    places.Original, 'write', side_effect=OSError(13, 'injected write failure')), \
+                    contextlib.redirect_stdout(said), contextlib.redirect_stderr(errors):
+                code = cli.main(['shrink', 'helper.py', '--runs', '1', '--', PY, 'main.py'])
+        finally:
+            os.chdir(own)
+        out = (said.getvalue() + errors.getvalue()).replace('\r\n', '\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: whittle could not check whether the command also reads '
+                      'helper.py from disk (could not write helper.py: injected write failure)', out)
+        self.assertNotIn('\nverified:', out)
+        self.assertEqual(read(os.path.join(cw_dir, 'helper.py')), helper_src.encode(), out)
+        self.assertFalse(os.path.exists(os.path.join(cw_dir, 'helper.py.whittle-backup')), out)
 
 
 if __name__ == '__main__':

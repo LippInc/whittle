@@ -13,7 +13,7 @@ from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
                      test_end, told, tool_caches)
-from .runner import decoded, printable
+from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
 from .checking import Outcomes, compared_by, hint, search_and_check, trust, uses_stdin
@@ -404,7 +404,12 @@ def shrink(args, runner):
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
-    if checked.ignored_input is not None:
+    if checked.ignored_input is not None and not data:
+        # the command read the original from disk, so an EMPTY answer (a non-answer: nothing on
+        # stdin changes anything) is bogus and goes, the earlier file restored. A non-empty one
+        # may still be the smallest failing input (two flaky runs in a row look like a disk read),
+        # so it stays saved and printed under the refusal: a false blame costs the wording, not
+        # the answer.
         saved.discard()
     # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
     # hold what the size line names
@@ -424,7 +429,7 @@ def shrink(args, runner):
         print('an empty input fails the same way, so this failure does not depend on the input'
               + hint(runner, target, disk_checked=checked.disk_checked or in_place))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
-        if checked.ignored_input is None:
+        if checked.ignored_input is None or data:  # a kept non-empty answer prints under its refusal
             print('---\n' + printable(data.decode('utf-8', 'replace')))
     if saved.error:
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
@@ -444,8 +449,26 @@ def reads_original(run_answer, place, data, target, runner):
       original back reproduced the target (the command reads the original from disk).
     - `(True, None, probe, None)`: the probe changed on one run, but retrying with `data` in place
       reproduced the target or putting the original back also failed to reproduce it (flaky).
-    - `(False, None, None, reason)`: the disk check could not run or finish; answer is NOT verified."""
+    - `(False, None, None, reason)`: the disk check could not run, or saw a change it could not
+      confirm (--max-runs ran out, or the original could not be put back); `reason` says what it
+      saw. Answer is NOT verified."""
+
+    def run_once():
+        """One probe run, as patient as a check run (Runner.repeat): a run past the timeout whittle
+        set itself (no --timeout) may be a busy machine rather than the disk, so before 'timeout'
+        counts it runs once more at PATIENCE times as long, under --max-runs as ever."""
+        ran = run_answer()
+        if ran.outcome == 'timeout' and runner.args.timeout is None and runner.timeout is not None \
+                and has_room(runner, 1):
+            own, runner.timeout = runner.timeout, runner.timeout * PATIENCE
+            try:
+                ran = run_answer()
+            finally:
+                runner.timeout = own
+        return ran
+
     name = os.path.basename(place.path)
+    verb = 'emptying' if not data else 'putting the answer in place of'
 
     def alike(outcome):
         return same_in_full(target, outcome) \
@@ -459,29 +482,34 @@ def reads_original(run_answer, place, data, target, runner):
         place.write(data)
     except OSError as error:
         return False, None, None, f'could not write {name}: {error.strerror or error}'
-    probe = run_answer().outcome
+    probe = run_once().outcome
     if alike(probe):
         return True, None, None, None
     # One mismatch could be a flaky run rather than reading the original from disk: retry once with
     # `data` still in place, then put the original back and confirm the target still reproduces.
     if not has_room(runner, 1):
-        return False, None, None, (f'--max-runs {runner.args.max_runs} ran out before whittle '
-                                   'could confirm the change')
+        return False, None, None, (f'{verb} {name} on disk changed the failure once ({probe}), and '
+                                   f'--max-runs {runner.args.max_runs} ran out before whittle '
+                                   'could confirm it')
     try:
         place.write(data)
     except OSError as error:
         return False, None, None, f'could not write {name}: {error.strerror or error}'
-    if alike(run_answer().outcome):
+    again = run_once().outcome
+    if alike(again):
         return True, None, probe, None
+    # the answer in place changed the failure twice: say so while confirming it, never bare
+    changed = f'{verb} {name} on disk changed the failure twice ({probe}; {again})'
     said = place.put_back()  # what files it kept, or why the original stays in its backup
     if said:
         print(said, file=sys.stderr)
     if place.guarded or place.changed:
-        return False, None, None, f'could not put {name} back to confirm the change'
+        return False, None, None, f'{changed}, and whittle could not put {name} back to confirm it'
     if not has_room(runner, 1):
-        return False, None, None, (f'--max-runs {runner.args.max_runs} ran out before whittle '
-                                   'could confirm the change')
-    if alike(run_answer().outcome):
+        return False, None, None, (f'{changed}, and '
+                                   f'--max-runs {runner.args.max_runs} ran out before whittle '
+                                   'could confirm it')
+    if alike(run_once().outcome):
         return True, probe, None, None
     return True, None, probe, None
 

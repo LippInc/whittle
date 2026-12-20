@@ -487,6 +487,18 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertIn('exit status 12', sig_b)
         self.assertNotEqual(sig_a, sig_b)  # N30: another child exit is another failure
         self.assertNotEqual(strict(logged + cpe_23, ''), strict(logged + cpe_12, ''))
+        # review 4, LOW-1: the place is the launcher's own too, never the logged exception's (its plant P3: launcher
+        # leads, place `in upload` taken from the logged traceback, passed this test; mutant `the logged traceback is
+        # the launcher's place`), with rsync and with a command that is no known tool (`./deploy.sh`).
+        self.assertNotIn(' in upload', sig_a)
+        self.assertNotIn('sync.py', sig_a)
+        script = cpe_23.replace("['rsync', '-a', 'src/', 'host:/srv']", "['./deploy.sh', '--all']")
+        sig_c = signature(logged + script)
+        self.assertEqual(sig_c, signature(script))
+        self.assertIn('CalledProcessError', sig_c)
+        self.assertNotIn('ConnectionError', sig_c)
+        self.assertNotIn(' in upload', sig_c)
+        self.assertNotIn('sync.py', sig_c)
 
         # A child that printed its own failure still leads, with the launcher statement kept as its cause —
         # the one `(from ...)` target left (LOW-3: the logged exception is neither its head nor its place)

@@ -470,7 +470,8 @@ MUTANTS = [
     ('launcher peel drops launcher cause over logged exception', '                    return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)', '                    return inner', 'test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception'),
     ('bare INFO log line not filtered as noise', "    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\\s+\\S)'", "    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\\s+-\\s|\\s+\\[|\\s+\\S+:)'", 'test_launcher_peel_rejects_log_noise_and_keeps_own_exceptions'),
     ('Ruby launcher frame left behind', '        stack.append(bool(FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line)', '        stack.append(bool(FRAME_LINE.match(line)', 'test_python_ruby_java_and_execa_launchers_do_not_hide_child_failures'),
-    ('runtime stack header ignored', '    headed = stack_header_failure(lines, inputs)\n    if headed:\n        return headed', '    headed = None\n    if headed:\n        return headed', 'test_ghc_callstack_takes_the_message_above_the_header'),
+    # re-pointed 2026-12-20 fm round 2: node_thrown() joined the line
+    ('runtime stack header ignored', '    headed = stack_header_failure(lines, inputs) or node_thrown(lines, inputs)\n    if headed:', '    headed = node_thrown(lines, inputs)\n    if headed:', 'test_ghc_callstack_takes_the_message_above_the_header'),
     ('stack header steals named error above', '        if SAID.search(above) or any(', '        if False or any(', 'test_stack_header_defers_to_named_errors_and_native_frames'),
     ('stack header steals native stack frames', '                not LUA_FRAME.match(line) and (FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line))', '                False', 'test_stack_header_defers_to_named_errors_and_native_frames'),
     # re-pointed a3-r4 (review 3, MED-2): the deferral is now only for an R/rlang heading or a compiler
@@ -611,6 +612,29 @@ MUTANTS = [
     ('progress let go when one item is gone', 'if all(not all(echo.lower() in held for echo in item) for item in echoes)}', 'if any(not all(echo.lower() in held for echo in item) for item in echoes)}', 'test_progress_is_lost_when_the_answer_keeps_the_item_or_is_empty_or_printed_once'),
     ('not found reads as no cause', "'have had was were is are be been with of in during while some all one or and there due to for at'", "'have had was were is are be been with of in during while some all one or and there due to for at not found'", 'test_short_specific_lines_are_not_weak'),
     ('a progress line is the pin', 'return next((line for line in reversed(gone) if line not in self.progressive), None)', 'return gone[-1]', 'test_an_empty_answer_still_refuses_and_pins_no_progress_line'),
+    # Class FM (held-out set 3-D; tests/test_fm.py): the first error of the trace that ends the run, Java's main
+    # thread, .NET's separator, frame-only lines
+    ('the first error read from the output\'s first line that looks like one', 'first_error(ends_run(lines, read, was, self.names, text, at))', 'first_error(lines)', 'test_an_answer_that_drops_the_handled_row_is_accepted'),
+    ('a cause printed before the failure left out of the first error', "    start = min([own if own is not None else 0] + [at for at in before if own is None or at < own])", '    start = own if own is not None else 0', 'test_a_threads_error_under_the_programs_own_is_still_a_cause'),
+    ("a worker's trace printed after the main thread\'s is the failure", '    if main and main[-1] != errors[-1]:', '    if False:', 'test_javas_main_thread_crash_is_the_failure_wherever_a_workers_trace_is_printed'),
+    ('a .NET separator is a statement', '            statement = [l for l in statement[first:] if not STACK_END.match(l)]', '            statement = statement[first:]', 'test_dotnets_separator_is_part_of_the_stack_not_the_message'),
+    ('a frame or a separator is the error line', '    written = [i for i, line in enumerate(lines) if line.strip() and not where[i]]', '    written = [i for i, line in enumerate(lines) if line.strip()]', 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
+    ('a frame under the error line taken into it', "    while end < len(lines) and lines[end].strip() and not where[end] \\", "    while end < len(lines) and lines[end].strip() \\", 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
+    # Class FM round 2 (native builder; tests/test_fm.py EndingFailureWithNoStackOfItsOwnTest): the failure that ends
+    # the run printed no stack of its own
+    ('a value node threw read from the stack above it', 'stack_header_failure(lines, inputs) or node_thrown(lines, inputs)', 'stack_header_failure(lines, inputs)', 'test_the_ending_failure_is_the_target_not_the_handled_trace'),
+    ("a stackless main thread crash read from the stack above it", '        if main and own and main[-1] > own[-1]:', '        if False:', 'test_the_ending_failure_is_the_target_not_the_handled_trace'),
+    ("another thread's panic read with main's", '    if ending:\n        text = text[ending[0]:ending[1]]', '    if False:\n        text = text[ending[0]:ending[1]]', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
+    ("the first error read from before the panic that ended the run", '    if panicked:\n', '    if False:\n', 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
+    ("a failure read as a line has no place to start the first error", "form not in ('exception', 'line')", "form != 'exception'", 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
+    # review 4 LOW-1 (test only): a plant in the shape of the review's P3, the place taken from the logged traceback
+    ("the logged traceback is the launcher's place", "        return Failure(said, causes, frames or place, tests, 'exception')", "        planted = extract_frames(text[:text.find('Traceback', text.find('Traceback') + 1)], inputs) if 'ConnectionError' in text else []\n        return Failure(said, causes, planted or frames or place, tests, 'exception')", 'test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception'),
+    # FM fix round 2 (review of the FM round, MED-1 and MED-2; tests/test_fm.py FixRound2Test)
+    ("node's ES-module header not read", r"|node:[\w./-]+):(\d+)\s*$')", r"):(\d+)\s*$')", 'test_a_value_thrown_under_es_modules_ends_the_run'),
+    ("node's own line taken as the place", "    own = inputs is not None and not head[1].startswith('node:') and", "    own = inputs is not None and", 'test_a_value_thrown_under_es_modules_ends_the_run'),
+    ("main's first panic ends the run", '    n = next((n for n in reversed(main) if not double(n))', '    n = next((n for n in main if not double(n))', 'test_a_panic_main_caught_is_not_the_failure'),
+    ("a forced backtrace not read as a panic while panicking", '(n and RUST_BACKTRACE.search(block) and hinted', '(False and RUST_BACKTRACE.search(block) and hinted', 'test_a_panic_main_caught_is_not_the_failure'),
+    ("the runtime's words for a double panic not read", '        return bool(DOUBLE_PANIC.search(block) or (', '        return bool(False or (', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

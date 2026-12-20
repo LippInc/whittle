@@ -15,6 +15,7 @@ from .traces import (
     FAILED_TEST,
     FRAME_LINE,
     GUTTER,
+    MAIN_THREAD,
     MARKER,
     NAMED,
     NOTE_LINE,
@@ -29,6 +30,7 @@ from .traces import (
     at_frames_with_loc,
     code_frame,
     extract_frames,
+    frame_only,
     go_panic,
     head_above,
     is_log_noise,
@@ -283,6 +285,15 @@ def raised_in_child(lines, statement, launcher):
     return any(re.search(r'(?<![\w.-])' + re.escape(base_of(f)) + r'(?![\w.-])', command) for f in files)
 
 
+def chain_of(lines):
+    """Do `lines` hold what single_failure() reads an exception from: a traceback, or an error printed above its
+    frames (Java, JavaScript, C#, Ruby)? fingerprint.Lines reads an output's first error from that failure on when
+    so (ends_run()): what the program printed before it is no error of the run. False for a report read another way
+    (valgrind's first error, a sanitizer's, a Rust panic's), a bare error line, a test runner's: the first error
+    there is still the output's first line that looks like one."""
+    return bool(python_chain(lines) or stacked_chain(lines))
+
+
 def frames_under(lines, statement, inputs):
     """The frames printed under a statement (errors printed above their frames, as Java, JavaScript and C# do), when the
     statement is found in `lines`: those of its own stack, not of one printed earlier, an exception the program caught
@@ -295,6 +306,37 @@ def frames_under(lines, statement, inputs):
         return []
     rest = '\n'.join(lines[at[-1]:])
     return extract_frames(rest, inputs) if at_frames_with_loc(rest) else []
+
+
+# node's trailer under an uncaught value that is no Error (`throw 'no rate'`, `throw {code: 1}`): no stack was printed
+NODE_THROWN = re.compile(r'^\(Use `node --trace-uncaught\b[^\n]*\)\s*$')
+# `C:\app\prog.js:4` above the line; under ES modules node's own `node:internal/modules/run_main:107` (no place)
+NODE_HEADER = re.compile(r'^((?:[A-Za-z]:)?[^\s:][^:\n]*?\.[cm]?[jt]sx?|node:[\w./-]+):(\d+)\s*$')
+NODE_VERSION = re.compile(r'^Node\.js v\d')
+
+
+def node_thrown(lines, inputs):
+    """Node's uncaught value that is no Error, which ended the run: the place line (`prog.js:4`), the source line and
+    its caret, the value as printed right under the caret (`no rate for XXX`, `{ code: 'E_RATE' }`), then node's
+    `(Use `node --trace-uncaught ...` ...)` for a primitive and `Node.js v24`, last in the output. Its message is the
+    value and its place the place line: never a stack printed before it, an error the program caught and printed with
+    `console.error(err)` (class FM: read as the failure, the row that triggered it had to stay). None when the output
+    does not end so (an Error thrown prints a blank line and its stack under the caret: stacked_chain() reads it)."""
+    end = len(lines)
+    while end and (not lines[end - 1].strip() or NODE_VERSION.match(lines[end - 1]) or NODE_THROWN.match(lines[end - 1])):
+        end -= 1
+    if not any(NODE_VERSION.match(line) or NODE_THROWN.match(line) for line in lines[end:]):
+        return None
+    start = end
+    while start and lines[start - 1].strip() and not CARET_LINE.match(lines[start - 1]):
+        start -= 1
+    said = [line.rstrip() for line in lines[start:end]][:6]
+    head = start >= 3 and CARET_LINE.match(lines[start - 1]) and NODE_HEADER.match(lines[start - 3])
+    if not said or not head or any(FRAME_LINE.match(line) for line in lines[start:end]):
+        return None
+    own = inputs is not None and not head[1].startswith('node:') and not inputs.is_input(head[1])
+    place = [f'{base_of(head[1])}:{head[2]}'] if own else []  # node's own line is no place of the program's
+    return Failure(said, [], place, [], 'exception')
 
 
 def strip_launcher_blocks(lines):
@@ -386,6 +428,35 @@ def strip_launcher_blocks(lines):
         if not drop[k] and is_launcher_error([line]):
             drop[k] = True
     return [line for k, line in enumerate(lines) if not drop[k]]
+
+
+# a panic while main already panicked: old and new runtimes' own words for it
+DOUBLE_PANIC = re.compile(r'panic in a destructor during cleanup|thread caused non-unwinding panic|'
+                          r'panicked while processing panic|thread panicked while panicking', re.M)
+RUST_HINT = re.compile(r'^note: run with `RUST_BACKTRACE=1`', re.M)
+
+
+def ending_panic(text):
+    """(start, end) in `text` of the Rust panic that ended the run when more than one panic was printed: main's last,
+    unless that one is a panic while main was already panicking (a destructor's during unwinding: the runtime's own
+    words for it, DOUBLE_PANIC, or a backtrace the runtime forced where an earlier panic printed only the hint to set
+    RUST_BACKTRACE); then the one before. A main panic before the last was caught (`catch_unwind`; the hook prints it
+    all the same). With no main panic, the last. Up to the next panic. Another thread's panic, printed before or
+    after it, is none of the failure (class FM: read with it, the message was the worker's and the place main's, and
+    the row that made the worker panic had to stay). None for one panic or none."""
+    panics = list(RUST_PANIC_LOC.finditer(text))
+    if len(panics) < 2:
+        return None
+    ends = [found.start() for found in panics[1:]] + [len(text)]
+    hinted = RUST_HINT.search(text, 0, panics[-1].start())
+
+    def double(n):
+        block = text[panics[n].start():ends[n]]
+        return bool(DOUBLE_PANIC.search(block) or (n and RUST_BACKTRACE.search(block) and hinted
+                                                   and hinted.start() < panics[n].start()))
+    main = [n for n, found in enumerate(panics) if found[0].startswith("thread 'main'")]
+    n = next((n for n in reversed(main) if not double(n)), main[0] if main else len(panics) - 1)
+    return panics[n].start(), ends[n]
 
 
 def rust_panic(lines, place):
@@ -498,6 +569,9 @@ def single_failure(text, inputs=None, _peeled=False):
     go = go_panic(text, inputs)
     if go:
         return go
+    ending = ending_panic(text)
+    if ending:
+        text = text[ending[0]:ending[1]]
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
     # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
@@ -507,13 +581,20 @@ def single_failure(text, inputs=None, _peeled=False):
     grind = memcheck(lines, inputs) or sanitizer_report(lines, inputs)
     if grind:
         return grind
-    headed = stack_header_failure(lines, inputs)
+    headed = stack_header_failure(lines, inputs) or node_thrown(lines, inputs)
     if headed:
         return headed
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
     chained = python_chain(lines)  # Python prints the frames above the error
     chain = chained or stacked_chain(lines)
+    if not chained and chain and isinstance(chain[0][0], str):
+        # Java's main thread died with no stack of its own (an exception that fills in none, a JIT's preallocated
+        # one) after a stack the program printed: that line ended the run, read from it on (class FM)
+        main = [i for i, line in enumerate(lines) if MAIN_THREAD.match(line)]
+        own = [i for i, line in enumerate(lines) if line.strip() == chain[0][0].strip()]
+        if main and own and main[-1] > own[-1]:
+            return single_failure('\n'.join(lines[main[-1]:]), inputs, _peeled)
     if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
         messages = list(SAID.finditer(text))
         # those at a line's start: pytest's E line, not its summary's `FAILED x.py::t - Name: message`
@@ -687,12 +768,14 @@ def notes(lines, inputs=None):
 
 def error_lines(lines):
     """For output with no exception and no compiler diagnostic: (lines, kind) where `kind` is `'line'` for a telling
-    error line or localized diagnostic, `'code'` for `(no output)`, `'summary'` for only a count/bare error line, or
-    `'last'` when whittle read no error-looking line at all and fell back to the last line."""
+    error line or localized diagnostic, `'code'` for `(no output)` or for a stack alone (`(only a stack trace)`:
+    a frame or a separator between frames is never the error line, nor the last line), `'summary'` for only a
+    count/bare error line, or `'last'` when whittle read no error-looking line at all and fell back to the last line."""
     lines = [line.rstrip() for line in lines]
-    written = [i for i, line in enumerate(lines) if line.strip()]
+    where = frame_only(lines)
+    written = [i for i, line in enumerate(lines) if line.strip() and not where[i]]
     if not written:
-        return ['(no output)'], 'code'
+        return ['(no output)' if not any(line.strip() for line in lines) else '(only a stack trace)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     # a summary, a bare error word or a line that names no cause tells nothing (weak evidence, `'summary'`), unless
@@ -723,7 +806,8 @@ def error_lines(lines):
     end = at + 1
     goes_on = lines[at].endswith(':')
     base = indent(lines[at])
-    while end < len(lines) and lines[end].strip() \
+    # the lines under it (indented, or after one ending in a colon), never a frame or a separator right under it
+    while end < len(lines) and lines[end].strip() and not where[end] \
             and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])
                      and not (end == at + 1 and PAYLOAD_TRAILER.match(lines[end]))) \
             and (goes_on or indent(lines[end]) > base):

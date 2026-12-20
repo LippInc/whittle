@@ -196,6 +196,18 @@ class ShrinkTest(CliTest):
         runs = int(re.search(r'in (\d+) runs', out)[1])
         self.assertLess(runs, 100, out)
 
+    def test_commas_left_leading_by_removed_items_are_tidied_in_one_run(self):
+        # items taken out of the front of a list leave `[, , x25` : the tidy drops all those commas, not one at a time,
+        # or each of the candidates that leaves two or more in front is a run lost (15 runs here, 17 when it drops one)
+        items = ', '.join('BOOM' if i == 25 else f'x{i}' for i in range(40))
+        script = self.write('names.py', 'import collections, sys\nt = open(sys.argv[1]).read()\n'
+                            'eval(t, {}, collections.defaultdict(int))  # a SyntaxError for `[, x]`, another failure\n'
+                            'if "BOOM" in t:\n    raise ValueError("boom")\n')
+        code, out = whittle('shrink', self.write('list.txt', f'[{items}]'), '-j', '1', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'list.whittled.txt')), b'BOOM')
+        self.assertLessEqual(int(re.search(r'in (\d+) runs', out)[1]), 16, out)
+
     def test_octal_and_consecutive_escapes_keep_their_bug(self):
         # octal (\777 vs \444) and consecutive (\x81\x82 vs \x91\x92) escapes became <path> and shrank to 0 bytes
         path = self.write('oct.txt', 'HEADER\nnoise1\nnoise2\nBAD_OCT\n')

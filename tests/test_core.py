@@ -618,6 +618,20 @@ class FormatsTest(unittest.TestCase):
             strict(text, 'b')
             self.assertLess(time.process_time() - start, 1)
 
+    def test_many_quoted_values_take_no_time(self):
+        # `{"a": ` 8,000 times (a deep JSON object in a message) took 75 s per mask, in whittle's own process: the
+        # words that name a missing key were looked for in all the text before each quoted value (4,000: 19 s)
+        for text in ('KeyError: ' + '{"a": ' * 3000, 'Error: ' + "'a' " * 6000, "KeyError: 'k' " * 3000):
+            start = time.process_time()
+            mask(text), mask(text, key_error=True), mask(text, Source('a k'), 2000), signature(text)
+            self.assertLess(time.process_time() - start, 2, text[:20])
+        # still read as before: a missing key past 40 characters stays after the words that name it, with quoted values
+        # before them; a quoted value right after another one is no missing key
+        long_key = "'long key name with spaces in it, past forty characters'"
+        self.assertEqual(mask(f'"x" "y" KeyError: \'k\' key not found: {long_key}'),
+                         f'"x" "y" KeyError: \'k\' key not found: {long_key}')
+        self.assertEqual(mask(f"key not found: 'a' {long_key}"), "key not found: 'a' <str>")
+
     def test_mask_keeps_spaced_keys_with_digits(self):
         # quoted keys with both a space and a digit token ('item 1' vs 'item 2') became <str> in signature() and
         # collapsed to 'item N' in strict() when uncopied

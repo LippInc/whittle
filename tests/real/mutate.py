@@ -367,6 +367,7 @@ MUTANTS = [
     ('--timeout times the original again', "\n        runner.timed = (slowest, runner.timeout)  # a search run past it", "\n    runner.timed = (slowest, runner.timeout)  # a search run past it", 'test_a_timeout_given_changes_nothing'),
     ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
     ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    ('missing-key words looked for in all the text before each quote', 'm = MISSING_KEY_BEFORE.search(text, after, start)', 'm = MISSING_KEY_BEFORE.search(text, 0, start)', 'test_many_quoted_values_take_no_time'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

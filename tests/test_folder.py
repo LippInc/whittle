@@ -727,6 +727,35 @@ class SelfChangingTest(Project):
         self.assertIn('in.txt.whittle-original', out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-backup')), out)
 
+    def test_ctrl_c_during_the_first_run_keeps_your_edit_and_the_original_beside_it(self):
+        # no backup exists yet then (the guard comes after the first run): whittle cannot tell
+        # your change from the command's, so in.txt is left as it is and the original bytes go
+        # beside it, and the line says so
+        self.write('slow.py', SLOW)
+        original = self.lines(6, 3).encode()
+        self.write('in.txt', original)
+        counter = os.path.join(self.temp, 'count')
+        how = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' \
+            else {'start_new_session': True}
+        log = open(os.path.join(tempfile.mkdtemp(prefix='whittle-log-'), 'log'), 'w+b')
+        self.addCleanup(lambda: remove(os.path.dirname(log.name)))
+        self.addCleanup(log.close)
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'in.txt', '--', PY, 'slow.py', '{}'],
+                                cwd=self.dir, stdout=log, stderr=subprocess.STDOUT,
+                                env=dict(self.env, WT_COUNTER=counter, SLOW='3'), **how)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        self.wait_until(proc, lambda: os.path.exists(counter))  # the first run has begun
+        mine = original + b'my own last line\n'
+        self.write('in.txt', mine)
+        self.assertEqual(os.path.getsize(counter), 1, 'the edit came during the first run')
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
+        out = self.finish(proc, log)
+        self.assertIn(proc.returncode, (130, 128 + getattr(signal, 'SIGBREAK', 2)), out)
+        self.assertNotIn('Traceback', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), mine, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt.whittle-original')), original, out)
+        self.assertIn('in.txt.whittle-original', out)
+
     def test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start(self):
         self.write('cmd.py', CHANGES)
         original = self.lines(10, 4).encode()

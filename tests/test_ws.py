@@ -71,6 +71,7 @@ GENERIC_LAST = [
     '*** pipeline FAILED ***\n',
     'job failed with exit code 3\n',
     'running\nFAILED\n',  # bare error markers
+    'FAILED\n  price must be positive\n',  # a bare marker keeps the reason under it from making it a target
     'checking\n==58==ABORTING\n',
 ]
 # short lines that name their cause: a file, a key, a field, a row, a value
@@ -137,6 +138,13 @@ class ReadTest(unittest.TestCase):
         for text in GENERIC_LAST:
             with self.subTest(text=text):
                 self.assertIn(failure(text).form, WEAK, render(failure(text)))
+
+    def test_a_task_failed_line_under_makes_error_line_stays_off_the_target(self):
+        # gradle's `> Task :run FAILED` names no cause, so it never becomes the error line: make's line above it
+        # (the last one that names a place) stays it (read as telling, the driver's line below became the target)
+        parsed = failure('make: *** [Makefile:2: check] Error 1\n> Task :run FAILED\n')
+        self.assertIn(parsed.form, WEAK, render(parsed))
+        self.assertEqual(render(parsed), 'make: *** [Makefile:N: check] Error N')
 
     def test_noise_above_a_no_cause_line_is_no_target(self):
         # review H1: with the last line out of `telling`, a line above it that only looks like an error became the

@@ -1,8 +1,5 @@
-# r6-opus copy, 2026-12-19 (re-copied after merge/r7base moved to 2704841): 9 re-pointed, 25 round-6 mutants at the end
-# cq-opus copy, 2026-12-19: re-pointed to whittle.py + whittlelib/*.py (see the loop below and the re-pointed entries)
-# (fix3 copy, 2026-12-19: 14 re-pointed, 25 added, 4 retired as equivalent, a fifth field for a mutant only one OS can catch)
 # Known-bad check for the whittle test suite (instrument-validation rule): plants each mutant in a copy of the repo
-# and runs the named test; every line must say CAUGHT. Usage: python tools/mutate.py whittle   (2026-12-18: 8/8 caught; 12 since 4ad5026)
+# and runs the named test; every line must say CAUGHT. Usage: python tests/real/mutate.py .   (from the repository root)
 import glob, os, shutil, subprocess, sys, tempfile
 repo = sys.argv[1]
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
@@ -315,7 +312,7 @@ MUTANTS = [
     ("a logger's line starts the error (2)", '            statement = [l for l in lines[start:i] if not is_log_noise(l)]', '            statement = list(lines[start:i])', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     ("a logger's line under a Python message taken (2)", '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]', '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace()]', 'test_a_loggers_line_under_a_python_message_is_not_part_of_it'),  # re-pointed r8
     ("a logger's line is the error line (2)", '    quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling', '    quiet_telling = telling', 'test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line'),  # re-pointed r8
-    ("a logger's line is the first error (2)", '                    or SUMMARY.search(plain) or is_log_noise(line) \\\n', '                    or SUMMARY.search(plain) \\\n', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
+    ("a logger's line is the first error (2)", '                    or SUMMARY.search(plain) or is_log_noise(line) or PASS_LINE.match(line) \\\n', '                    or SUMMARY.search(plain) or PASS_LINE.match(line) \\\n', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     ("javac's copy ends the notes (4)", '                and not SOURCE_LINE.match(line) and CARET_LINE.match(lines[idx + 1]):', '                and False:', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
     ('notes at the margin dropped (4)', '        note = NOTE_LINE.match(line)', '        note = None', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
     ("a copy with marks compared (4)", '                if words and all(w in self.source.words for w in words):', '                if False:', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
@@ -323,9 +320,22 @@ MUTANTS = [
     ('progress needs a dot (4b)', '|[.EFsSxX]+(?=\\s*\\[\\s*\\d+%\\])|^[EF]+$)(?!\\S)', '|[.EFsSxX]+(?=\\s*\\[\\s*\\d+%\\]))(?!\\S)', 'test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines'),  # re-pointed r8
     ('runs out unsaid (4b)', '        if set_aside is not None and runner.stopped and answer == original:', '        if False:', 'test_second_search_running_out_of_budget_says_what_happened'),  # re-pointed r8
     ("revert's other failure unsaid (4f)", "        if other:\n            return ('so reverting just these ends this failure, though BAD - these fails '", "        if False:\n            return ('so reverting just these ends this failure, though BAD - these fails '", 'test_diff_reports_other_revert_failure_and_prefers_clean_revert'),  # re-pointed r8
-    ("a runner's own frames compared (4b)", '                    or NODE_TEST_FRAME.match(line) or PASS_LINE.match(line) \\\n', '                    or PASS_LINE.match(line) \\\n', 'test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines'),  # re-pointed r8
+    ("a runner's own frames compared (4b)", '            if RUNNER_FRAME.match(line):\n', '            if False and RUNNER_FRAME.match(line):\n', 'test_a_test_runners_own_frames_are_no_new_line'),  # re-pointed r8
     ("the JVM's prefix in the whole error (2)", '    rest = statement[0][first.end():] if first else statement[0]', '    rest = statement[0]', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed r8
     ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_random_token_with_echo_and_reordered_set_both_shrink_and_verify'),  # re-pointed r8
+    # round 7 (merge/r8base): the code the other round-6 build had, ported; each mutant breaks one of its five behaviours
+    ('searches run a candidate twice (4g)', "hit = alike(target, ran(digest, data))", "hit = alike(target, attempt(data).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: shrink
+    ('diff searches run a candidate twice (4g)', "lambda chosen: alike(target, outcome_of(chosen))", "lambda chosen: alike(target, attempt(chosen).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: diff
+    ('outcomes never remembered (4g)', "        outcome = self.seen.get(key)\n", "        outcome = None\n", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: Outcomes
+    ('runs out of runs, file not saved (4b)', "    if checked.interrupted or checked.budget_exhausted:\n        saved.save(data)", "    if checked.interrupted:\n        saved.save(data)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),  # re-pointed r8
+    ('a printed set kept in its own order (5e)', "text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)", "text = PRINTED_SET.sub(lambda m: m[0], text)", 'test_a_set_printed_in_another_order_is_the_same_failure'),  # re-pointed r8: mask()
+    ("a runner's python frame leaves its source line (4b)", "                    under = len(line) - len(line.lstrip())\n", "                    pass\n", 'test_a_test_runners_own_frames_are_no_new_line'),  # re-pointed r8
+    ('a run folder file:// URL not read (4d)', r"(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}", "{esc}", 'test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling'),  # re-pointed r8
+    ('a link to the input not followed (4d)', "    return {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}", "    return {os.path.normcase(os.path.abspath(path))}", 'test_a_run_folder_reached_through_a_link_is_still_the_input'),  # re-pointed r8
+    ('a link to the work folder not followed (4d)', "            for root in (self.temp, self.real_temp):\n", "            for root in (self.temp,):\n", 'test_a_run_folder_reached_through_a_link_is_still_the_input'),  # re-pointed r8
+    ("the linker's first error not the target (7)", "        link = LINK_ERROR.search(line) or MSVC_LINK.match(line)\n        if link:", "        link = None\n        if link:", 'test_a_linkers_first_error_is_the_target_not_the_drivers_last_line'),
+    ("a driver's line alone a strong target (7)", "kind = 'summary' if drivers_only else 'line' if (telling or located)", "kind = 'line' if (telling or located)", 'test_a_drivers_line_alone_is_a_weak_target'),
+    ("gcc's where-line over a warning compared (7)", "            if GCC_CONTEXT.match(line) and heads_a_warning(raw_lines, idx):", "            if False:", 'test_gccs_where_line_over_a_warning_is_no_new_line_but_over_an_error_it_is'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).
@@ -338,8 +348,6 @@ NOT_IN_THIS_BUILD = [
     ("first error's names ignored (3)", "                    if not any(compact(its) == key and (echoes is None or (", "                    if not any(compact(its) == key and (True or (", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
     # first_error() takes the lines under the first error up to a blank one, the next error or 4 lines, whatever their indent (whittlelib/fingerprint.py:326-345)
     ("program's next lines named (3)", "            named = not keys or plain[:1] == ' ' or paragraph", "            named = True", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
-    # each search keeps its own cache, for its rounds only (whittlelib/shrink.py:145), so a second search runs its candidates again; diff keeps no cache (whittlelib/diff.py:44-45)
-    ('searches run a candidate twice (4g)', "lambda kept: alike(target, outcome_of(build(kept)))", "lambda kept: alike(target, attempt(build(kept)).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),
 ]
 if sys.argv[2:]:  # names to run alone (re-checking a re-pointed mutant); a name that matches none is an error
     MUTANTS = [m for m in MUTANTS if m[0] in sys.argv[2:]]

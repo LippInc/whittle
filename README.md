@@ -150,7 +150,9 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    last line only) say so on `target:` and `verified:`.
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
-   the new set, else chunks halve to single units (1-minimal).
+   the new set, else chunks halve to single units (1-minimal). Then, when 3 to `10` units are left in the last
+   round, every pair is tried too (two units that only go together, like a rename and its import); after a pair
+   goes, the one-by-one search runs again.
 4. **Check, strictly** (`checking.py`). An answer is `verified` only if every check run fails as the target did.
    Its fingerprint and its *whole* error must match: up to 2,000 characters, with paths, ids and numbers masked, and
    copies of the input matching the original's.
@@ -249,7 +251,8 @@ a command with no `{}` | the candidate on stdin | `test_stdin_is_fed_when_there_
 an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs in place (see How it works) | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_closing_the_console_window_puts_the_original_back`
 **The search itself** (generated cases) | |
 any failure on up to 10 units | 1-minimal: brute force agrees | `test_answer_is_one_minimal_by_brute_force`
-one run at a time | exactly the runs of textbook ddmin | `test_runs_exactly_what_a_sequential_ddmin_runs`
+one run at a time | the one-by-one search makes exactly the runs of textbook ddmin (the pair pass adds runs after it) | `test_runs_exactly_what_a_sequential_ddmin_runs`
+any failure on up to 12 units, whole search | no unit goes; at 10 units or fewer no pair goes either: brute force agrees; no candidate runs twice | `test_whole_search_ends_where_no_unit_or_pair_can_go`
 `-j 1` and `-j 8` | the same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs`
 any subset of a diff's changes; blocks at every indentation level | the files a reference patcher builds; no byte lost | `test_any_subset_of_edits_matches_a_reference_patch`, `test_blocks_lose_no_byte_at_any_level`
 `--max-runs`, or Ctrl-C mid-round | the best so far (Ctrl-C: exit 130, unchecked; after a minute a line says Ctrl-C keeps it); never past `--max-runs`, checks included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case`
@@ -291,7 +294,9 @@ $ python3 tests/real/hostile_survey.py
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
 - Text from a slash on is masked as a path, so `expected int/float` and `expected int/str` read as one.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
-- An answer is 1-minimal (no single unit can go), not always the smallest: that may need two units removed at once.
+- An answer is 1-minimal (no single unit can go), not always the smallest. When the last round ends with `10` units
+  or fewer, no pair can go either; a smaller answer may still need three units removed at once (or two, when more
+  than `10` are left).
 - Bytes are tried one by one only inside runs of more than `16` letters, digits or blanks.
 - Brackets and comma items get rounds for the `12` shallowest nesting depths only.
 - `diff` never splits a binary file.
@@ -301,7 +306,8 @@ $ python3 tests/real/hostile_survey.py
 - On Windows, a rewrite that keeps a file's size and modification time goes unnoticed.
 - Only the top level of the start and input folders is watched for files runs leave or rewrite.
 - Your edit to a file that runs keep rewriting the same way may be put back.
-- Where nothing can go, a search costs about four runs per token; `--max-runs` caps it.
+- Where nothing can go, a search costs about four runs per token, plus one run for each pair not yet tried when 3
+  to `10` units are left (at most `45`; 10 changes: 44 runs become 85); `--max-runs` caps it.
 - Where `--max-runs` stops depends on `-j`; a second search can double the runs.
 - On macOS, a daemon a run starts can outlive it.
 - An environment dump of `KEY=VALUE` lines cannot hold a value over several lines; use `env -0`.

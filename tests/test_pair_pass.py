@@ -135,8 +135,9 @@ class PairPassTest(unittest.TestCase):
         self.assertEqual(len(calls), len(set(calls)))
 
     def test_pair_pass_respects_max_runs_and_interrupt(self):
-        # Four units, all required: ddmin runs 11 distinct subsets, then the pair pass would test 4 more
-        # non-adjacent pairs. A max_runs of 13 must let the pair pass run at most 2 more and stop cleanly.
+        # Four units, all required: ddmin runs 11 distinct subsets (its halves already cover removing (0, 1) and
+        # (2, 3)), then the pair pass would test the 4 other pairs: (0, 2), (0, 3), (1, 2), (1, 3). A max_runs of 13
+        # must let the pair pass run at most 2 more and stop cleanly.
         kept, calls, _, stopped = run_reduce([0, 1, 2, 3], lambda s: s == {0, 1, 2, 3}, jobs=4, max_runs=13)
         self.assertEqual(kept, [0, 1, 2, 3])
         self.assertEqual(len(calls), 13)

@@ -11,24 +11,51 @@ What is checked, and against what:
   tried by brute force; for a monotone failure (needs all of some set of units) it is exactly one of the minimal sets.
 - The search runs exactly what a plain sequential ddmin runs, gives the same answer with any number of parallel
   runs, never runs one subset twice, and every smaller case it reports really fails.
+- The whole search (the one-by-one search, then the pair pass) ends where no unit can go and, at 10 units or fewer,
+  no pair can go either: brute force over every pair agrees, and no subset runs twice.
 - Splitting a file into indentation blocks loses no byte and keeps the order, whatever the indentation or line ends.
 - Applying any subset of a diff's edits gives the same files as a simple reference patcher; all edits give BAD, none
   give GOOD, also for trees with added, deleted, binary and renamed files.
 - A failure's signature does not change when paths, numbers, addresses or ids in its output change.
 """
+import contextlib
+import io
 import itertools
 import os
 import random
 import sys
+import threading
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import whittlelib.search as search_mod  # noqa: E402
 from whittlelib.edits import materialize, plan, refine  # noqa: E402
 from whittlelib.fingerprint import signature  # noqa: E402
-from whittlelib.rounds import nested  # noqa: E402
-from test_core import search, textbook_ddmin  # noqa: E402  (same folder: unittest puts tests/ on the path)
+from whittlelib.rounds import each, nested  # noqa: E402
+from test_core import fake_runner, search, textbook_ddmin  # noqa: E402  (same folder: unittest puts tests/ on the path)
 
 CASES = 300  # generated cases per property; the whole file runs in a few seconds
+
+
+def whole_search(units, interesting, jobs):
+    """The search as whittle runs it (one-by-one search, then the pair pass) with a pure predicate;
+    return (answer, every candidate tested)."""
+    runner, calls, lock = fake_runner(jobs), [], threading.Lock()
+    runner.stop_search = lambda interrupted=False: None
+    runner.progress = SimpleNamespace(show=lambda status=None: None)
+
+    def fails_on(chosen):
+        with lock:
+            calls.append(tuple(chosen))
+            runner.processes.append(tuple(chosen))
+        return interesting(set(chosen))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            answer = search_mod.reduce(runner, [each], list(units), fails_on, lambda kept: None)
+    finally:
+        runner.pool.shutdown()
+    return answer, calls
 
 
 def monotone(rng, n):
@@ -89,6 +116,20 @@ class SearchProperties(unittest.TestCase):
             reference, runs = textbook_ddmin(list(range(n)), interesting, keep_granularity=True)
             self.assertEqual(answer, reference, f'seed {seed}')
             self.assertEqual(len(calls), runs, f'seed {seed}')
+
+    def test_whole_search_ends_where_no_unit_or_pair_can_go(self):
+        for seed in range(CASES):
+            rng = random.Random(seed)
+            n = rng.randint(1, 12)
+            interesting = (monotone if seed % 2 else arbitrary)(rng, n)
+            answer, calls = whole_search(range(n), interesting, jobs=rng.choice((1, 4)))
+            kept = set(answer)
+            self.assertTrue(interesting(kept), f'seed {seed}: the answer must still fail')
+            self.assertFalse(any(interesting(kept - {u}) for u in kept), f'seed {seed}: a single unit can go')
+            if len(kept) <= search_mod.PAIR_LIMIT:
+                pair = next((p for p in itertools.combinations(sorted(kept), 2) if interesting(kept - set(p))), None)
+                self.assertIsNone(pair, f'seed {seed}: the pair {pair} can go')
+            self.assertEqual(len(calls), len(set(calls)), f'seed {seed}: a subset ran twice')
 
     def test_parallel_runs_never_change_the_answer(self):
         for seed in range(CASES // 3):

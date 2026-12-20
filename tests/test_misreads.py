@@ -116,6 +116,14 @@ class SanitizerTest(unittest.TestCase):
                          'error: AddressSanitizer is not installed')
         self.assertEqual(signature('AddressSanitizer: out of memory\n', SCOPE), 'AddressSanitizer: out of memory')
 
+    def test_a_long_run_of_blanks_in_a_stack_line_is_read_quickly(self):
+        # one regex for the whole stack line went back and forth over the blanks: 64 KB took 79 s
+        for blanks in (' ' * 65536, ' \t' * 32768, ' (' * 32768):
+            text = asan().replace('in main /tmp/wcap', f'in main{blanks}z /tmp/wcap', 1)
+            start = time.process_time()
+            self.assertTrue(signature(text, SCOPE).startswith('AddressSanitizer: heap-buffer-overflow WRITE of size N'))
+            self.assertLess(time.process_time() - start, 5)
+
 
 MSBUILD = ("{place}: error CS0103: The name 'totals' does not exist in the current context [{project}]\n"
            '\nBuild FAILED.\n')

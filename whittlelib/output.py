@@ -189,8 +189,11 @@ SANITIZER_KIND_END = re.compile(r' on (?:unknown )?address\b(?! which)| on 0x| a
 SANITIZER_ACCESS = re.compile(r'^\s*(?:==\d+==)?\s*(READ|WRITE) of size (\d+) at 0x')
 SANITIZER_SIGNAL = re.compile(r'^\s*(?:==\d+==)?\s*The signal is caused by a (READ|WRITE) memory access')
 SANITIZER_LEAK = re.compile(r'^\s*(Direct|Indirect) leak of ')
-SANITIZER_FRAME = re.compile(r'^\s*#\d+\s+0x[0-9A-Fa-f]+(?:\s+in\s+(?P<rest>\S.*?))?'
-                             r'(?:\s+\((?P<module>[^()]*\+0x[0-9A-Fa-f]+)\))?(?:\s+\(BuildId: [0-9A-Fa-f]+\))?\s*$')
+# a stack line's start; the rest (`in FUNC PLACE`, then `(module+0x..)`, `(BuildId: ..)`) is taken apart from its end in
+# sanitizer_frame: one regex for all of it went back and forth over a long run of blanks (64 KB: 79 s)
+SANITIZER_FRAME = re.compile(r'\s*#\d+\s+0x[0-9A-Fa-f]+')
+SANITIZER_BUILD = re.compile(r'\(BuildId: [0-9A-Fa-f]+\)')
+SANITIZER_MODULE = re.compile(r'\(([^()]*\+0x[0-9A-Fa-f]+)\)')
 SANITIZER_PLACE = re.compile(r'(.+?):(\d+)(?::\d+)?$')
 # a frame of the sanitizer's own runtime, of the C library or of a library header is not the program's
 SANITIZER_RUNTIME = re.compile(
@@ -819,13 +822,26 @@ def sanitizer_frame(line):
     frame = SANITIZER_FRAME.match(line)
     if not frame:
         return None
-    rest, func, place = frame['rest'], None, None
+    tail, module = line[frame.end():].rstrip(), None
+    if tail and not tail[0].isspace():  # `0x4011abz`: not an address
+        return None
+    tail = tail.strip()
+    for part in (SANITIZER_BUILD, SANITIZER_MODULE):  # from the end: the build id, then the module
+        start = tail.rfind('(')
+        found = tail.endswith(')') and (start == 0 or start > 0 and tail[start - 1].isspace()) \
+            and tail[:start].rstrip() != 'in' and part.fullmatch(tail, start)  # `in (x+0x1)`: (x+0x1) is the function
+        if found:
+            module = found[1] if part is SANITIZER_MODULE else module
+            tail = tail[:start].rstrip()
+    if tail and not (tail[:2] == 'in' and len(tail) > 2 and tail[2].isspace()):
+        return None
+    rest, func, place = tail[2:].strip() or None, None, None
     if rest:
         # a path of a Windows drive starts where a function's name cannot (its name may hold spaces: `operator new(..)`)
         split = re.search(r'\s(?=[A-Za-z]:[\\/])', rest) or re.search(r'\s(?=\S+$)', rest)
         located = split and SANITIZER_PLACE.match(rest[split.end():])
         func, place = (rest[:split.start()].strip(), located) if located else (rest, None)
-    return func, place and place[1], place and place[2], frame['module']
+    return func, place and place[1], place and place[2], module
 
 
 def sanitizer_report(lines, inputs):

@@ -111,7 +111,8 @@ TOOL_ERROR = re.compile(
 )
 DIAG_ERR = re.compile(r'^\s*(?:fatal\s+)?error(?:\[[\w-]+\])?:\s+\S')
 # a test runner's assertion line (bun, jest: `Expected: 0`, `Received: 1900`); fingerprint.py reads it too
-ASSERT_LINE = re.compile(r'^\s*(?:Expected|Received|Actual)(?: value)?:\s')
+# an assertion's values (`Expected: 150`), or Jest's diff head over them (`- Expected  - 1`, `+ Received  + 1`)
+ASSERT_LINE = re.compile(r'^\s*(?:(?:Expected|Received|Actual)(?: value)?:\s|[-+] (?:Expected|Received)\s+[-+] \d)')
 # linter coded errors without the word `error` (flake8 `F821`, pylint `E0602:`, ruff `E402`)
 LINT_DIAG = re.compile(
     r'^\s*(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+([EF]\d{3,4}):?\s+(\S(?:.*\S)?)$'
@@ -160,6 +161,9 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copied, above the error (fingerprint.MARKS)
+# a line of a code frame (Jest, Babel, Vitest: `   15 | test(...)`, ` > 16 |   expect(...)`, `      |   ^`), the input's own
+# text with its line numbers, printed between an error's message and its frames
+CODE_FRAME = re.compile(r'\s*>?\s*\d+\s*\|')
 # Python's ExceptionGroup
 GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
 # `| ValueError: x`, not `|   File ...` under it
@@ -1037,7 +1041,7 @@ def stacked_chain(lines):
                 if above is not None:
                     head, names_an_error = above
                     if names_an_error or not named_at:
-                        statement = [l for l in lines[head:i] if not is_log_noise(l)]
+                        statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]
                         first = 0
             if statement:
                 statements.append(statement[first:])
@@ -1047,6 +1051,12 @@ def stacked_chain(lines):
                       for n in errors):
         return []  # compiler `error:`/`note:` blocks (bun build): let DIAGNOSTIC pick first error
     return statements[errors[-1]:] if errors else []
+
+
+def code_frame(line):
+    """Is this a line of a code frame: the input's text as a test runner copies it under the message, its line marked
+    `>` and its column `^` (it changes as the input does, so it is never part of the message)?"""
+    return bool(CODE_FRAME.match(line) or GUTTER.fullmatch(line) or MARKER.fullmatch(line))
 
 
 def names_error(line):
@@ -1062,8 +1072,9 @@ def head_above(lines, stack, start):
     line, `port: must be positive`, then the frames), not past another stack or Node's copy of the source line.
     (its line, whether it names an error): the nearest that names an error, else the nearest `Name: `; None if none.
     Without it the paragraph next to the frames was the whole message, and two errors that differ above a blank line
-    were one."""
-    nearest = None
+    were one. A paragraph that is all code frame (Jest's copy of the input) is looked past, and above one the top
+    paragraph is the message, named or not: Jest prints `throw new Error('port missing')` as `port missing`."""
+    nearest, framed, top = None, False, None
     for _ in range(3):
         end = start
         while start and not lines[start - 1].strip():
@@ -1075,6 +1086,10 @@ def head_above(lines, stack, start):
             start -= 1
         if start and stack[start - 1]:  # the end of an earlier stack
             break
+        if all(code_frame(lines[k]) for k in range(start, end)):  # Jest's copy of the input under the message
+            framed = True
+            continue
+        top = start
         lo = start
         for k in range(end - 1, start - 1, -1):
             if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
@@ -1089,6 +1104,8 @@ def head_above(lines, stack, start):
                 nearest = n, False
         if lo > start:  # hit echoed source / caret marker inside this paragraph: never scan past it
             break
+    if nearest is None and framed and top is not None:
+        return top, False  # above a code frame, a test runner's message needs no name (Jest: `port missing in config`)
     return nearest
 
 

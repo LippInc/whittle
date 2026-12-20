@@ -1,0 +1,31 @@
+FAIL cap/equal-b/input.test.js
+  ● splits the order
+
+    expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 1
+
+      Object {
+        "a": 1,
+        "b": Array [
+          1,
+          2,
+    -     4,
+    +     0,
+        ],
+      }
+
+    [0m [90m 1 |[39m test([32m"splits the order"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m 2 |[39m   expect({ a[33m:[39m [35m1[39m[33m,[39m b[33m:[39m [[35m1[39m[33m,[39m [35m2[39m[33m,[39m [35m0[39m] })[33m.[39mtoEqual({ a[33m:[39m [35m1[39m[33m,[39m b[33m:[39m [[35m1[39m[33m,[39m [35m2[39m[33m,[39m [35m4[39m] })[33m;[39m
+     [90m   |[39m                                  [31m[1m^[22m[39m
+     [90m 3 |[39m })[33m;[39m
+     [90m 4 |[39m[0m
+
+      at Object.toEqual (cap/equal-b/input.test.js:2:34)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 total
+Snapshots:   0 total
+Time:        1.311 s
+Ran all test suites matching cap/equal-b/input.test.js.

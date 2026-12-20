@@ -132,8 +132,17 @@ class MatchLinesTest(unittest.TestCase):
         code, out = whittle('shrink', path, '--', PY, prog, '{}')
         self.assertEqual(code, 1, out)
         self.assertIn('passes in all 3 runs, so there is nothing to find\nif it fails', out)  # the second line
-        self.assertIn('if it fails for you only sometimes, '
-                      f'`whittle check --runs 20 -- {typed(PY, prog, "{}")}` shows how often', out)
+        self.assertIn('if it fails for you only sometimes, '  # check gives no input: {} is the file, ready to run
+                      f'`whittle check --runs 20 -- {typed(PY, prog, path)}` shows how often', out)
+        self.assertNotIn('Traceback', out)
+
+    def test_a_command_reading_stdin_gets_no_hint_check_could_not_run(self):
+        prog = self.write('reads.py', 'import sys\nsys.stdin.read()\n')
+        path = self.write('p.txt', 'anything\n')
+        code, out = whittle('shrink', path, '--', PY, prog)
+        self.assertEqual(code, 1, out)
+        self.assertIn('so there is nothing to find', out)
+        self.assertNotIn('whittle check --runs 20', out)  # check would feed it an empty stdin
         self.assertNotIn('Traceback', out)
 
     def test_a_match_that_found_nothing_says_how_to_measure_the_flake(self):
@@ -144,7 +153,7 @@ class MatchLinesTest(unittest.TestCase):
         self.assertIn('was not found in the output of', out)
         self.assertIn('so there is nothing to find\nif it fails', out)  # the second line
         self.assertIn('if it fails for you only sometimes, '
-                      f'`whittle check --runs 20 -- {typed(PY, prog, "{}")}` shows how often', out)
+                      f'`whittle check --runs 20 -- {typed(PY, prog, path)}` shows how often', out)
         self.assertNotIn('Traceback', out)
 
 

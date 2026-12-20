@@ -36,10 +36,10 @@ def trust(runner, args, what, attempt, candidate):
     outcomes = {outcome for outcome, _ in results}
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
         raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
-                         f'{args.runs} runs, so there is nothing to find' + flaky_hint(runner))
+                         f'{args.runs} runs, so there is nothing to find' + flaky_hint(runner, args))
     if outcomes == {'pass'}:
         raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find'
-                         + flaky_hint(runner))
+                         + flaky_hint(runner, args))
     target = None
     if len(outcomes) > 1:
         pat = (volatile_pattern(sorted(outcomes))
@@ -67,9 +67,14 @@ def trust(runner, args, what, attempt, candidate):
     return target
 
 
-def flaky_hint(runner):
-    """The second line of the nothing-to-find messages: how to see whether the failure comes up only sometimes."""
-    typed = runner.typed
+def flaky_hint(runner, args):
+    """The second line of the nothing-to-find messages: how to see whether the failure comes up only sometimes.
+    check gives the command no input, so `{}` becomes the input's path (BAD for diff); a command that read its input
+    on stdin gets no hint, since check would run it on an empty one."""
+    path = args.inputs[-1] if args.inputs else None
+    if path is None or not any('{}' in word or word == path for word in runner.typed):
+        return ''
+    typed = [word.replace('{}', path) for word in runner.typed]
     command = subprocess.list2cmdline(typed) if os.name == 'nt' else shlex.join(typed)
     return f'\nif it fails for you only sometimes, `whittle check --runs 20 -- {command}` shows how often'
 

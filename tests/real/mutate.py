@@ -43,7 +43,7 @@ MUTANTS = [
     ('emptied folders kept', "        if relative not in needed and not any(relative.startswith(g + '/') for g in gone):", '        if False:', 'test_a_folder_whose_files_all_go'),  # re-pointed 2026-12-19 fix3
     ('case ignored in names', 'str.lower if ignores_case(runner.workspace.root) else', 'str.lower if False else', 'test_names_that_differ_only_in_case'),  # caught only where names ignore case
     ('a side with both names is run', '        if both:\n', '        if False:\n', 'test_a_revision_holding_two_names'),  # likewise
-    ('no note on an empty answer', '    if not data and checked.verified:  # say so', '    if False:  # say so', 'test_a_failure_that_needs_no_input'),
+    ('no note on an empty answer', '    if not data and checked.verified and not left:  # an answer', '    if False:  # an answer', 'test_a_failure_that_needs_no_input'),  # re-pointed F1 2026-12-20
     # fresh-eyes review 2026-12-18 23:18 UTC: one per fix
     ('size left out of the stamp', 'Stamp(info.st_mtime_ns, info.st_size, info.st_ctime_ns,', 'Stamp(info.st_mtime_ns, 0, info.st_ctime_ns,', 'test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size', 'nt'),  # re-pointed 2026-12-19 fix3: a file in the latest tick is compared by bytes; on Linux ctime catches it too
     ('one long wait (Ctrl-C held)', "while concurrent.futures.wait(futures, timeout=1).not_done:", "while concurrent.futures.wait(futures).not_done:", 'test_ctrl_c_is_not_held_up'),
@@ -350,6 +350,16 @@ MUTANTS = [
     ('the same, by another whittle (HIGH-2)', "        self.files, self.folders = listing(self.roots, mine)  # before whittle's first run\n", "        self.files, self.folders = listing(self.roots, mine)  # before whittle's first run\n        __import__('atexit').register(lambda kept={p: open(p, 'rb').read() for p in list(self.files)}: [open(p, 'wb').write(d) for p, d in kept.items()])\n", 'test_another_whittles_candidates_are_never_written_back'),
     ('an edit to the input written over (MED-1)', "            if not self.holds_last():\n                self.changed = True\n                raise SystemExit(self.left())", "            if False:\n                self.changed = True\n                raise SystemExit(self.left())", 'test_your_edit_to_the_input_while_candidates_run_in_its_place_is_kept'),
     ('one held session stops recovery (MED-2)', "    except OSError as error:\n        why = f'{error.strerror or error}{holders(path)}'", "    except ImportError as error:\n        why = f'{error.strerror or error}{holders(path)}'", 'test_a_killed_session_that_cannot_be_put_back_is_said_and_the_others_recovered'),
+    # F1 2026-12-20 (inplace-optin-brief.md): in place only with --in-place; a command that never sees the input
+    ('in place without --in-place (F1-1)', "        if not runner.args.in_place:\n            print(f'whittle: {how}", "        if False:\n            print(f'whittle: {how}", 'test_without_in_place_whittle_stops_before_writing_in_the_input_s_place'),
+    ('diff in place without --in-place (F1-1)', "        if not self.runner.args.in_place:", "        if False:", 'test_without_in_place_a_diff_of_two_files_stops_before_writing_in_bad_s_place'),
+    ('no {} and an empty input searched (F1-2)', "    if not args.in_place and not placeholder and same_in_full(target, ran(empty, b'')):", "    if False:", 'test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk'),
+    ('no {} with --in-place tries copies first (F1-2)', "    straight = runner.args.in_place and not any('{}' in word for word in runner.cmd)", "    straight = False", 'test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name'),
+    ('a {} command stopped too (F1-2)', "    placeholder = any('{}' in word for word in runner.cmd)", "    placeholder = False", 'test_a_command_with_braces_whose_empty_input_fails_the_same_way_is_told_so'),
+    ('a new line called failing otherwise (F1-5)', "    if not new:\n        return str(outcome)", "    if True:\n        return str(outcome)", 'test_without_in_place_whittle_stops_before_writing_in_the_input_s_place'),
+    ('an empty answer verified by leftovers (F1-6)', "    left = watch.changes() if not data and checked.verified and watch.writes else []", "    left = []", 'test_an_empty_answer_that_fails_only_beside_what_runs_left_is_not_verified'),
+    ('a _test file saved where its tool skips it (F1-7)', "                if (beside or test_stem) and saved.move_to_sibling_name(data, as_long):", "                if beside and saved.move_to_sibling_name(data, as_long):", 'test_a_test_file_s_answer_gets_a_name_its_tool_runs'),
+    ('a misnamed answer called flaky (F1-7)', "    if saved.misnamed:\n", "    if False:\n", 'test_an_answer_its_tool_never_runs_under_its_name_is_not_called_flaky'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

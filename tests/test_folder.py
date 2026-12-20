@@ -56,8 +56,11 @@ INPUT = 'summary=yes\n' + ''.join(f'name=item{i}\nqty={i}\nprice={i}.00\n' for i
     + 'name=pear\nqty=x\nprice=0.80\n' + ''.join(f'note{i}=filler\n' for i in range(8))
 # runs the input as a module from its own file, writing bytecode beside it as Python does when
 # nothing stops it (`__pycache__/STEM.cpython-3XX.pyc`)
+# imports what is beside the file it runs, and only that (sys.path[0], its own folder, replaced): a copy run alone
+# fails otherwise (no helpers.py beside it), so candidates run beside the original. With the folder kept, the copy
+# found helpers.py too and failed as the original; only its folder in the traceback read otherwise (alike fix)
 IMPORTER = ('import importlib.util, os, sys\nsys.dont_write_bytecode = False\n'
-            'path = os.path.abspath(sys.argv[1])\nsys.path.insert(0, os.path.dirname(path))\n'
+            'path = os.path.abspath(sys.argv[1])\nsys.path[0] = os.path.dirname(path)\n'
             'spec = importlib.util.spec_from_file_location("m", path)\n'
             'spec.loader.exec_module(importlib.util.module_from_spec(spec))\n')
 JOB = ('import helpers\n' + ''.join(f'v{i} = helpers.parse("{i}")\n' for i in range(6))
@@ -243,6 +246,8 @@ class FolderTest(Project):
 
     # R2: the bytecode Python writes for whittle's candidates beside the input goes; the user's
     # stays as it was
+    @unittest.skipIf(getattr(sys, 'pycache_prefix', None), 'this Python writes bytecode under its pycache_prefix '
+                     "(Apple's /usr/bin/python3 does), never beside the input")
     def test_bytecode_written_for_whittles_candidates_goes_and_yours_stays(self):
         self.write('run.py', IMPORTER)
         self.write('job.py', JOB)

@@ -1,0 +1,1 @@
+jq: error (at input.json:1): Cannot iterate over string ("one long row")

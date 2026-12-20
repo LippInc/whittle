@@ -6,10 +6,13 @@ import os
 import re
 import signal
 import sys
+import tempfile
 import threading
+import traceback
 
 from .places import on_console_close, recover
 from .runner import Runner
+from .search import FEWEST
 from .shrink import shrink
 from .diff import diff
 from .check import check
@@ -53,9 +56,9 @@ def parse(argv):
     parser.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     parser.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
     parser.add_argument('--max-runs', type=int, default=0,
-                        help='at most N runs in all, the first runs and the check of the answer included (shrink: 2x '
-                        '--runs or more, diff: 5x); the search stops where the check still fits and reports the best '
-                        'so far (0: no limit)')
+                        help='at most N runs in all, the first runs and the check of the answer included '
+                        f'(shrink: {FEWEST["shrink"]}x --runs or more, diff: {FEWEST["diff"]}x); the search stops '
+                        'where the check still fits and reports the best so far (0: no limit)')
     parser.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     parser.add_argument('--in-place', action='store_true',
                         help='shrink, or diff of two files: when the input fails otherwise copied '
@@ -81,7 +84,7 @@ def parse(argv):
         parser.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
     if args.max_runs < 0:
         parser.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
-    least = {'shrink': 2, 'diff': 5}.get(args.mode, 0) * args.runs  # the first runs and the answer's check
+    least = FEWEST.get(args.mode, 0) * args.runs  # the first runs and the answer's check
     if 0 < args.max_runs < least:
         parser.error(f'--max-runs counts every run: {args.mode} needs {least} for its first runs and the check of its '
                      f'answer (--runs {args.runs}), so give at least {least}, or fewer --runs')
@@ -99,16 +102,46 @@ def parse(argv):
     return args, argv[split + 1:]
 
 
+INTERNAL_ERROR = 70  # sysexits.h EX_SOFTWARE: whittle itself failed, not the user's command or input
+
+
+class InternalError(SystemExit):
+    """whittle's own bug, as one sentence for the user; main() ends with INTERNAL_ERROR, where a refusal ends with 1."""
+
+
+def internal_error(error, argv):
+    """The one-sentence stop for a bug in whittle. The traceback, whittle's arguments and the Python version go to
+    a file of their own, so a bug report has them and the terminal has no traceback."""
+    first = (str(error).splitlines() or [''])[0][:200]
+    try:
+        handle, path = tempfile.mkstemp(prefix='whittle-error-', suffix='.txt')
+        with os.fdopen(handle, 'w', encoding='utf-8', errors='backslashreplace') as report:
+            report.write(f'{traceback.format_exc()}\nwhittle arguments: {argv!r}\nPython: {sys.version}\n')
+        saved = f'details in {path}'
+    except OSError:
+        saved = 'the details could not be saved'
+    return InternalError(f'whittle: internal error ({type(error).__name__}: {first}); '
+                         f'this is a bug in whittle, not in your command; {saved}')
+
+
 def main(argv=None, as_program=False):
     """Run whittle with these arguments; the exit code. `as_program`: whittle.py was run, not imported (see
     Runner.reap)."""
-    args, cmd = parse(sys.argv[1:] if argv is None else argv)
-    for line in recover():  # first, what a whittle killed earlier left (an input as a candidate)
-        print(line, file=sys.stderr)
-    runner = Runner(cmd, args, as_program)
+    given = sys.argv[1:] if argv is None else argv
+    try:  # before any run: the same one sentence as below, for a bug in the setup too (a usage error is SystemExit)
+        args, cmd = parse(given)
+        for line in recover():  # first, what a whittle killed earlier left (an input as a candidate)
+            print(line, file=sys.stderr)
+        runner = Runner(cmd, args, as_program)
+        handled = on_signals(runner)
+        on_console_close(lambda: closed(runner))
+    except OSError as error:  # a folder whittle cannot read or write: the user's to fix, not a bug
+        print(f'whittle: {error.strerror or error}: {error.filename or ""}'.rstrip(': '), file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(internal_error(error, given).code, file=sys.stderr)
+        return INTERNAL_ERROR
     modes = {'shrink': shrink, 'diff': diff, 'check': check}
-    handled = on_signals(runner)
-    on_console_close(lambda: closed(runner))
     try:
         try:
             code = modes[args.mode](args, runner)
@@ -119,14 +152,16 @@ def main(argv=None, as_program=False):
                 'paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
         except KeyboardInterrupt:
             code = 130
+        except Exception as error:  # a bug in whittle: one sentence, the traceback in a file
+            raise internal_error(error, given)
     except SystemExit as stop:  # its sentence before what the end says of the user's folders
         if isinstance(stop.code, str):
             sys.stdout.flush()
             print(stop.code, file=sys.stderr)
-            stop.code = 1
+            stop.code = INTERNAL_ERROR if isinstance(stop, InternalError) else 1
         raise
     finally:
-        for number in handled:  # a second signal must not stop the cleanup halfway
+        for number in handled:  # a second signal must not stop the cleanup halfway (SIGINT too: see on_signals)
             signal.signal(number, signal.SIG_IGN)
         try:
             runner.close()
@@ -167,5 +202,7 @@ def on_signals(runner):
         for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK', 'SIGINT'):
             number = getattr(signal, name, None)
             if number is not None and (name != 'SIGINT' or signal.getsignal(number) is not None):
+                # SIGINT keeps the handler it has (Python's, which raises KeyboardInterrupt); it is listed so that
+                # main()'s finally can ignore a second Ctrl-C during cleanup, not because this line changes it
                 handled[number] = signal.signal(number, stop if name != 'SIGINT' else signal.getsignal(number))
     return handled

@@ -1,0 +1,4 @@
+PRE: go build -o /dev/null main.go
+# command-line-arguments
+./main.go:39:2: declared and not used: unusedCount
+[pre exit 1]

@@ -7,10 +7,10 @@ from .text import indent
 
 
 CLOSER = re.compile(rb'[)\]}][)\]},;]*')  # a line of closers alone (`}`, `},`, `});`): it ends a block
-CLOSE_OF = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}  # each opening bracket's closing one
-CLOSE_BRACKETS = set(CLOSE_OF.values())
+CLOSER_FOR_OPENER = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}  # opening bracket -> its closing one
+CLOSE_BRACKETS = set(CLOSER_FOR_OPENER.values())
 BACKSLASH, NEWLINE, COMMA, QUOTES = ord('\\'), ord('\n'), ord(','), (ord('"'), ord("'"))
-STRUCTURE = set(CLOSE_OF) | CLOSE_BRACKETS | {COMMA}  # what outside_quotes() reports
+STRUCTURE = set(CLOSER_FOR_OPENER) | CLOSE_BRACKETS | {COMMA}  # what outside_quotes() reports
 
 
 def each(units):
@@ -81,8 +81,8 @@ def bracket_spans(data):
     quoted strings (see outside_quotes). Returns `{depth: [(start, end), ...]}`."""
     stack, spans = [], collections.defaultdict(list)
     for i, b in outside_quotes(data):
-        if b in CLOSE_OF:
-            stack.append((i, CLOSE_OF[b]))
+        if b in CLOSER_FOR_OPENER:
+            stack.append((i, CLOSER_FOR_OPENER[b]))
         elif b in CLOSE_BRACKETS and stack and stack[-1][1] == b:
             start, _ = stack.pop()
             spans[len(stack)].append((start, i + 1))
@@ -123,8 +123,8 @@ def container_items(data, same_line_only=False):
     Grouped by container nesting depth."""
     stack, by_depth = [], collections.defaultdict(list)
     for i, b in outside_quotes(data):
-        if b in CLOSE_OF:
-            stack.append((i, CLOSE_OF[b], []))
+        if b in CLOSER_FOR_OPENER:
+            stack.append((i, CLOSER_FOR_OPENER[b], []))
         elif b == COMMA and stack:
             stack[-1][2].append(i)
         elif b in CLOSE_BRACKETS and stack and stack[-1][1] == b:

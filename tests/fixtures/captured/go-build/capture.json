@@ -1,0 +1,9 @@
+{
+  "tool": "go-build",
+  "version": "not printed in the capture (the tool ran on GitHub's runner)",
+  "os": "ubuntu-latest GitHub runner (capture taken there; copied here)",
+  "command": "see the PRE: line at the top of a.txt; a.txt is that runner capture copied verbatim",
+  "date": "2026-12-20",
+  "a2": "a2.txt is DERIVED from a.txt by changing only the runner's folder path and the line numbers (+3) -- a second real capture could not be made here; the comment in the test says so. b.txt does not exist: one real capture only.",
+  "sources": "copied verbatim from the case folder's bad/ tree"
+}

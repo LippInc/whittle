@@ -1,0 +1,30 @@
+✔ totals the cart (0.9722ms)
+✖ totals an empty cart (1.39ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 146.1152
+
+✖ failing tests:
+
+test at input.test.js:13:1
+✖ totals an empty cart (1.39ms)
+  AssertionError [ERR_ASSERTION]: 0 == 5
+      at TestContext.<anonymous> (C:\Users\user\AppData\Local\Temp\wcapgen\win\node-test\b\input.test.js:14:10)
+      at Test.runInAsyncScope (node:async_hooks:228:14)
+      at Test.run (node:internal/test_runner/test:1118:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:787:18)
+      at Test.postRun (node:internal/test_runner/test:1247:19)
+      at Test.run (node:internal/test_runner/test:1175:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 5,
+    operator: '==',
+    diff: 'simple'
+  }

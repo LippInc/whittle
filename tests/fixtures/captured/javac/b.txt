@@ -1,0 +1,4 @@
+input.java:6: error: incompatible types: String cannot be converted to int
+        int label = "many";   // bug: String does not fit int
+                    ^
+1 error

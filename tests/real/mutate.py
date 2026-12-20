@@ -1,7 +1,20 @@
 # Known-bad check for the whittle test suite (instrument-validation rule): plants each mutant in a copy of the repo
 # and runs the named test; every line must say CAUGHT. Usage: python tests/real/mutate.py .   (from the repository root)
-import glob, os, shutil, subprocess, sys, tempfile
-repo = sys.argv[1]
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+USAGE = """usage: python3 tests/real/mutate.py [REPO [NAME ...]]
+
+Plants each known bug in a copy of REPO (default: the current folder, run from the repository root), runs the test that
+must catch it, and prints CAUGHT or MISSED for each, then how many were caught. NAME ... runs only the bugs of those
+names. MUTATE_DRY=1 only checks that each bug's text is found in the code once, and runs nothing. Exit 1 if any is missed."""
+if sys.argv[1:2] in (['-h'], ['--help']):
+    print(USAGE)
+    sys.exit(0)
+repo = sys.argv[1] if sys.argv[1:] else '.'
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
 MUTANTS = [
     ('ddmin restarts at n=2', 'n = max(n - 1, 2)', 'n = 2', 'test_granularity'),  # re-pointed r8
@@ -31,6 +44,7 @@ MUTANTS = [
     ('a run edit leaks (time ignored)', ' or stamp != stamps.get(path):', ' or False:', 'test_a_run_that_changes_its_tree'),  # re-pointed 2026-12-19 fix3
     ('big trees copied for every job', "if not single and runner.fewer_jobs(", "if False and runner.fewer_jobs(", 'test_a_large_tree_gets_fewer'),
     ('progress redrawn on every run', 'elif time.monotonic() - self.drawn_at < 1:', 'elif False:', 'test_a_terminal_gets_one_line'),
+    ('Ctrl-C line shown on every draw', '                self.hinted = True  # once: the line stays above the progress line', '                pass', 'test_a_long_search_says_once'),
     ('numbers not masked', "text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)", "text = NUMBER.sub(lambda m: m[0], text)", 'test_paths_numbers_addresses'),  # re-pointed 2026-12-19 r5-opus  # re-pointed 04:33 UTC 12-19 (batch E moved it)
     # hostile survey 2026-12-18 22:39 UTC (kickoff/checks/20261218-2239-hostile-survey.txt): one per fix
     ('NUL-ended dumps read as lines', "if text.endswith('\\0'):", "if False:", 'test_diff_environments_read_from_env_0'),
@@ -59,10 +73,10 @@ MUTANTS = [
     # coverage 2026-12-19 00:00 UTC: lines no test reached
     ('a run starts while closing', "            if self.closing:\n                raise Stop", "            if False:\n                raise Stop", 'test_no_run_starts_once_whittle_is_closing'),
     ('a run started during close lives', "            if self.closing:  # close() began", "            if False:  # close() began", 'test_a_run_that_starts_while_whittle_closes'),
-    ('stopping kills nothing', "for proc in [p for p in self.runs if p.poll() is None]:", "for proc in []:", 'test_ctrl_c_in_the_first_runs'),
+    ('stopping kills nothing', "for proc in [p for p in self.processes if p.poll() is None]:", "for proc in []:", 'test_ctrl_c_in_the_first_runs'),  # re-pointed cq-b1: Runner.runs is Runner.processes
     # retired 2026-12-19 fix3 as EQUIVALENT (stage() takes a new folder when a file cannot go (test_a_run_that_locks_its_own_folder_gets_a_new_one), so delete()'s retry only saves the copy); MISSED on 7443a6f
     # ('a read-only file stops the search', "        except PermissionError:  # a run made it read-only", "        except ImportError:  # a run made it read-only", 'test_a_run_that_makes_a_file_read_only'),  # caught only on Windows
-    ('the notice counts the whole batch', 'if self.timeout is None and not self.waiting_said and self.oldest_run() > NOTICE:', 'if self.timeout is None and not self.waiting_said and time.monotonic() - min(p.started for p in self.runs) > NOTICE:', 'test_short_runs_one_after_another'),
+    ('the notice counts the whole batch', 'if self.timeout is None and not self.waiting_said and self.oldest_run() > NOTICE:', 'if self.timeout is None and not self.waiting_said and time.monotonic() - min(p.started for p in self.processes) > NOTICE:', 'test_short_runs_one_after_another'),  # re-pointed cq-b1: Runner.processes
     ('quoted words masked too (drift)', '            if not (len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner)):', '            if True:', 'test_mask_keeps_short_spaced_quoted_keys'),  # re-pointed 2026-12-19 r5-opus: MISSED by test_a_different_key_is_a_different_failure on the base  # re-pointed 2026-12-19 strict-opus  # re-pointed 2026-12-19: mask() now sets kept quoted text aside
     # block ends 2026-12-19 night (/why: the README's "C" had no test; braces on their own line split a function)
     ('a brace alone starts its own block', "                j += 1  # a brace alone on the next line", "                pass  # a brace alone on the next line", 'test_a_brace_on_its_own_line'),
@@ -82,7 +96,7 @@ MUTANTS = [
     ('a folder read as an env dump', "    if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", "    if False:\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", 'test_an_env_dump_that_is_a_folder'),
     ('a UTF-16 dump read as UTF-8', "if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):", "if False:", 'test_env_dumps_in_utf16'),
     ('a BOM read as part of a name', "text = raw.decode('utf-8-sig', errors='replace')", "text = raw.decode('utf-8', errors='replace')", 'test_env_dumps_in_utf16'),
-    ('no round inside long words', 'fine.append(lambda k: letters(glue(k)))', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
+    ('no round inside long words', 'fine.append(letters_round)', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
     ('long words split at once', "rb'[A-Za-z]{1,64}|[0-9]{1,64}|", "rb'[A-Za-z]+|[0-9]+|", 'test_a_word_of_a_megabyte'),
     ('no bare pass after the tidy', "    if not keep_commas and not runner.stopped:  # a removal", "    if False:  # a removal", 'test_a_removal_that_fails_only_with_its_comma'),
     ('a stopped search goes on', '        self.stopped = True\n', '        pass\n', 'test_a_removal_that_fails_only_with_its_comma'),
@@ -96,7 +110,7 @@ MUTANTS = [
     ('answer path found after the search', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if False:', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
     ('read-only answer path missed', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if self.path.exists() and not self.path.is_file():', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
     ('timeout cap past 11 days', "MAX_TIMEOUT = 11 * 24 * 3600", "MAX_TIMEOUT = 1_000_000", 'test_a_bad_number_names_its_option'),
-    ('match searched in this process', "return Outcome('output matches' if self.matches(text) else 'no match')", "return Outcome('output matches' if self.args.match.search(text) else 'no match')", 'runaway'),
+    ('match searched in this process', "            if not self.matches(text):", "            if not self.args.match.search(text):", 'runaway'),
     ('no limit on one search', "                if time.monotonic() - start > MATCH_LIMIT:", "                if False:", 'test_a_runaway_match_pattern'),
     ('Ctrl-C waits for the search', "                if self.closing:\n                    raise Stop from None", "                if False:\n                    raise Stop from None", 'test_ctrl_c_stops_a_runaway'),
     ('helper outlives a killed whittle', "    faulthandler.dump_traceback_later(MATCH_LIMIT + 5, exit=True, file=QUIET)", "    pass", 'test_a_killed_whittle_leaves_no_search_behind'),
@@ -114,7 +128,7 @@ MUTANTS = [
     ('quoted words letters only', "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: \\w[\\w.-]*)*')", "KEPT_QUOTE = re.compile(r'[A-Za-z_]+(?: [A-Za-z_]+)*')", 'test_mask'),  # re-pointed 2026-12-19 r2-gemini
     # held-out tester 6 (batches E and F, 2026-12-19)
     ('compiler diagnostic dropped', '        diag = DIAGNOSTIC.match(line)', '        diag = None', 'test_compiler_diagnostic_takes_the_first_error_without_location'),
-    ('escapes masked as paths', "[\\w.-]+\\\\(?!{ESCAPE})|/|\\\\(?!{ESCAPE})){PATH_CHAR}+'", "[\\w.-]+\\\\|/|\\\\){PATH_CHAR}+'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini
+    ('escapes masked as paths', r"[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'", r"[\w.-]+\\|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\)'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed 2026-12-20 alike-fix (c05: an arity is no path)
     ('--match keeps CRLF', "(self.args.match, text.replace('\\r\\n', '\\n'))", '(self.args.match, text)', 'test_match_handles_crlf_and_multiline_anchors'),
     ('no match says passes', "    if outcomes == {'no match'}:", '    if False:', 'test_match_anchors_work_with_crlf_and_no_match_says_so'),
     ('hidden answer not overwritten', "        f = open(path, 'r+b')", '        raise', 'test_write_file_overwrites_hidden_and_truncates'),
@@ -144,9 +158,9 @@ MUTANTS = [
     ('links walked in the work folder', '                    if linked(entry.path):\n                        links.append(relative + entry.name)', '                    if False:\n                        links.append(relative + entry.name)', 'test_a_run_that_swaps_a_file_and_a_folder'),  # re-pointed 2026-12-19 fix3
     ('a chained cause left out', "[f'(from {summary(c)})' for c in causes[-1:]]", "[]", 'test_a_chained_exception_names_its_cause'),
     ('colour codes kept', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", "    text = text.replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", 'test_colour_codes_are_not_part_of_it'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus  # re-pointed r8
-    ('CRLF preview printed as is', ".replace('\\r\\n', '\\n'))  # print writes", ")  # print writes", 'test_the_answer_on_screen_keeps_its_line_ends'),  # caught only on Windows
+    ('CRLF preview printed as is', "02x}', text.replace('\\r\\n', '\\n'))", "02x}', text)", 'test_the_answer_on_screen_keeps_its_line_ends'),  # caught only on Windows; re-pointed 2026-12-20: runner.printable
     ('blank runs never cut to bytes', "unit.isalnum() or unit.isspace()", "unit.isalnum()", 'test_a_culprit_inside_a_long_run_of_blanks'),
-    ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{len(runner.runs)} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
+    ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{runner.run_count} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
     # coverage gaps at e89b8f5 (98 %), tests by Gemini worker G, 2026-12-19 05:05 UTC: one per test
     ('a stray mask tag reused', "while tag in text:\n        tag = tag[:-1] + '\\x00>'", "if False:\n        tag = tag[:-1] + '\\x00>'", 'test_mask_keeps_stray_nul_tags_in_the_input'),
     ('links and submodules written', "if kind == b'blob' and mode != b'120000':", "if kind == b'blob':", 'test_a_revision_skips_links_and_submodules'),
@@ -159,7 +173,7 @@ MUTANTS = [
     ('first message line only', "' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())", "rest.strip()", 'test_every_line_of_a_message_counts'),
     ('a count of errors taken as the error', "telling = [i for i in erring if not SUMMARY.search(lines[i]) and ", "telling = [i for i in erring if ", 'test_a_count_of_errors_is_not_the_error'),
     ('a place read as a count', "    r'(?<![\\d:.])\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", "    r'\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", 'test_a_count_of_errors_is_not_the_error'),
-    ('compiler notes dropped', 'Failure([f\'{kind}: {diag["message"]}\'] + notes(lines[i + 1:], inputs),', 'Failure([f\'{kind}: {diag["message"]}\'],', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1
+    ('compiler notes dropped', "Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),", "Failure([f'{kind}: {message}'],", 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1; re-pointed 2026-12-20 misreads (the message is project_tail()'d first)
     ('copied source line kept', '        if SOURCE_LINE.match(line):\n            idx += 1\n            continue\n', '        if False:\n            idx += 1\n            continue\n', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8
     ('a message under a colon left out', "goes_on = lines[at].endswith(':')", "goes_on = False", 'test_a_message_under_a_line_that_ends_in_a_colon_counts'),
     ('exit statuses masked', "|(?P<status>{STATUS.pattern})", "|(?P<status>(?!))", 'test_an_exit_status_in_a_message_is_kept'),
@@ -189,7 +203,7 @@ MUTANTS = [
     ('chained tracebacks not linked', '            chains[-1].insert(0, block)', '            chains.append([block])', 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed r8
     ('words copied from the input kept', '        elif not match[0].isdigit() and source.holds(match[0], budget):', '        elif False:', 'test_an_unquoted_echo_of_the_input_is_not_searched_again'),  # re-pointed 2026-12-19 fix-review-opus
     ('a run of copied words not one', "(?:{RUN_GAP}{re.escape(slot)})*'", "(?:{RUN_GAP}{re.escape(slot)}){{0}}'", 'test_strict_masks_text_copied_from_the_input'),  # re-pointed 2026-12-19 fix-review-opus
-    ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at \\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
+    ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at (?:async )?\\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
     ("a name within a line beats one at a line's start", "first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\\n']", 'first = []', 'test_pytest_traceback_without_function_names'),
     ('strict fingerprint cut at 120', 'for line in statement if line.strip()), source, 2000,', 'for line in statement if line.strip()), source, 120,', 'test_strict_keeps_what_the_signature_cuts'),  # re-pointed 2026-12-19 r5-opus
     ('strict fingerprint: nearest cause only', "[f'(from {masked_in_full(cause)})' for cause in causes]", "[f'(from {masked_in_full(cause)})' for cause in causes[-1:]]", 'test_strict_keeps_what_the_signature_cuts'),
@@ -231,12 +245,12 @@ MUTANTS = [
     ('elixir frames ignored', 'or EX_FRAME.findall(text)[:1]', '', 'test_an_elixir_custom_exception_keeps_its_message'),
     ('elixir named exception missed', "                   r'|^\\*\\*\\s+\\((?:[\\w.]+\\.)*([A-Z]\\w*)\\)(?=\\s|$)')", "                   r'|(?!)()')", 'test_an_elixir_custom_exception_keeps_its_message'),
     ('python message stops at blank line', '            elif i > start:  # a blank line inside the message', '            elif False:  # a blank line inside the message', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),  # re-pointed 2026-12-19 fix3
-    ('late flaky GOOD missed after search', '        if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):\n            if alike(target, attempt([]).outcome):\n                good_failed()', '        if False:\n            good_failed()', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),  # re-pointed 2026-12-19 fix3
+    ('late flaky GOOD missed after search', '        if not runner.stopped and (search_cap(runner) is None or runner.run_count < search_cap(runner)):\n            if alike(target, attempt([]).outcome):\n                good_failed()', '        if False:\n            good_failed()', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),  # re-pointed 2026-12-19 fix3
     ('late flaky GOOD missed under max-runs', '    if checked.verified and (reverted or (runner.stopped and len(answer) < len(edits))):', '    if False:', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),
     ('ctrl-c during shrink runs check', '        if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs\n', '        if False:  # Ctrl-C: exit 130 at once, no check runs\n', 'test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best'),
     ('ctrl-c during diff runs check', "    if checked.interrupted:\n        changes.put_back()\n        print(f'{len(answer)} of {len(edits)} changes so far", "    if False:\n        changes.put_back()\n        print(f'{len(answer)} of {len(edits)} changes so far", 'test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best'),
     ('mode left out of the stamp', 'info.st_ctime_ns,\n                                                          info.st_mode)', 'info.st_ctime_ns,\n                                                          0)', 'test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back'),
-    ('second search runs past max-runs', 'if other is None or runner.stopped or (cap is not None and len(runner.runs) + runner.args.runs + 1 > cap):', 'if other is None or runner.stopped:', 'test_a_second_search_that_would_run_out_of_runs_is_not_begun'),  # re-pointed 2026-12-19 fix3, r8: the test
+    ('second search runs past max-runs', 'if other is None or runner.stopped or (cap is not None and runner.run_count + runner.args.runs + 1 > cap):', 'if other is None or runner.stopped:', 'test_a_second_search_that_would_run_out_of_runs_is_not_begun'),  # re-pointed 2026-12-19 fix3, r8: the test
     ('kill_tree has no fallback when taskkill fails', '        if done is None or done.returncode:\n            with contextlib.suppress(OSError):\n                proc.kill()', '        if False:\n            with contextlib.suppress(OSError):\n                proc.kill()', 'test_kill_tree_falls_back_when_tree_kill_fails'),
     ('kill_tree waits without timeout', '    with contextlib.suppress(subprocess.TimeoutExpired):\n        proc.wait(5)', '    proc.wait()', 'test_kill_tree_falls_back_when_tree_kill_fails'),
     # round 3 (fix3, 2026-12-19): one per new rule; a fifth field names the only OS whose tests can catch it
@@ -261,6 +275,9 @@ MUTANTS = [
     ('check runs on top of max-runs', "        caps.append(args.max_runs - reserved)", '        caps.append(args.max_runs)', 'test_max_runs_counts_every_run_the_check_too'),  # re-pointed 2026-12-19 r5-opus
     ('a cap below the first runs taken', '    if 0 < args.max_runs < least:', '    if False:', 'test_max_runs_counts_every_run_the_check_too'),
     ('start /b child outlives its run', '    if job is not None:\n        JOBS.end(job)', '    if job is not None:\n        pass', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'nt'),
+    ('a run killed before its job outlives whittle', '            JOBS.home()  # Windows', '            pass  # Windows', 'test_a_run_killed_with_whittle_before_it_has_a_job_ends_too', 'nt'),  # 2026-12-20 fix/homejob
+    ('the home job never holds whittle', 'if job and not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):', 'if job:', 'test_a_run_killed_with_whittle_before_it_has_a_job_ends_too', 'nt'),
+    ('a killed whittle\'s work folder stays', '        sweep()  # first', '        pass  # first', 'test_the_next_whittle_removes_the_work_folder_of_a_killed_one'),  # 2026-12-20 fix/workfolder
     ('setsid child outlives its run', '        self.reaping = as_program and subreaper()', '        self.reaping = False', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'posix'),
     ('SIGTERM not handled', "        for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK', 'SIGINT'):", "        for name in ('SIGINT',):", 'test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c', 'posix'),
     ('a closed stdout crashes', '        if getattr(sys, stream) is None:', '        if False:', 'test_a_closed_stdout_is_no_traceback', 'posix'),
@@ -315,7 +332,7 @@ MUTANTS = [
     ("a logger's line starts the error (2)", '            statement = [l for l in lines[start:i] if not is_log_noise(l)]', '            statement = list(lines[start:i])', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     # was "a logger's lines between frames (2)" in the list as copied: the same job (a logger's line is no part of an error's text), where it is done now
     ("a logger's line under a Python message taken (2)", '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]', '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace()]', 'test_a_loggers_line_under_a_python_message_is_not_part_of_it'),  # re-pointed r8
-    ("a logger's line in the message above a blank line taken (2)", "                        statement = [l for l in lines[head:i] if not is_log_noise(l)]\n", "                        statement = list(lines[head:i])\n", 'test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it'),  # r8: a second place where the same rule is applied
+    ("a logger's line in the message above a blank line taken (2)", "                        statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]\n", "                        statement = [l for l in lines[head:i] if not code_frame(l)]\n", 'test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it'),  # r8: a second place where the same rule is applied; re-pointed after the Jest code-frame fix
     ("a logger's line is the error line (2)", '    quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling', '    quiet_telling = telling', 'test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line'),  # re-pointed r8
     ("a logger's line is the first error (2)", '                    or SUMMARY.search(plain) or is_log_noise(line) or PASS_LINE.match(line) \\\n', '                    or SUMMARY.search(plain) or PASS_LINE.match(line) \\\n', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
     ('a JSON logger word level read as output (r8)', '    r\'"level"\\s*:\\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40)\\b)\', re.I', '    r\'"level"\\s*:\\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40))\\b\', re.I', 'test_a_json_loggers_word_level_and_pythons_dashed_format_are_status_lines'),  # mutant worker's lead, fixed r8
@@ -331,8 +348,8 @@ MUTANTS = [
     ("the JVM's prefix in the whole error (2)", '    rest = statement[0][first.end():] if first else statement[0]', '    rest = statement[0]', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed r8
     ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_a_set_of_names_printed_in_a_random_order_is_one_failure'),  # re-pointed r8
     # round 7 (merge/r8base): the code the other round-6 build had, ported; each mutant breaks one of its five behaviours
-    ('searches run a candidate twice (4g)', "hit = alike(target, ran((where(), digest), data))", "hit = alike(target, attempt(data).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: shrink
-    ('diff searches run a candidate twice (4g)', "lambda chosen: alike(target, outcome_of(chosen))", "lambda chosen: alike(target, attempt(chosen).outcome)", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: diff
+    ('searches run a candidate twice (4g)', "                outcome = ran((where(), digest), data)", "                outcome = attempt(data).outcome", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: shrink
+    ('diff searches run a candidate twice (4g)', "            outcome = outcome_of(chosen)", "            outcome = attempt(chosen).outcome", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: diff
     ('diff rounds refine every edit again (r8)', '    by_hunk = [pieces for group in refined for pieces in group]', '    by_hunk = [refine(edit, good_lines.get(edit.slot)) for group in groups for edit in group]', 'test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran'),  # mutant worker's lead, fixed r8
     ('outcomes never remembered (4g)', "        outcome = self.seen.get(key)\n", "        outcome = None\n", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: Outcomes
     ('runs out of runs, file not saved (4b)', "    if checked.interrupted or checked.budget_exhausted:\n        saved.save(data)", "    if checked.interrupted:\n        saved.save(data)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),  # re-pointed r8
@@ -373,6 +390,52 @@ MUTANTS = [
     ('pytest --lf reading its cache ignored', "    if any(word in PYTEST_CACHE_READERS for word in cmd):", "    if False:", 'test_pytests_cache_still_counts_when_the_command_reads_it'),
     ("a line cut elsewhere by a longer name kept", "                and (target.lines is None\n", "                and (True\n", 'test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input'),
     ('a jest answer loses its .test ending', "        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'", "        new = f'{stem}_whittled'", 'test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for'),
+    # alike fix 2026-12-20 (strict-c/alike-fix-brief.md): the input's folder never makes a copy's run fail otherwise
+    ("the input's folder kept in a test id (alike)", "        return match[2] if self.leads_to_input(match[1], match[2]) else match[0]", "        return match[0]", 'test_a_test_id_that_names_the_input_reads_as_the_inputs_name'),
+    ("any folder read as the input's (alike)", "            found = bool(self.root_name) and", "            found = True or bool(self.root_name) and", 'test_a_test_in_another_file_keeps_its_folder'),
+    ("pytest's empty file part left empty (alike)", "            if self.only_name:\n", "            if False:\n", 'test_an_empty_file_part_is_the_input_only_for_one_input_file'),
+    ("the input's own folders not read (alike)", "            text = self._own_folder_re.sub('', text)", "            pass", 'test_lines_read_the_inputs_folder_as_nothing'),
+    # fresh attacker 2026-12-20 (strict-c/attack-fresh-report.md): one per fix
+    ("Go's panic not read (c36)", "    go = go_panic(text, inputs)\n", "    go = None\n", 'test_two_crashes_on_one_line_are_two_failures'),
+    ("Go's runtime frame taken (c36)", "            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):", "            if False:", 'test_a_go_panic_is_read_by_its_message_and_frame'),
+    ('printed maps left in their order (c33)', '    text = sorted_maps(text)\n', '', 'test_a_map_printed_in_another_order_is_the_same_failure'),
+    ('map items sorted without their values (c33)', "'{' + ', '.join(sorted(sorted_maps(item) for item in items)) + '}'", "'{' + ', '.join(sorted(item.split(':')[0] for item in items)) + '}'", 'test_a_map_whose_values_differ_still_differs'),
+    ('a quoted , ends a map item (c33)', "            i = quoted.end() if quoted else i + 1\n            continue\n", "            i += 1\n            continue\n", 'test_a_map_whose_values_differ_still_differs'),
+    ("an arity read as a path (c05)", r"|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),
+    ("an arity's number masked (c05)", r"|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')", r")|\d+')", 'test_a_function_named_by_its_arity_keeps_it'),
+    # fix/timeout-load 2026-12-20 (a busy machine turned search runs into 'timeout'): one per rule of Runner.again
+    ('a search run past the timeout counts at once', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    ('a slower machine not rerun in diff', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_diff_on_a_slower_machine_finds_the_one_change'),
+    ('a hang runs again with a longer timeout', "slow = float('inf') if isinstance(ran, Late) else ran.seconds / max(slowest, 0.001)", "slow = float('inf')", 'test_a_candidate_that_hangs_stays_cheap'),
+    ('--timeout times the original again', "\n        runner.timed = (slowest, runner.timeout)  # a search run past it", "\n    runner.timed = (slowest, runner.timeout)  # a search run past it", 'test_a_timeout_given_changes_nothing'),
+    ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
+    ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    ('missing-key words looked for in all the text before each quote', 'm = MISSING_KEY_BEFORE.search(text, after, start)', 'm = MISSING_KEY_BEFORE.search(text, 0, start)', 'test_many_quoted_values_take_no_time'),
+    # misreads fix 2026-12-20 (tests/test_captured.py: gcc ASan and dotnet build; tests/test_misreads.py): one per fix
+    ('sanitizer access line dropped', "        if access:\n            said += ' ' + access\n", "        if False:\n            said += ' ' + access\n", 'test_gcc_asan_real_output_heap_overflow_is_named'),
+    ('sanitizer runtime frame taken as the first', "        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])\n                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]\n", "        ours = [frame for frame in frames if frame[0]]\n", 'test_the_sanitizers_own_frames_and_the_c_library_are_not_the_programs'),
+    ('MSBuild project path kept in the message', "            message = project_tail(diag['message']) if diag['paren'] else diag['message']\n", "            message = diag['message']\n", 'test_dotnet_real_output_build_error_is_named'),
+    ('MSBuild project name dropped too', "    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'", "    return line if not found else f'{line[:found.start()].rstrip()}'", 'test_another_project_or_another_error_is_another_failure'),
+    # Jest code frame fix 2026-12-20 (tests/test_jest_frames.py, real captures)
+    ('a code frame stops the message reader', "            framed = True\n            continue\n", "            framed = True\n            break\n", 'test_a_failed_tobe_keeps_its_values_past_the_code_frame'),
+    ('an unnamed message above a code frame dropped', "        return top, False  # above a code frame", "        return nearest  # above a code frame", 'test_a_thrown_error_is_read_though_jest_prints_no_name'),
+    ("Jest's diff head masks its numbers", "|[-+] (?:Expected|Received)\\s+[-+] \\d)')", ")')", 'test_a_toequal_diff_is_read_and_its_values_kept_in_the_final_check'),
+    # a work folder that starts with / exists only on Linux and macOS (InputScope makes /tmp absolute here: C:\\tmp)
+    ('a POSIX work folder tried inside a run of slashes', "\\.\\.)?(?<![/\\\\])[/\\\\]+' if root.startswith(", "\\.\\.)?[/\\\\]+' if root.startswith(", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
+    ('file: and a POSIX folder split the slashes', "(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\\\])))?(?:{", "(?:file:/*(?=[/\\\\]|[A-Za-z]:))?(?:{", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
+    ('code frame lines kept in the message', "if not is_log_noise(l) and not code_frame(l)]", "if not is_log_noise(l)]", 'test_a_code_frame_never_becomes_part_of_the_message'),
+    # fix/verdict 2026-12-20 (attack-fresh2 t04, t26; attack-fresh c36): one per rule of Lines.other_numbers
+    ('numbers not compared (t26, c36)', "                other = self.other_numbers(text or '')", "                other = ''", 'test_a_go_panic_with_other_indexes_is_searched_again_keeping_them'),
+    ('a place in the input read as a number (c05)', "messages = [WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', ' '.join(", "messages = [(PLACE.sub(' ', ' '.join(", 'test_a_number_that_says_where_in_the_input_may_change'),
+    ("a list item's subscript read as a number", "                           r'|(?<=[\\w\\]])\\[\\d+\\]', re.I)", "                           r'', re.I)", 'test_a_message_of_several_lines_keeps_its_reason'),
+    ("a number the original's runs differ in compared", 'if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)', 'if any(number != runs[0][at]', 'test_a_number_that_changes_from_run_to_run_may_change'),
+    # the answer and what is said of it (tests/test_answer.py)
+    ('no second pass after the letters', "if runner.stopped or not given_to_letters or len(glue(kept)) >= given_to_letters[0]:", "if True:", 'test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too'),
+    ('candidates that failed otherwise not counted', "        if not alike and outcome not in ('pass', 'no match'):", "        if False:", 'test_candidates_that_failed_another_way_are_counted_on_their_own_line'),
+    ('control bytes printed raw', "    return CONTROL.sub(lambda found:", "    return text.replace('\\r\\n', '\\n') if text else CONTROL.sub(lambda found:", 'test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are'),
+    ('the revert search skips the cache', "lambda chosen: alike_fin(target, outcome_of(chosen))", "lambda chosen: alike_fin(target, attempt(chosen).outcome)", 'test_a_revert_that_is_searched_for_runs_no_candidate_it_ran_before'),
+    ('a remembered candidate counted again', "                if key is None or key not in self.slip_seen:", "                if True:", 'test_a_remembered_candidate_asked_about_again_is_counted_once'),
+    ('diff counts every question', "return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))", "return runner.count_slip(outcome, alike(target, outcome))", 'test_diff_counts_a_candidate_it_asks_about_again_once'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).
@@ -428,5 +491,7 @@ for name, old, new, test, *only in MUTANTS:
     bad += not caught
     shutil.rmtree(work, True)
 shutil.rmtree(snapshot, True)
-print(f'{len(MUTANTS) - bad - skipped} of {len(MUTANTS) - skipped} mutants ' + ('located (dry run: nothing ran)' if DRY else 'caught') + (f' ({skipped} skipped here: only another OS catches them)' if skipped else ''))
+ran_here = len(MUTANTS) - skipped
+print(f'{ran_here - bad} of {ran_here} planted bugs ' + ('located (dry run: nothing ran)' if DRY else 'caught by the tests')
+      + (f' ({skipped} more only another OS can catch)' if skipped else ''))
 sys.exit(1 if bad else 0)

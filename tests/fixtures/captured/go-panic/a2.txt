@@ -1,0 +1,8 @@
+PRE: go run main.go graph.txt
+panic: runtime error: index out of range [12] with length 10
+
+goroutine 1 [running]:
+main.main()
+	/home/runner/work/_temp/work/another-run/main.go:44 +0x43e
+exit status 2
+[pre exit 1]

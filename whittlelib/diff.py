@@ -9,7 +9,7 @@ from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
 from .places import Original, Watch, in_the_way, names_work_folder, shown, told, tool_caches
-from .runner import Ran, decoded
+from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
 from .checking import Checked, Outcomes, compared_by, hint, search_and_check, trust, with_lines
@@ -50,22 +50,31 @@ def diff(args, runner):
     ran = Outcomes(attempt)  # each candidate's outcome, for every search: none runs twice
     number = {id(edit): n for n, edit in enumerate(edits)}
 
-    def outcome_of(chosen):
-        """A candidate's outcome, remembered; GOOD itself (no change chosen) runs again each time: that is how a
-        GOOD that starts to fail during the search is caught."""
+    def remembered(chosen):
+        """The key a candidate's outcome is remembered by, or None: GOOD itself (no change chosen) runs again each
+        time, which is how a GOOD that starts to fail during the search is caught."""
         key = tuple(number.get(id(edit), -1) for edit in chosen)
+        return None if not key or -1 in key else key
+
+    def outcome_of(chosen):
+        """A candidate's outcome, remembered (see remembered)."""
+        key = remembered(chosen)
         # keyed by where candidates run too: one from a copy never stands in for one in BAD's place
-        if not key or -1 in key:
+        if key is None:
             return attempt(chosen).outcome
         return ran((changes.where(), key), chosen)
 
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
-        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, outcome_of(chosen)),
-                        lambda chosen: None)
+        def fails(chosen):
+            outcome = outcome_of(chosen)
+            return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))
+
+        runner.start_search()
+        answer = reduce(runner, changes.rounds, edits, fails, lambda chosen: None)
         if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()
-        if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):
+        if not runner.stopped and (search_cap(runner) is None or runner.run_count < search_cap(runner)):
             if alike(target, attempt([]).outcome):
                 good_failed()
         return answer
@@ -110,7 +119,7 @@ def diff(args, runner):
     if checked.interrupted:
         changes.put_back()
         print(f'{len(answer)} of {len(edits)} changes so far ({checked.searched} runs):')
-        print(show(answer), end='')
+        print(printable(show(answer)), end='')
         print(f'not verified: stopped by {runner.why}')
         return 130
     if checked.budget_exhausted:
@@ -127,20 +136,20 @@ def diff(args, runner):
             and all(o == 'pass' for o in clean) and not runner.stopped
             and 0 < len(answer) < len(edits) and len(edits) <= 64):
         cap = search_cap(runner)
-        room = (cap - len(runner.runs)) if cap is not None else 200
+        room = (cap - runner.run_count) if cap is not None else 200
         if room >= 2 * args.runs + 10:
             bad_rev = next(o for o in reverted_runs if o != 'pass')
             alike_fin = with_lines(same_in_full, target.lines)
-            runner.limit = len(runner.runs) + min(max(2 * checked.searched, 60), room)
+            runner.limit_search(min(max(2 * checked.searched, 60), room))
             was_stopped = runner.stopped
             alt = reduce(
                 runner, changes.rounds, edits,
-                lambda chosen: alike_fin(target, attempt(chosen).outcome)
-                and attempt([e for e in edits if e not in chosen]).outcome == 'pass',
+                lambda chosen: alike_fin(target, outcome_of(chosen))
+                and outcome_of([e for e in edits if e not in chosen]) == 'pass',
                 lambda chosen: None,
             )
-            hit_max = cap is not None and len(runner.runs) >= cap
-            runner.limit = None
+            hit_max = cap is not None and runner.run_count >= cap
+            runner.limit_search(None)
             if not hit_max and not runner.interrupted:
                 runner.stopped = was_stopped
             if not runner.interrupted and alt and len(alt) < len(edits) and alt != answer:
@@ -151,7 +160,7 @@ def diff(args, runner):
                         accept = False  # extra is an independent second bug, not a revert fix
                 if accept and has_room(runner, 2 * args.runs):
                     alt_ended = [o for o, _ in runner.repeat(attempt, alt)]
-                    alt_chk = Checked(alt, len(runner.runs), alt_ended, target, runner)
+                    alt_chk = Checked(alt, runner.run_count, alt_ended, target, runner)
                     if alt_chk.verified:
                         alt_rest = [e for e in edits if e not in alt]
                         alt_rev_runs = [o for o, _ in runner.repeat(attempt, alt_rest)]
@@ -165,10 +174,12 @@ def diff(args, runner):
             good_failed()
     left = changes.put_back()  # True: BAD changed while whittle ran, and is left as it is
     print(f'{len(answer)} of {len(edits)} changes cause it ({checked.searched} runs):')
-    print(show(answer), end='')
+    print(printable(show(answer)), end='')
     print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
           f'{checked.confirmed}/{args.runs}; BAD - these fails that way {reverted}/{args.runs}\n'
           f'{verdict(checked, reverted, reverted_runs)}')
+    if runner.slipped:
+        print(runner.slip_line())
     return 0 if checked.verified and not left else 1
 
 

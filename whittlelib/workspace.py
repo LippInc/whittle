@@ -2,12 +2,61 @@
 an earlier run changed or left there."""
 import contextlib
 import os
+import re
 import stat
 import tempfile
 import threading
+import time
 from typing import NamedTuple
 
 from .files import delete, linked, rmtree
+from .places import alive, lock
+
+OWNER = '.whittle-owner'  # in a work folder: its whittle's process id, locked while that whittle runs (see sweep)
+WORK_NAME = re.compile(r'whittle-[a-z0-9_]{8}', re.I)  # tempfile.mkdtemp(prefix='whittle-')
+
+
+def sweep():
+    """Remove the work folders that killed whittles left in the temp folder. A hard kill (`taskkill /F`, `SIGKILL`)
+    leaves no time to clean up, and a work folder holds copies of the input (all of GOOD's tree for diff). One goes
+    only when its owner file says whose it is, its lock can be taken (the operating system drops a lock when its
+    process ends, however it ends) and that process is gone; a folder with no owner file (an older whittle's, or one
+    being made: the owner writes its id only once it holds the lock) is left as it is."""
+    with contextlib.suppress(OSError):
+        with os.scandir(tempfile.gettempdir()) as entries:
+            folders = [entry.path for entry in entries if WORK_NAME.fullmatch(entry.name) and entry.is_dir()]
+        for folder in folders:
+            try:
+                f = open(os.path.join(folder, OWNER), 'r+b')
+            except OSError:
+                continue
+            with f:
+                try:
+                    lock(f)
+                    f.seek(0)
+                    pid = int(f.read(20).split(b'\0')[0] or b'0')
+                except (OSError, ValueError):
+                    continue
+                if pid <= 0 or alive(pid):
+                    continue
+            with contextlib.suppress(OSError):
+                rmtree(folder)
+
+
+def claim(folder):
+    """Make `folder` this whittle's: an owner file with its process id, locked until whittle ends (see sweep)."""
+    f = open(os.path.join(folder, OWNER), 'w+b')
+    for _ in range(20):  # another whittle's sweep may hold it a moment: it finds no id in it yet, and lets go
+        try:
+            lock(f)
+            f.seek(0)
+            f.write(str(os.getpid()).encode())
+            f.flush()
+            return f
+        except OSError:
+            time.sleep(0.05)
+    f.close()
+    return None
 
 
 class Stamp(NamedTuple):
@@ -30,7 +79,9 @@ class Workspace:
     unusable)."""
 
     def __init__(self):
+        sweep()  # first, the work folders of whittles killed before they could remove them
         self.root = tempfile.mkdtemp(prefix='whittle-')
+        self.owner = claim(self.root)
         self.folders = {}
         self.staged = {}
         self.modes = {}
@@ -136,6 +187,8 @@ class Workspace:
         try:
             self.put_back_now()
         finally:
+            if self.owner:
+                self.owner.close()  # Windows deletes no file still open
             rmtree(self.root)
 
     def put_back_now(self):

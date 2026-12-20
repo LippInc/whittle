@@ -19,22 +19,25 @@ import uuid
 from typing import NamedTuple
 
 from .masking import Whole
-from .output import work_folder_error
+from .output import ERRORISH, work_folder_error
 from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
-# bytes of a long output's middle searched for lines that look like an error
-MIDDLE = 16 * 1024 * 1024
-# as output.ERRORISH, in bytes
-ERROR_WORD = re.compile(rb'error|exception|panic|fatal|fail|abort|assert', re.I)
+MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
+ERROR_WORD = re.compile(ERRORISH.pattern.encode(), re.I)  # output.ERRORISH in bytes: the middle is searched undecoded
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
+CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')  # every control character but the tab and the line feed
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 # a check run that went past the timeout whittle set itself runs once more with this many times as long: under load
 # (a suite on a busy WSL) a 0.05 s script took over its 1.2 s, and an answer that fails every time read as flaky
 PATIENCE = 10
+# a search run past that timeout: the original, run again (the yardstick), must now take this many times as long as
+# when trust() timed it for whittle to call the machine slower; under that, the candidate hangs (see Runner.again)
+SLOWER = 1.5
+REUSE = 5  # seconds one yardstick's result stands for every search run that went past the timeout meanwhile
 
 
 QUIET = None  # in the helper process: where faulthandler writes (nowhere)
@@ -44,6 +47,15 @@ class Ran(NamedTuple):
     """One run of the command: how it ended, and how long it took."""
     outcome: Outcome
     seconds: float
+
+
+class Late(Ran):
+    """A run killed at its timeout: `limit`, that timeout. A search that knows how the run was staged may ask whether
+    the machine got slower (`again`: only when whittle set the timeout itself)."""
+
+    def again(self, attempt, candidate):
+        """This run, or a second one of `candidate` through `attempt` with a longer timeout (see Runner.again)."""
+        return self.runner.again(attempt, candidate, self)
 
 
 class Stop(Exception):
@@ -99,27 +111,35 @@ def decoded(data, cut_before=False, cut_after=False):
         return data.decode(locale.getpreferredencoding(False), 'backslashreplace')  # `caf\xe8` were one failure
 
 
+def printable(text):
+    """`text` as the terminal may be shown it: a line end (CRLF as LF, for print writes LF as CRLF on Windows) and a tab
+    stay; any other control character, which a terminal would act on (a title, a cursor move, a backspace over
+    what was printed), is written as its code, `\\x1b`. The answer's file keeps its bytes exactly."""
+    return CONTROL.sub(lambda found: f'\\x{ord(found.group()):02x}', text.replace('\r\n', '\n'))
+
+
 class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
     `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which at most the first and the
     last 64 KB of each are read (`head_and_tail`): a run that floods the terminal cannot fill memory, nor hide an
-    error by printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads need no
-    lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
-    killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux what left
-    the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
+    error by printing more after it. Every run's process is kept in `processes` (list.append is atomic, so worker
+    threads need no lock); `run_count` is their number. On POSIX each run leads its own process group, and the whole
+    group is killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux
+    what left the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
     """
 
     def __init__(self, cmd, args, as_program=False):
+        self.typed = list(cmd)  # the command as the user typed it (for the hints that tell it back)
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
         self.args = args
         self.timeout = args.timeout
-        self.runs = []
+        self.processes = []  # every run's process, in the order they started
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         self.matcher = args.match and multiprocessing.get_context('spawn').Pool(1, helper_start)  # see matches()
         self.workspace = Workspace()
-        self.progress = ProgressLine(self.runs)
+        self.progress = ProgressLine(self.processes)
         self.waiting_said = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
@@ -130,20 +150,68 @@ class Runner:
         self.spawning = threading.Lock()  # a run starts, or reap() looks at whittle's children: one at a time
         self.alive = set()  # the runs started and not yet ended
         self.reaping = as_program and subreaper()  # Linux, as a program only (see reap)
+        if as_program and JOBS:
+            JOBS.home()  # Windows: a run ends with whittle even if both are killed before it has a job of its own
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
-        # the runs a search may reach, under --max-runs: one with every line in its check
-        self.limit = None
+        self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)
+        self.slipped = 0  # candidates of this search that failed another way than the target (see count_slip)
+        self.slip_seen = set()  # the keys of those already counted: a remembered candidate asked about again is one
+        self.slipping = threading.Lock()  # runs are judged on worker threads
+        self.timed = None  # (the slowest of trust()'s runs, the timeout it set), when it set one (no --timeout)
+        self.yardstick = None  # (attempt, original): how the search runs the original (see again)
+        self.measuring = threading.Lock()  # one yardstick at a time; the others wait for its result
+        self.measured = None  # (when, how many times as slow as in trust()) the last yardstick
+        self.promised = 0  # runs again() allowed under --max-runs that have not ended yet
+        self.local = threading.local()  # `timeout`: a yardstick run's own
+
+    @property
+    def run_count(self):
+        """How many runs have started: what --max-runs caps."""
+        return len(self.processes)
+
+    def set_input(self, scope, source=None):
+        """What the fingerprints know of the input: `scope` (InputScope), the files whose stack frame line numbers
+        stay masked; `source` (Source), its text, for the strict fingerprint (None: none is made, as in check)."""
+        self.inputs, self.source = scope, source
+
+    def limit_search(self, more):
+        """Let a search make at most `more` runs from here (None: no such limit; --max-runs still holds). A search
+        with every line in its check takes this on top of --max-runs (see search_cap)."""
+        self.limit = None if more is None else self.run_count + more
+
+    def start_search(self):
+        """A search begins: it counts the candidates that failed another way from none."""
+        self.slipped = 0
+        self.slip_seen = set()
+
+    def count_slip(self, outcome, alike, key=None):
+        """The search's verdict on a candidate (`alike`: it ended as the target did): a candidate that failed, but not as
+        the target did, is counted: it was a different failure, and the search did not take it. One that passed (or,
+        with --match, did not match) is not. `key`: the candidate, when its outcome is remembered and the search may
+        ask about it again: counted once. Returns `alike`."""
+        if not alike and outcome not in ('pass', 'no match'):
+            with self.slipping:
+                if key is None or key not in self.slip_seen:
+                    self.slipped += 1
+                    if key is not None:
+                        self.slip_seen.add(key)
+        return alike
+
+    def slip_line(self):
+        """What the answer's report says of the candidates that failed another way: a line, or '' when none did."""
+        if not self.slipped:
+            return ''
+        many = self.slipped != 1
+        return f'{self.slipped:,} candidate{"s" * many} failed another way and {"were" if many else "was"} not taken'
 
     def run(self, arg=None, cwd=None, env=None, alias=None):
         """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the
         first is read as the second in the output (a candidate beside the original, named apart)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
-        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays
-        # empty
-        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1',
-                   **{RUN_MARK: mark})
+        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays empty
+        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
                 open(arg if feed else os.devnull, 'rb') as stdin:
             if self.closing:
@@ -158,12 +226,13 @@ class Runner:
                     proc.job = job
                 proc.started, proc.mark = start, mark  # for the notice in map(); for reap()
                 self.alive.add(proc)
-                self.runs.append(proc)
+                self.processes.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
             self.progress.show()
+            limit = getattr(self.local, 'timeout', None) or self.timeout
             with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(self.timeout)
+                proc.wait(limit)
             code = proc.poll()  # None: still running when the timeout came
             if code is None or os.name != 'nt' or 'job' in proc.__dict__:  # on Windows without a job only a hung
                 kill_tree(proc)                                                # run: taskkill per run would be slow
@@ -172,7 +241,11 @@ class Runner:
             text = head_and_tail(out) + '\n' + head_and_tail(err)
             if alias:
                 text = text.replace(*alias)
-            return Ran(self.fingerprint(code, text), time.monotonic() - start)
+            ran = Ran(self.fingerprint(code, text), time.monotonic() - start)
+            if code is None and not self.closing:  # killed at the timeout
+                ran = Late(*ran)
+                ran.runner, ran.limit = self, limit
+            return ran
 
     def reap(self, every=False):
         """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left
@@ -209,7 +282,9 @@ class Runner:
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
         Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too."""
         if self.args.match:
-            return Outcome('output matches' if self.matches(text) else 'no match')
+            if not self.matches(text):
+                return Outcome('no match')
+            return self.with_text(Outcome('output matches'), text)  # kept: Lines, as for a failure whittle read
         if code is None:
             return Outcome('timeout')
         if code == 0:
@@ -268,7 +343,7 @@ class Runner:
         results = self.map(lambda _: attempt(candidate), range(self.args.runs))
         late = [i for i, ran in enumerate(results) if ran.outcome == 'timeout']
         if late and self.args.timeout is None and self.timeout is not None and not self.interrupted \
-                and (not self.args.max_runs or len(self.runs) + len(late) <= self.args.max_runs):
+                and (not self.args.max_runs or self.run_count + len(late) <= self.args.max_runs):
             own, self.timeout = self.timeout, self.timeout * PATIENCE
             try:
                 again = self.map(lambda _: attempt(candidate), late)
@@ -277,6 +352,64 @@ class Runner:
             for i, ran in zip(late, again):
                 results[i] = ran
         return results
+
+    def again(self, attempt, candidate, late):
+        """A search run of `candidate` killed at the timeout whittle set itself (`late`, a Late): a slower machine
+        (a build in the background), or a candidate that hangs? The original, timed again (slowdown), tells. Now
+        SLOWER times as slow as in trust() or more: the timeout grows as much (to PATIENCE times trust()'s at most),
+        says so once, and `candidate` runs once more through `attempt`, as the search staged it (never in the folder
+        the killed run may have changed); that run counts. Else the candidate hangs: `late` stands, at its old cost.
+        A run that began before another raised the timeout runs again at once. Every run here counts under
+        --max-runs, and none is remembered as a candidate's outcome but the one returned."""
+        if self.timed is None or self.yardstick is None or self.stopped or self.closing:
+            return late
+        with self.measuring:
+            if self.timeout <= late.limit:  # no other run raised it since this one began
+                slow = self.slowdown()
+                trusted = self.timed[1]
+                wanted = min(trusted * slow, PATIENCE * trusted) if slow >= SLOWER else 0
+                if wanted <= late.limit:
+                    return late
+                self.timeout = wanted
+                status = self.progress.status
+                self.progress.show('')
+                print(f'the machine is slower than when whittle timed your command: timeout raised to '
+                      f'{wanted:.3g} s', flush=True)
+                self.progress.show(status)
+            if not self.fits(1):
+                return late
+            self.promised += 1
+        try:
+            return attempt(candidate)
+        finally:
+            with self.measuring:
+                self.promised -= 1
+
+    def slowdown(self):
+        """How many times as long the original takes now as the slowest of trust()'s runs: the last yardstick's
+        answer when it is at most REUSE s old, else a new yardstick's, run through the search's own attempt, with
+        PATIENCE times trust()'s timeout (inf: past that too). 1 when --max-runs has no room for it and the
+        candidate's run after it. Called with `measuring` held."""
+        if self.measured is not None and time.monotonic() - self.measured[0] <= REUSE:
+            return self.measured[1]
+        if not self.fits(2):
+            return 1
+        attempt, original = self.yardstick
+        slowest, trusted = self.timed
+        self.local.timeout = PATIENCE * trusted
+        try:
+            ran = attempt(original)
+        finally:
+            self.local.timeout = None
+        slow = float('inf') if isinstance(ran, Late) else ran.seconds / max(slowest, 0.001)
+        self.measured = (time.monotonic(), slow)
+        return slow
+
+    def fits(self, runs):
+        """May `runs` more runs start under the search's cap (search_cap), counting those again() allowed?"""
+        from .search import search_cap  # search.py imports this module
+        cap = search_cap(self)
+        return cap is None or self.run_count + self.promised + runs <= cap
 
     def map(self, fn, items):
         """fn over items on the pool, results in order. It waits a second at a time, not in one call: on Windows,
@@ -311,7 +444,7 @@ class Runner:
     def oldest_run(self):
         """How many seconds the longest-running run still going has run (0 when none is): many short runs one
         after another add up to no hang."""
-        return max((time.monotonic() - proc.started for proc in self.runs if proc.poll() is None), default=0)
+        return max((time.monotonic() - proc.started for proc in self.processes if proc.poll() is None), default=0)
 
     def stop_search(self, interrupted):
         """Ctrl-C (`interrupted`) or --max-runs ended the search: nothing more is searched, and what still runs is
@@ -323,7 +456,7 @@ class Runner:
 
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
-        for proc in [p for p in self.runs if p.poll() is None]:
+        for proc in [p for p in self.processes if p.poll() is None]:
             kill_tree(proc)
 
     def close(self):
@@ -342,16 +475,24 @@ class Runner:
         self.workspace.remove()
 
 
+HINT_AFTER = 60  # seconds into the search after which the progress line says, once, what Ctrl-C does
+HINT = '  a long search: Ctrl-C stops it and keeps the smallest failing case found so far (not checked)'
+
+
 class ProgressLine:
     """One line on the terminal that says what the search is doing and how many runs it has made, so a long search
-    is visibly alive. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
+    is visibly alive. A search still going after HINT_AFTER seconds says once, on a line of its own, that Ctrl-C
+    keeps what it has: with a slow test runner (Jest: about a second a run) a search can take minutes, and the
+    smallest case so far is already saved. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
 
-    def __init__(self, runs):
-        self.runs = runs  # the runner's list of runs: its length is the count shown
+    def __init__(self, processes):
+        self.processes = processes  # the runner's runs, as processes: their number is the count shown
         self.live = bool(sys.stderr) and sys.stderr.isatty()
         self.status = ''  # what the search is doing
         self.drawn_at = 0.0  # when the line was last drawn
         self.width = 0  # its length then, so a shorter line can cover it
+        self.began = None  # when the first status was drawn (the search's start), for the Ctrl-C line
+        self.hinted = False  # whether the Ctrl-C line was shown
         self.lock = threading.Lock()
 
     def show(self, status=None):
@@ -363,8 +504,14 @@ class ProgressLine:
                 self.status = status
             elif time.monotonic() - self.drawn_at < 1:
                 return
-            self.drawn_at = time.monotonic()
-            count = len(self.runs)
+            now = self.drawn_at = time.monotonic()
+            if self.status and self.began is None:
+                self.began = now
+            if self.status and not self.hinted and now - self.began >= HINT_AFTER:
+                self.hinted = True  # once: the line stays above the progress line
+                sys.stderr.write('\r' + ' ' * self.width + '\r' + HINT + '\n')
+                self.width = 0
+            count = len(self.processes)
             line = f'  {self.status}, {count:,} run{"" if count == 1 else "s"} so far' if self.status else ''
             if line or self.width:
                 sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))

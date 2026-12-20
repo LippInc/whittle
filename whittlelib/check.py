@@ -7,7 +7,7 @@ from .output import InputScope
 def check(args, runner):
     """Run the command --runs times and show every distinct way it ended: how often, and how long the runs took.
     Exits 1 when there is more than one, so a flaky test fails the check."""
-    runner.inputs = InputScope(runner.workspace.root)
+    runner.set_input(InputScope(runner.workspace.root))
     results = runner.repeat(lambda _: runner.run(), None)
     counts = collections.Counter(outcome for outcome, _ in results)
     for outcome in sorted(counts, key=lambda outcome: (-counts[outcome], outcome)):  # most common first, then by name

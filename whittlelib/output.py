@@ -30,7 +30,7 @@ AT_FRAME_LOC = re.compile(  # the same frames with their place, in one of four f
     r'\((?P<file>[^()\n]+?):(?P<line>\d+)(?::\d+)?\)'
     r'|^\s+at (?:(?:async|new) )?(?:[\w.-]+/)?(?P<placeless>[\w.$<>]+)(?: \[as [^\]]+\])? ?\((?:[^():\n]+)\)'  # `(<anonymous>)`
     r'|^\s+at (?P<cs_func>[\w.$<>`+]+)(?:\([^)\n]*\))? in (?P<cs_file>[^\n]+):line (?P<cs_line>\d+)'  # C#
-    r'|^\s+at (?P<only_file>[^\s():\n][^()\n]*?):(?P<only_line>\d+)(?::\d+)?\s*$',  # `at x.js:3:9`, no function
+    r'|^\s+at (?:async )?(?P<only_file>[^\s():\n][^()\n]*?):(?P<only_line>\d+)(?::\d+)?\s*$',  # `at x.js:3:9`, no function
     re.M,
 )
 ELIXIR_FRAME = r'(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+\S'
@@ -38,6 +38,14 @@ EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A
 EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
 RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
 GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
+# Go's crash: `panic: <message>` (` [recovered]`, and the panics raised while it ran on `\tpanic: ` lines under it) or
+# the runtime's `fatal error: <message>`, then a blank line and its goroutines, `goroutine 1 [running]:` first
+GO_PANIC = re.compile(r'^(?:panic|fatal error): \S', re.M)
+GOROUTINE = re.compile(r'^goroutine \d+ \[[^\]\n]*\]:[ \t]*$', re.M)
+# a frame under it: `main.parseRow({0x1524fed4770?, ...})` over `\t/src/main.go:23 +0xa5`
+GO_FRAME = re.compile(r'^(\S[^\n]*)\n\t([^\n]+?\.go):(\d+)(?: \+0x[0-9a-f]+)?[ \t]*$', re.M)
+# Go's own frames, above the program's: the runtime's (`panic({...})`, `runtime.gopanic`), the test runner's
+GO_RUNTIME = re.compile(r'^(?:panic\(|runtime\.|testing\.)|[/\\]src[/\\](?:runtime|testing)[/\\]')
 # a named thread or not, with its id or not, a drive or not
 RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at "
                             r"((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
@@ -48,9 +56,10 @@ RUST_FRAME = re.compile(r'^\s*\d+: (\S.*)\n\s+at ((?:[A-Za-z]:)?[^\n:]+):(\d+)',
 RUST_RUNTIME = re.compile(r'^(?:<|enum2\$<|)(?:std|core|alloc|panic_\w+)::|^__rust|^rust_'
                           r'|[/\\](?:rustc|\.cargo)[/\\]')  # Rust's library: a function or a path
 PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
-# a frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
+# a frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`,
+# Node's `at async node:internal/x:5:3`; Ruby:
 # `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
-FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')
+FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at (?:async )?\S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')
 # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s `--- End of inner exception ...`: part of a stack only
 # right under a frame (a log's `  --- checking ---` is not)
 BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')
@@ -103,7 +112,8 @@ TOOL_ERROR = re.compile(
 )
 DIAG_ERR = re.compile(r'^\s*(?:fatal\s+)?error(?:\[[\w-]+\])?:\s+\S')
 # a test runner's assertion line (bun, jest: `Expected: 0`, `Received: 1900`); fingerprint.py reads it too
-ASSERT_LINE = re.compile(r'^\s*(?:Expected|Received|Actual)(?: value)?:\s')
+# an assertion's values (`Expected: 150`), or Jest's diff head over them (`- Expected  - 1`, `+ Received  + 1`)
+ASSERT_LINE = re.compile(r'^\s*(?:(?:Expected|Received|Actual)(?: value)?:\s|[-+] (?:Expected|Received)\s+[-+] \d)')
 # linter coded errors without the word `error` (flake8 `F821`, pylint `E0602:`, ruff `E402`)
 LINT_DIAG = re.compile(
     r'^\s*(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+([EF]\d{3,4}):?\s+(\S(?:.*\S)?)$'
@@ -152,6 +162,9 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copied, above the error (fingerprint.MARKS)
+# a line of a code frame (Jest, Babel, Vitest: `   15 | test(...)`, ` > 16 |   expect(...)`, `      |   ^`), the input's own
+# text with its line numbers, printed between an error's message and its frames
+CODE_FRAME = re.compile(r'\s*>?\s*\d+\s*\|')
 # Python's ExceptionGroup
 GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
 # `| ValueError: x`, not `|   File ...` under it
@@ -172,6 +185,31 @@ MEMCHECK = re.compile(r'\s*(?:Invalid (?:read|write|free|size|alignment)|Conditi
 GRIND_FRAME = re.compile(r'\s+(?:at|by) 0x[0-9A-Fa-f]+: (\S+) \(([^()\s]+):(\d+)\)')
 # times a frame recurs in one stack before the stack is read as a recursion (see recursing)
 RECURSION = 5
+# the sanitizers' reports (gcc/clang -fsanitize=address|leak|memory): a header (`==PID==ERROR: AddressSanitizer: heap-buffer-
+# overflow on address 0x... at pc 0x...`), under it the access (`WRITE of size 4 at 0x...`, for a SEGV
+# `==PID==The signal is caused by a WRITE memory access.`) and the stack of the access (`#0 0x... in main x.c:6`)
+SANITIZER = re.compile(r'^(?:==\d+==)?(?:ERROR|WARNING): (Address|Leak|Memory)Sanitizer: (\S(?:.*\S)?)\s*$')
+# what of a header names the bug: not the address, the pc, the thread
+SANITIZER_KIND_END = re.compile(r' on (?:unknown )?address\b(?! which)| on 0x| at pc | in thread | \(pc |:$')
+SANITIZER_ACCESS = re.compile(r'^\s*(?:==\d+==)?\s*(READ|WRITE) of size (\d+) at 0x')
+SANITIZER_SIGNAL = re.compile(r'^\s*(?:==\d+==)?\s*The signal is caused by a (READ|WRITE) memory access')
+SANITIZER_LEAK = re.compile(r'^\s*(Direct|Indirect) leak of ')
+# a stack line's start; the rest (`in FUNC PLACE`, then `(module+0x..)`, `(BuildId: ..)`) is taken apart from its end in
+# sanitizer_frame: one regex for all of it went back and forth over a long run of blanks (64 KB: 79 s)
+SANITIZER_FRAME = re.compile(r'\s*#\d+\s+0x[0-9A-Fa-f]+')
+SANITIZER_BUILD = re.compile(r'\(BuildId: [0-9A-Fa-f]+\)')
+SANITIZER_MODULE = re.compile(r'\(([^()]*\+0x[0-9A-Fa-f]+)\)')
+SANITIZER_PLACE = re.compile(r'(.+?):(\d+)(?::\d+)?$')
+# a frame of the sanitizer's own runtime, of the C library or of a library header is not the program's
+SANITIZER_RUNTIME = re.compile(
+    r'^(?:__interceptor_|__asan_|__lsan_|__msan_|__sanitizer_)|libsanitizer|compiler-rt|sanitizer_common|/(?:asan|lsan|msan)/'
+    r'|(?:^|/)\.\./(?:sysdeps|csu|nptl|libio)/|^/usr/(?:include|lib)/|Microsoft Visual Studio|Windows Kits'
+    r'|(?:libc|libm|libgcc_s|libstdc\+\+|libasan|ld-linux[\w.-]*)\.so',
+    re.I,
+)
+# MSBuild's project, after each diagnostic: `x.cs(25,3): error CS0103: msg [C:\src\app\app.csproj]`, or
+# `[...app.csproj::TargetFramework=net8.0]` of a multi-targeting project; its folder is where the build ran
+MSBUILD_PROJECT = re.compile(r' \[([^\[\]]*\.(?:\w*proj|slnx?|targets|props))(?:::[^\[\]]*)?\]$', re.I)
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
 LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
@@ -210,6 +248,29 @@ WORK_ERR_LINE = re.compile(
 )
 
 
+# one folder of a path in front of a name, as an output prints it unquoted: no blank, quote, bracket or colon in it.
+# It ends in ONE separator, so a run of them (`tests//x.py`, a `////` banner) is read one way only: with `[\\/]+` here,
+# repeated, 40 slashes took 2^40 steps (driver's review of fix/alike)
+FOLDER_PART = r'[^\s"\'`<>|()\[\]{}:,;=*?\\/]*[\\/]'
+# a pytest report line whose test id has an empty file part (`FAILED ::test_a - KeyError`, `::test_a FAILED`): pytest
+# writes it so for a test file on another drive than the folder it runs in (a project on D:, the copy in C:\...\Temp)
+EMPTY_FILE_PART = re.compile(r'^(\s*(?:FAILED|ERROR|PASSED|SKIPPED|XFAIL|XPASS)\s+)(?=::[^\s:])'
+                             r'|^()(?=::[^\s:]\S*\s+(?:PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b)', re.M)
+WHITTLED = re.compile(r'[._]whittled', re.I)  # the saved answer's name (`x.whittled.py`, `x_whittled.py`)
+
+
+def folders_up(folder):
+    """A folder and each folder above it, nearest first: a test runner names a file from its root, which may be above
+    the folder it runs in (pytest's rootdir, where its pyproject.toml is)."""
+    out = []
+    while True:
+        out.append(folder)
+        up = os.path.dirname(folder)
+        if up == folder:
+            return out
+        folder = up
+
+
 def _match_case(sample, replacement):
     """Apply `sample`'s letter case (lower / upper / as-is) to `replacement`."""
     if sample.islower():
@@ -241,6 +302,8 @@ class InputScope:
         self.relative_is_input = relative_is_input
         self.kept_dirs = set()
         self.ancestors = set()
+        self.bases = folders_up(os.path.abspath(os.getcwd()))  # where a relative path in an output may start
+        self.leads = {}  # (a folder as printed, a name) -> does it lead to the input? (see leads_to_input)
         self._add_ancestors(os.getcwd())
         for p in paths:
             if p:
@@ -264,6 +327,7 @@ class InputScope:
             if '.whittled' in parent.lower():
                 self.kept_dirs.add(parent)
             self._add_ancestors(path)
+            self.leads = {}
             self._build_normalizers()
 
     def _build_normalizers(self):
@@ -284,8 +348,11 @@ class InputScope:
             if not parts:
                 continue
             # a POSIX root may also be reached by climbing from the working folder (`../../../tmp/whittle-x/...`,
-            # how pytest names a test file outside its rootdir): the climb goes with the folder
-            lead = r'(?:(?:\.\.[/\\]+)*\.\.)?[/\\]+' if root.startswith(('/', '\\')) else ''
+            # how pytest names a test file outside its rootdir): the climb goes with the folder. Its slashes start only
+            # where a run of them begins: tried inside the run as well, 64 KB of slashes took 12 s on Linux, whose work
+            # folder starts with / (a later start can only fail where the run's start failed). A climb counts at most
+            # 33 levels, so one tried at every `..` of a long run of `../` stays linear too
+            lead = r'(?:(?:\.\.[/\\]+){0,32}\.\.)?(?<![/\\])[/\\]+' if root.startswith(('/', '\\')) else ''
             esc = lead + r'[/\\]+'.join(parts)
             # a URL's spelling too (`file:///C:/...`, `file:///tmp/...`): its scheme goes with the folder
             abs_pats.append(rf'(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
@@ -298,8 +365,12 @@ class InputScope:
         for rn in rnames:
             ern = re.escape(rn)
             rel_pats.append(
-                rf'(?:[A-Za-z]:[/\\]+|file://+|[/\\]+|(?:\.\.?[/\\]+)+|'
-                rf'(?<![^\s:"\'<>|()\[\]{{}}])(?:[^\s:"\'<>|()\[\]{{}}]+[/\\]+))?{ern}[/\\]+{seg}[/\\]+{kept}'
+                # a run of slashes or `./` starts a prefix only where it begins: tried inside the run as well, 16,000
+                # slashes took 6 s (a later start can only fail where the run's start failed)
+                rf'(?:[A-Za-z]:[/\\]+|file://+|(?<![./\\])[/\\]+|(?<![./\\])(?:\.\.?[/\\]+)+|'
+                # a word's folders: runs of other characters, each closed by its slashes (one way to split them; `[^..]+[/]+`
+                # with the slash in both split a run of slashes in n^2 ways)
+                rf'(?<![^\s:"\'<>|()\[\]{{}}])(?:[/\\]*(?:[^\s:"\'<>|()\[\]{{}}/\\]+[/\\]+)+))?{ern}[/\\]+{seg}[/\\]+{kept}'
             )
             r_alts = {ern, re.escape(rn.replace('-', '_'))}
             kept_dot = (r'(?:(?:' + '|'.join(re.escape(d) for d in sorted(self.kept_dirs, key=len,
@@ -347,6 +418,63 @@ class InputScope:
             right = r'(?![\w.-]|[\\/])' if is_stem else r'(?![\w.-])'
             self._saved_subs.append((re.compile(rf'(?<![\w-]){re.escape(pat)}{right}', re.I),
                                      repl))
+        # 4. The folder in front of the input's own name, where that folder leads to the input: the original runs
+        # where it is (`File "C:\proj\stats.py"`, `tests\test_x.py:13:`, `tests/test_x.py::test_a`), a copy runs in
+        # the work folder, whose path the steps above took out (`File "stats.py"`); one failure, read one way. A
+        # folder that leads elsewhere stays (`pkg_b/test_x.py` is another file of the same name). First the input's
+        # own folders as they are (a blank in them too: `C:\Users\Jo Smith\...`), then any other spelling, relative
+        # to where whittle runs or a folder above it, checked against the input's paths (leads_to_input).
+        flags = re.I if os.name == 'nt' else 0
+        names = '|'.join(re.escape(n) for n in sorted(set(self.raw_names), key=len, reverse=True))
+        start = r'(?<![^\s"\'`(\[<>=,;])'
+        own = []
+        for path in sorted(self.paths, key=len, reverse=True):
+            parts = [re.escape(p) for p in re.split(r'[\\/]+', os.path.dirname(path)) if p]
+            if parts:
+                lead = r'[/\\]+' if path.startswith(('/', '\\')) else ''
+                own.append(lead + r'[/\\]+'.join(parts))
+        # a URL's scheme takes its slashes only before a drive (`file:///C:/...`); before a POSIX folder they are the
+        # folder's (`file:///srv/...`): split between the two, `file:` and 64 KB of slashes took 2.6 s
+        self._own_folder_re = re.compile(
+            rf'{start}(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\])))?(?:{"|".join(own)})[/\\]+(?=(?:{names})(?![\w.-]))',
+            flags) if own and names else None
+        self._folder_re = re.compile(
+            rf'{start}((?:file:)?(?:[A-Za-z]:)?(?:{FOLDER_PART})+)({names})(?![\w.-])', flags) if names else None
+        # a pytest test id whose file part pytest wrote with `::` for each folder (GitHub's Windows runner:
+        # `::::Users::runneradmin::...::whittle-x::3380::test_x.py::test_a`): its last segment that is the input's
+        # name ends the file part
+        self._id_re = re.compile(rf'{start}((?:[^\s"\'():]*::)+)({names})(?=::[^\s:])', flags) if names else None
+        # the one name a single input has (not a tree, nor two files of other names), for pytest's empty file part
+        bare = {os.path.normcase(n) for n in self.raw_names if not WHITTLED.search(n)}
+        self.only_name = None if self.relative_is_input or len(bare) != 1 else next(
+            n for n in self.raw_names if not WHITTLED.search(n))
+
+    def leads_to_input(self, folder, name):
+        """Does `folder` as an output printed it (`tests/`, `..\\proj\\`, `C:/proj/`, `file:///srv/app/`), with
+        `name` after it, name the input, or whittle's work folder (which holds only copies of it)?"""
+        key = (folder, name)
+        found = self.leads.get(key)
+        if found is None:
+            parts = [p for p in re.split(r'[\\/]+', folder) if p]
+            scheme = re.match(r'file:/*', folder)
+            if scheme:
+                rest = folder[scheme.end():]
+                folder = rest if re.match(r'[A-Za-z]:', rest) else '/' + rest
+            whole = folder + name
+            tries = [whole] if os.path.isabs(whole) or ABSOLUTE.match(whole) else \
+                [os.path.join(base, whole) for base in self.bases]
+            found = bool(self.root_name) and any(p.lower() == self.root_name.lower() for p in parts) \
+                or any(os.path.normcase(os.path.abspath(t)) in self.paths for t in tries)
+            if len(self.leads) >= 4096:
+                self.leads.clear()
+            self.leads[key] = found
+        return found
+
+    def _input_folder(self, match):
+        return match[2] if self.leads_to_input(match[1], match[2]) else match[0]
+
+    def _input_test_id(self, match):
+        return match[2] if self.leads_to_input(match[1].replace('::', '/'), match[2]) else match[0]
 
     def normalize(self, text):
         """Rewrite whittle's own work/run folder paths to the input's place and saved answer
@@ -362,6 +490,15 @@ class InputScope:
             text = self._dot_re.sub('', text)
         for pattern, repl in self._saved_subs:
             text = pattern.sub(lambda m, r=repl: _match_case(m.group(0), r), text)
+        if self._own_folder_re is not None:
+            text = self._own_folder_re.sub('', text)
+        if self._folder_re is not None:
+            text = self._folder_re.sub(self._input_folder, text)
+        if '::' in text:
+            if self._id_re is not None:
+                text = self._id_re.sub(self._input_test_id, text)
+            if self.only_name:
+                text = EMPTY_FILE_PART.sub(lambda m: (m[1] or '') + self.only_name, text)
         return text
 
     def is_input(self, file_path):
@@ -552,15 +689,47 @@ def pytest_e_block(lines):
     return e_blocks[-1] if e_blocks else []
 
 
+def go_panic(text, inputs=None):
+    """Go's crash as a Failure: its `panic: ` (or `fatal error: `) message and the lines of it up to the blank one over
+    its goroutines (` [recovered]` and each `\\tpanic: ` raised while it ran), and the innermost frame of the first
+    goroutine that is the program's (not Go's runtime nor its test runner), with its place when that is not the input.
+    None when the output holds no such crash. Read by its frame line alone, `index out of range [12] with length 10`
+    and a nil dereference on one line were one failure (c36)."""
+    for head in GO_PANIC.finditer(text):
+        stack = GOROUTINE.search(text, head.start())
+        if not stack:
+            return None
+        said = []
+        for line in text[head.start():stack.start()].split('\n')[:8]:
+            if not line.strip():
+                break
+            said.append(line.strip())
+        frames = []
+        end = text.find('\n\n', stack.end())  # where the next goroutine begins
+        for frame in GO_FRAME.finditer(text, stack.end() + 1, len(text) if end < 0 else end):
+            func, path, number = frame.groups()
+            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):
+                continue
+            func = re.sub(r'\(.*\)$', '', func.strip())
+            frames = [f'{func} ({base_of(path)}:{number})' if inputs is not None and not inputs.is_input(path)
+                      else func]
+            break
+        return Failure(said, [], frames, sorted(set(FAILED_TEST.findall(text))), 'exception')
+    return None
+
+
 def single_failure(text, inputs=None):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    go = go_panic(text, inputs)
+    if go:
+        return go
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
     # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
     if trace:
         text, trace = text[:trace.start()], text[trace.end():]
     lines = text.split('\n')
-    grind = memcheck(lines, inputs)
+    grind = memcheck(lines, inputs) or sanitizer_report(lines, inputs)
     if grind:
         return grind
     frames = extract_frames(text, inputs)
@@ -591,7 +760,8 @@ def single_failure(text, inputs=None):
         if diag and not SUMMARY.search(line) \
                 and not (diag['bare'] and '[' not in diag['bare'] and WRAPPER.search(line)):
             kind = next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
-            return Failure([f'{kind}: {diag["message"]}'] + notes(lines[i + 1:], inputs),
+            message = project_tail(diag['message']) if diag['paren'] else diag['message']
+            return Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
         header = HEADER.match(line)
         if header and notes(lines[i + 1:], inputs):  # first error, message under header
@@ -648,6 +818,79 @@ def memcheck(lines, inputs):
                       if inputs and not inputs.is_input(path) else func
                       for func, path, number in places[:1]]
             return Failure([line.strip()], [], frames, [], 'exception')
+    return None
+
+
+def project_tail(line):
+    """A line of MSBuild's without the project it ends with: `... context [C:\a\b\app.csproj]` reads `... context
+    [app.csproj]`, the project's name only (the same error of a project in another folder is the same error; another
+    project is another). A line with no project is as it was."""
+    line = line.rstrip()
+    found = MSBUILD_PROJECT.search(line)
+    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'
+
+
+def sanitizer_frame(line):
+    """A sanitizer's stack line as (function, path, line number, module), the parts it has (None for those it has
+    not), or None for any other line."""
+    frame = SANITIZER_FRAME.match(line)
+    if not frame:
+        return None
+    tail, module = line[frame.end():].rstrip(), None
+    if tail and not tail[0].isspace():  # `0x4011abz`: not an address
+        return None
+    tail = tail.strip()
+    for part in (SANITIZER_BUILD, SANITIZER_MODULE):  # from the end: the build id, then the module
+        start = tail.rfind('(')
+        found = tail.endswith(')') and (start == 0 or start > 0 and tail[start - 1].isspace()) \
+            and tail[:start].rstrip() != 'in' and part.fullmatch(tail, start)  # `in (x+0x1)`: (x+0x1) is the function
+        if found:
+            module = found[1] if part is SANITIZER_MODULE else module
+            tail = tail[:start].rstrip()
+    if tail and not (tail[:2] == 'in' and len(tail) > 2 and tail[2].isspace()):
+        return None
+    rest, func, place = tail[2:].strip() or None, None, None
+    if rest:
+        # a path of a Windows drive starts where a function's name cannot (its name may hold spaces: `operator new(..)`)
+        split = re.search(r'\s(?=[A-Za-z]:[\\/])', rest) or re.search(r'\s(?=\S+$)', rest)
+        located = split and SANITIZER_PLACE.match(rest[split.end():])
+        func, place = (rest[:split.start()].strip(), located) if located else (rest, None)
+    return func, place and place[1], place and place[2], module
+
+
+def sanitizer_report(lines, inputs):
+    """The first report of a sanitizer (AddressSanitizer, LeakSanitizer, MemorySanitizer) as a Failure: the bug's name
+    (`heap-buffer-overflow`), the access that made it (`WRITE of size 4`: a heap write overflow and a heap read overflow
+    are two bugs, and the addresses, the pc and the run's pid are none of it) and the program's innermost frame (a
+    function, not an address; with its place when that is outside the input); None for other output."""
+    for i, line in enumerate(lines):
+        header = SANITIZER.match(line)
+        if not header:
+            continue
+        kind = header[2][:(SANITIZER_KIND_END.search(header[2]) or re.search('$', header[2])).start()].strip()
+        said, access, frames = f'{header[1]}Sanitizer: {kind}', None, []
+        for follow in lines[i + 1:i + 60]:
+            frame = sanitizer_frame(follow)
+            if frame:
+                frames.append(frame)
+            elif frames:  # the stack of the access ends at its first line that is none
+                break
+            else:
+                found = SANITIZER_ACCESS.match(follow) or SANITIZER_SIGNAL.match(follow)
+                leak = SANITIZER_LEAK.match(follow)
+                if found and not access:
+                    access = f'{found[1]} of size {found[2]}' if found.re is SANITIZER_ACCESS \
+                        else f'{found[1]} memory access'
+                if leak and not access:
+                    access = f'{leak[1]} leak'
+        if access:
+            said += ' ' + access
+        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])
+                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]
+        func, path, number, _ = (ours or [frame for frame in frames if frame[0]] or [(None,) * 4])[0]
+        where = [] if not func else [f'{func} ({base_of(path)}:{number})' if path and inputs and not inputs.is_input(path)
+                                      else func]
+        return Failure([said], [], where, [], 'exception')
     return None
 
 
@@ -808,7 +1051,7 @@ def stacked_chain(lines):
                 if above is not None:
                     head, names_an_error = above
                     if names_an_error or not named_at:
-                        statement = [l for l in lines[head:i] if not is_log_noise(l)]
+                        statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]
                         first = 0
             if statement:
                 statements.append(statement[first:])
@@ -818,6 +1061,12 @@ def stacked_chain(lines):
                       for n in errors):
         return []  # compiler `error:`/`note:` blocks (bun build): let DIAGNOSTIC pick first error
     return statements[errors[-1]:] if errors else []
+
+
+def code_frame(line):
+    """Is this a line of a code frame: the input's text as a test runner copies it under the message, its line marked
+    `>` and its column `^` (it changes as the input does, so it is never part of the message)?"""
+    return bool(CODE_FRAME.match(line) or GUTTER.fullmatch(line) or MARKER.fullmatch(line))
 
 
 def names_error(line):
@@ -833,8 +1082,9 @@ def head_above(lines, stack, start):
     line, `port: must be positive`, then the frames), not past another stack or Node's copy of the source line.
     (its line, whether it names an error): the nearest that names an error, else the nearest `Name: `; None if none.
     Without it the paragraph next to the frames was the whole message, and two errors that differ above a blank line
-    were one."""
-    nearest = None
+    were one. A paragraph that is all code frame (Jest's copy of the input) is looked past, and above one the top
+    paragraph is the message, named or not: Jest prints `throw new Error('port missing')` as `port missing`."""
+    nearest, framed, top = None, False, None
     for _ in range(3):
         end = start
         while start and not lines[start - 1].strip():
@@ -846,6 +1096,10 @@ def head_above(lines, stack, start):
             start -= 1
         if start and stack[start - 1]:  # the end of an earlier stack
             break
+        if all(code_frame(lines[k]) for k in range(start, end)):  # Jest's copy of the input under the message
+            framed = True
+            continue
+        top = start
         lo = start
         for k in range(end - 1, start - 1, -1):
             if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
@@ -860,6 +1114,8 @@ def head_above(lines, stack, start):
                 nearest = n, False
         if lo > start:  # hit echoed source / caret marker inside this paragraph: never scan past it
             break
+    if nearest is None and framed and top is not None:
+        return top, False  # above a code frame, a test runner's message needs no name (Jest: `port missing in config`)
     return nearest
 
 
@@ -958,7 +1214,7 @@ def error_lines(lines):
     goes_on = lines[at].endswith(':')
     while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
         end += 1
-    return lines[at:end], kind
+    return [project_tail(line) for line in lines[at:end]], kind
 
 
 def says_only_error(line):

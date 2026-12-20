@@ -1,0 +1,44 @@
+stty: /dev/tty: No such device or address
+
+? [3mThanks for using JUnit![23m[0m Support its development at [4mhttps://junit.org/sponsoring[24m[0m
+
+[36m?[0m
+[36m??[0m [36mJUnit Jupiter[0m [32m?[0m
+[36m?  ??[0m [36mInput[0m [32m?[0m
+[36m?     ??[0m [31msplitsEvenly()[0m [31m?[0m [31mexpected: <0> but was: <1>[0m
+[36m??[0m [36mJUnit Vintage[0m [32m?[0m
+[36m??[0m [36mJUnit Platform Suite[0m [32m?[0m
+
+Failures (1):
+  JUnit Jupiter:Input:splitsEvenly()
+    MethodSource [className = 'Input', methodName = 'splitsEvenly', methodParameterTypes = '']
+    => org.opentest4j.AssertionFailedError: expected: <0> but was: <1>
+       org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+       org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+       org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+       org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+       org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:145)
+       org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:531)
+       Input.splitsEvenly(Input.java:11)
+       java.base/java.lang.reflect.Method.invoke(Method.java:580)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+Test run finished after 141 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[         1 tests found           ]
+[         0 tests skipped         ]
+[         1 tests started         ]
+[         0 tests aborted         ]
+[         0 tests successful      ]
+[         1 tests failed          ]
+
+
+[33m[1mWARNING:[21m[39m[0m Delegated to the 'execute' command.
+         This behaviour has been deprecated and will be removed in a future release.
+         Please use the 'execute' command directly.

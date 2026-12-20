@@ -1,0 +1,8 @@
+{
+  "tool": "javac",
+  "version": "javac 21.0.12.1",
+  "os": "Windows 11 Home 10.0.26300",
+  "command": "javac input.java",
+  "date": "2026-12-20",
+  "a2": "a2: the same bug A in another folder, three lines lower (sources/a2/sub/...)"
+}

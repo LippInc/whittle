@@ -1,0 +1,6 @@
+input.java:9: error: cannot find symbol
+        System.out.println("total is " + totals);   // bug: totals does not exist
+                                         ^
+  symbol:   variable totals
+  location: class input
+1 error

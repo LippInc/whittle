@@ -235,7 +235,7 @@ class Siblings:
         self.session = None
         self.bytecode = []  # [folder, stem, its bytecode there before]: see remove_bytecode
         self.closed = False  # set by remove(): no sibling is written again
-        self.written = {}  # each sibling's path -> a digest of what was written in it last
+        self.written = {}  # each sibling's path -> digests of the last two candidates written in it
 
     def own(self, path):
         mine = {os.path.normcase(os.path.abspath(p)) for p in list(self.made.values())}
@@ -279,14 +279,19 @@ class Siblings:
         with self.making:  # never after remove(): a sibling written then would stay
             if self.closed:
                 raise OSError(errno.ECANCELED, 'whittle is ending', path)
-            self.written[os.path.abspath(path)] = digest(data)
-            self.note()  # first: what a kill leaves is what this says, or a write cut short
+            # first the note, then the write: a kill between them leaves the sibling holding the
+            # candidate before this one, and one inside write_file leaves it empty (opening it
+            # empties it): both are whittle's, so the note keeps the last two
+            key = os.path.abspath(path)
+            self.written[key] = self.written.get(key, [])[-1:] + [digest(data)]
+            self.note()
             write_file(path, data)
         return runner.run(path, alias=(stem, self.stem))
 
     def note(self):
-        """What the next start removes if whittle is killed: each sibling, if it still holds what
-        whittle wrote in it last (else it is someone's since, and is kept)."""
+        """What the next start removes if whittle is killed: each sibling, if it still holds one of
+        the last two candidates whittle wrote in it, or nothing (else it is someone's since, and is
+        kept)."""
         self.session.note({'siblings': [os.path.abspath(p) for p in self.made.values()],
                            'written': self.written, 'bytecode': self.bytecode})
 
@@ -756,9 +761,10 @@ def in_the_way(path, backup):
 
 def remove_siblings(siblings, made=(), written=None):
     """recover() for copies of an input made beside it: removed, with the bytecode Python wrote for
-    their names (see remove_bytecode), only while each holds what whittle wrote in it last
-    (`written`: path -> digest); one that holds anything else (edited, or made again since) is
-    kept and named."""
+    their names (see remove_bytecode), only while each holds one of the last two candidates whittle
+    wrote in it, or nothing when whittle had written in it (`written`: path -> those digests; an
+    older whittle's session holds one digest); one that holds anything else (edited, or made again
+    since) is kept and named."""
     gone, kept = [], []
     written = written if isinstance(written, dict) else {}
     for sibling in siblings:
@@ -766,8 +772,10 @@ def remove_siblings(siblings, made=(), written=None):
             if not os.path.lexists(sibling):
                 continue
             with open(sibling, 'rb') as f:
-                held = digest(f.read())
-            if held != written.get(sibling):
+                held = f.read()
+            mine = written.get(sibling) or []
+            mine = [mine] if isinstance(mine, str) else mine
+            if not (digest(held) in mine or (not held and mine)):
                 kept.append(sibling)
                 continue
             delete(sibling)

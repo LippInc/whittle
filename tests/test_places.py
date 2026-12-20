@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -44,14 +45,24 @@ PYTEST = [PY, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
 
 
 def isolated(test):
-    """A temp folder of the test's own for its whittles (TEMP, TMP, TMPDIR): their sessions
-    (whittle.sessions) and work folders go there, so no other whittle on the machine (another
-    suite) recovers a session the test killed, nor this test's whittles another's. Sets
-    `test.temp` and `test.env`."""
+    """Give `test`, and every whittle it starts, a temp folder of its own (TEMP, TMP, TMPDIR).
+    whittle keeps the sessions of running whittles in the temp folder (places.SESSIONS), and any
+    whittle's start puts back what a killed one left there; with the machine's shared temp folder,
+    a whittle started elsewhere at that moment (another suite, a user's own run) recovered a test's
+    killed session before the test's own next start could. Sets `test.temp`, `test.env` (for the
+    whittles it starts) and `test.sessions`; in this process too (os.environ, places.SESSIONS)."""
     test.temp = tempfile.mkdtemp(prefix='whittle-temp-')
     test.addCleanup(remove, test.temp)
     test.env = dict(os.environ, TEMP=test.temp, TMP=test.temp, TMPDIR=test.temp)
     test.sessions = os.path.join(test.temp, 'whittle.sessions')
+    for patch in (mock.patch.dict(os.environ, {'TMP': test.temp, 'TEMP': test.temp,
+                                               'TMPDIR': test.temp}),
+                  mock.patch.object(places, 'SESSIONS', test.sessions)):
+        patch.start()
+        test.addCleanup(patch.stop)
+
+
+private_temp = isolated
 
 
 class PlacesTest(CliTest):
@@ -565,6 +576,62 @@ class ToolNamesTest(CliTest):
         self.assertIn('saved to calc_whittled.test.js', out)
         self.assertRegex(out, r'\nverified[^\n]*: fails as the target in 3/3 runs')
         self.assertIn(b'BUG', read(os.path.join(self.dir, 'calc_whittled.test.js')))
+
+
+class KilledSiblingTest(unittest.TestCase):
+    """What the next start does with the copies a hard-killed whittle left beside an input. The kill
+    lands anywhere: after the session note names the next candidate but before it is written (the
+    copy holds the one before), or as the write opens the file (the copy is empty). CI under load
+    (run 50573266187) kept such a copy and called it 'edited since'."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix='whittle-test-')
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def copy(self, name, data):
+        path = os.path.join(self.dir, name)
+        with open(path, 'wb') as f:
+            f.write(data)
+        return path
+
+    def test_a_copy_holding_the_candidate_before_the_noted_one_or_nothing_is_removed(self):
+        before, cut = self.copy('jw1.py', b'print(1)\n'), self.copy('jw2.py', b'')
+        written = {before: [places.digest(b'print(1)\n'), places.digest(b'print(2)\n')],
+                   cut: [places.digest(b'print(3)\n')]}
+        said = places.remove_siblings([before, cut], (), written)
+        self.assertFalse(os.path.exists(before), said)
+        self.assertFalse(os.path.exists(cut), said)
+        self.assertIn('removed 2 copy(ies)', said)
+
+    def test_a_copy_holding_anything_else_is_kept_and_named(self):
+        edited, theirs = self.copy('jw1.py', b'mine now\n'), self.copy('jw2.py', b'')
+        written = {edited: [places.digest(b'print(1)\n'), places.digest(b'print(2)\n')]}
+        said = places.remove_siblings([edited, theirs], (), written)  # jw2.py: listed, never written
+        self.assertEqual(read(edited), b'mine now\n')
+        self.assertTrue(os.path.exists(theirs), said)
+        self.assertIn('holds something else now', said)
+
+    def test_a_session_from_an_older_whittle_with_one_digest_still_works(self):
+        left = self.copy('jw1.py', b'print(1)\n')
+        said = places.remove_siblings([left], (), {left: places.digest(b'print(1)\n')})
+        self.assertFalse(os.path.exists(left), said)
+
+    def test_each_write_notes_the_candidate_before_it_too(self):
+        siblings = places.Siblings(os.path.join(self.dir, 'job.py'))
+
+        class Ran:
+            def run(self, path, alias=None):
+                return path
+
+        try:
+            first = siblings.run(Ran(), b'print(1)\n')
+            siblings.run(Ran(), b'print(2)\n')
+            with open(siblings.session.path, 'rb') as f:
+                noted = json.loads(f.read().decode())
+        finally:
+            siblings.remove()
+        self.assertEqual(noted['written'][os.path.abspath(first)],
+                         [places.digest(b'print(1)\n'), places.digest(b'print(2)\n')])
 
 
 if __name__ == '__main__':

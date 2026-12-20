@@ -70,6 +70,8 @@ GENERIC_LAST = [
     'Error: check step failed\n',
     '*** pipeline FAILED ***\n',
     'job failed with exit code 3\n',
+    'running\nFAILED\n',  # bare error markers
+    'checking\n==58==ABORTING\n',
 ]
 # short lines that name their cause: a file, a key, a field, a row, a value
 SPECIFIC = [
@@ -94,6 +96,7 @@ DRIVER_ONLY = {
     'msbuild exec': MSBUILD,
     'msbuild exec, no child output': MSBUILD.split('\n', 2)[2],
     'gradle run task': GRADLE,
+    'gradle run task of a subproject': GRADLE.replace(':run', ':app:run'),
     'cargo run': ("    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s\n     Running `target\\debug"
                   "\\app.exe`\nchecking\nerror: process didn't exit successfully: `target\\debug\\app.exe` (exit code:"
                   " 2)\n"),
@@ -156,6 +159,11 @@ class LostTest(unittest.TestCase):
                                    'check failed\n'), ['row 3: price must be positive'])
         self.assertEqual(self.lost('checked alpha\nchecked beta: stock below zero\nchecked gamma\nRESULT: FAILED\n',
                                    b'=', 'RESULT: FAILED\n'), ['checked beta: stock below zero'])
+        # a diagnostic printed for two items or more, with no error word: a loop's too, but no progress
+        self.assertEqual(self.lost('alpha: no price\nbeta: no price\ncheck failed\n', b'gamma', 'check failed\n'),
+                         ['alpha: no price'])
+        self.assertEqual(self.lost('checked alpha: stock below zero\nchecked beta: stock below zero\nRESULT: FAILED\n',
+                                   b'gamma', 'RESULT: FAILED\n'), ['checked alpha: stock below zero'])
         # an error word, with progress words only around it
         self.assertEqual(self.lost('ok alpha\nok beta\nloading alpha failed\nloading beta failed\ncheck failed\n',
                                    b'x', 'check failed\n'), ['loading alpha failed'])

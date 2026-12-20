@@ -190,7 +190,7 @@ MUTANTS = [
     ('GOOD alike by summary refused', '    if any(same_in_full(target, outcome) for outcome in clean):', '    if any(same(target, outcome) for outcome in clean):', 'test_good_that_fails_alike_only_by_its_summary'),
     ('GOOD alike by summary searched by summary', '    if not strict and any(same(target, outcome) for outcome in clean):  # only whole errors', '    if False:  # only whole errors', 'test_good_that_fails_alike_only_by_its_summary'),  # re-pointed 2026-12-19 fix-review-opus
     ("C#'s inner-exception line a statement", "BETWEEN_FRAMES = re.compile(r'\\s+(?:\\.\\.\\. |--- )')", "BETWEEN_FRAMES = re.compile(r'\\s+(?:\\.\\.\\. )')", 'test_other_languages_and_tools_keep_their_message'),  # re-pointed 2026-12-19 fix-review-opus
-    ('bare error markers taken', 'and not says_only_error(masked[i])]', ']', 'test_other_languages_and_tools_keep_their_message'),  # re-pointed 2026-12-19 fix-review-opus
+    ('bare error markers taken', 'and not says_only_error(masked[i])\n               and not names_no_cause(lines[i])]', ']', 'test_generic_last_lines_are_weak'),  # re-pointed 2026-12-19 fix-review-opus  # re-pointed 2026-12-20 fix/ws: names_no_cause() takes bare markers too, so both go; its test was test_other_languages_and_tools_keep_their_message, which MISSED it on the base 8ac2ff4 too
     ('localized diagnostics ignored', "    located = [i for i in written if LOCATED.match(lines[i])][:1]", "    located = []", 'test_other_languages_and_tools_keep_their_message'),
     ("pytest's E names of usual form only", "(?:(?:^E\\s+|^\\*\\*\\s+\\()(?:\\w+\\.)*(?P<any>[A-Z]\\w*)|", "(?:(?:^E\\s+|^\\*\\*\\s+\\()(?:\\w+\\.)*(?P<any>(?!))|", 'test_pytest_traceback_without_function_names'),  # re-pointed 2026-12-19 r5-opus: MISSED by test_other_languages_and_tools_keep_their_message on the base  # re-pointed 2026-12-19 r2-gemini
     ('names at the line start only', "(?<![\\w.])(?:\\w+\\.)*(?P<usual>{NAME}))", "^(?:\\w+\\.)*(?P<usual>{NAME}))", 'test_other_languages_and_tools_keep_their_message'),
@@ -531,7 +531,20 @@ MUTANTS = [
     ('a name that lost its leading slash remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole)", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     ('a name inside a longer copy starts after its slash', "UNIT = re.compile(r'(?<!\\w)[./]*\\w+", "UNIT = re.compile(r'\\w+", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     # weak-basis lane (tests/test_weak_basis.py)
-    ('weak-basis guard disabled', "    if not target.basis:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []", "    if True:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []", 'test_a_plain_sentence_error_lost_on_an_empty_answer_is_not_verified'),  # re-pointed 2026-12-20 weak-basis: weak_refusal lost lines in a list, and the test was renamed
+    ('weak-basis guard disabled', "    if not target.basis:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended], answer) if target.lines is not None else []", "    if True:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended], answer) if target.lines is not None else []", 'test_a_plain_sentence_error_lost_on_an_empty_answer_is_not_verified'),  # re-pointed 2026-12-20 weak-basis: weak_refusal lost lines in a list, and the test was renamed  # re-pointed 2026-12-20 fix/ws: lost() takes the answer
+    # class WS round (2026-12-20, fix/ws): a last line or a driver's line that names no cause is weak; a loop's progress
+    # about input items the answer dropped is no lost line and no pin (tests/test_ws.py)
+    ('generic last line read as telling', '               and not names_no_cause(lines[i])]', '               and True]', 'test_generic_last_lines_are_weak'),
+    ('every short line weak', '        and all(word in FAIL_WORDS or word in GENERIC_WORDS for word in words)', '        and True', 'test_short_specific_lines_are_not_weak'),
+    ('bare generic error: is a diagnostic', '(WRAPPER.search(line) or names_no_cause(line))', 'WRAPPER.search(line)', 'test_generic_last_lines_are_weak'),
+    ('MSBuild Exec line is the error', 'and not DRIVER_DIAG.search(kind)', 'and True', 'test_a_driver_line_with_the_childs_error_reads_the_childs'),
+    ("gradle's task line is the error", "|> Task :\\S+ FAILED\\s*$)'", ")'", 'test_driver_only_outputs_are_weak'),
+    ('progress lines refuse right answers', 'if key not in keys and key not in dropped]', 'if key not in keys]', 'test_a_loops_progress_about_dropped_items_is_not_lost'),
+    ('any line about items is progress', '    return any(word in PROGRESS_VERBS for word in words) and all(word in PROGRESS_WORDS for word in words)', '    return True', 'test_a_lost_diagnostic_is_lost_still'),
+    ('progress let go on an empty answer', 'if not answer or not isinstance(answer, (bytes, str)):', 'if not isinstance(answer, (bytes, str)):', 'test_progress_is_lost_when_the_answer_keeps_the_item_or_is_empty_or_printed_once'),
+    ('progress let go though the item stays', 'if any(not all(echo.lower() in held for echo in item) for item in echoes)}', 'if True}', 'test_progress_is_lost_when_the_answer_keeps_the_item_or_is_empty_or_printed_once'),
+    ("one item's line taken for a loop's", 'for ck, echoes in items.items() if len(echoes) >= 2}', 'for ck, echoes in items.items() if len(echoes) >= 1}', 'test_progress_is_lost_when_the_answer_keeps_the_item_or_is_empty_or_printed_once'),
+    ('a progress line is the pin', 'return next((line for line in reversed(gone) if line not in self.progressive), None)', 'return gone[-1]', 'test_an_empty_answer_still_refuses_and_pins_no_progress_line'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

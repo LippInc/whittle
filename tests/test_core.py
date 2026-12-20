@@ -1530,6 +1530,23 @@ class LinesTest(unittest.TestCase):
         self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.whittled\n'), '')
         self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progress\n'), '')
 
+    def test_the_inputs_name_with_or_without_its_extension_or_in_another_case_is_one_name(self):
+        # a tool that names the input module by its stem (pylint's `Module prog`) in one run and by its file in another,
+        # or in the other case on a system that ignores it, did not print another line
+        self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.rs\n'), '')
+        self.assertEqual(self.new(['*** Module Prog\n'], '*** Module prog\n'), '')
+        self.assertEqual(self.new(['*** Module prog.rs\n'], '*** Module PROG\n'), '')
+        self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progs.rs\n'), '')
+
+    def test_a_folder_named_like_the_inputs_name_is_a_folder_not_the_input(self):
+        # `Orders.whittled\Orders.java`: the input's name without its extension, followed by a slash, is a folder of the
+        # program's own, and reads as a path like any other (the line's `<path>:N`), not as `<input>`
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['prog.rs', 'prog.whittled.rs'])
+        lines, _ = Lines(['error in prog/mod.rs:3\n'], Source(''), scope).lines('error in prog/mod.rs:3\n')
+        self.assertEqual(lines[0][1], 'error in <path>:N')
+        self.assertEqual(self.new(['error in prog/mod.rs:3\n'], 'error in other/mod.rs:3\n'), '')
+        self.assertNotEqual(self.new(['error in prog/mod.rs:3\n'], 'error in other/mod.rs:3\nerror in prog.rs:3\n'), '')
+
     def test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more(self):
         original = 'error[E0308]: mismatched types\n --> prog.rs:3:9\n  |\n3 |     let x: i32 = "a";\n' \
                    '  |                  ^^^ expected `i32`\n'

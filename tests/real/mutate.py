@@ -294,8 +294,8 @@ MUTANTS = [
     ('a raw message lifts the limit (14b)', 'has_missing_key(masked, is_key)', 'has_missing_key(message, is_key)', 'test_a_volatile_quoted_value_does_not_lift_the_message_limit'),
     ('an empty environment made full (14c)', 'env = dict(os.environ if env is None else env,', 'env = dict(env or os.environ,', 'test_an_explicit_empty_environment_stays_empty'),
     # r5-opus after the HOLDS re-run of tester B t17 (pylint's `Module billing_lint.whittled`)
-    ('the input stem not mapped in Lines', "for name in sorted(names | stems, key=len, reverse=True)), re.I)", 'for name in sorted(names, key=len, reverse=True)), re.I)', 'test_counts_plurals_and_blanks_are_not_new_lines'),
-    ('a folder named like the stem mapped', "('' if name in names else r'|[\\\\/]')", "''", 'test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it'),
+    ('the input stem not mapped in Lines', "for name in sorted(names | stems, key=len, reverse=True)), re.I)", 'for name in sorted(names, key=len, reverse=True)), re.I)', 'test_the_inputs_name_with_or_without_its_extension_or_in_another_case_is_one_name'),  # re-pointed r8
+    ('a folder named like the stem mapped', "('' if name in names else r'|[\\\\/]')", "''", 'test_a_folder_named_like_the_inputs_name_is_a_folder_not_the_input'),  # re-pointed r8
     # r5-opus class 11: one failing test is the target
     ('the first failing test may go (11)', 'return how == its_how and any(alike(first, test) for test in kept) \\', 'return how == its_how and True \\', 'test_one_failing_test_is_the_target_and_the_others_may_go'),
     ('a kept test may change (11)', '        and all(any(alike(test, answers) for test in each) for answers in kept)', '        and True', 'test_one_failing_test_is_the_target_and_the_others_may_go'),

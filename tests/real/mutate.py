@@ -441,6 +441,10 @@ MUTANTS = [
     ('a short value with a word may lose the ends of the copy', "    if part[:1] != whole[:1] or part[-1:] != whole[-1:]:\n        return False\n    items = iter(", '    items = iter(', 'test_a_short_value_that_holds_a_word_of_the_copy_is_another_value'),
     ('a short value with a word may lose a word of an item', "    return all(any(item == its for its in items) for item in LIST_ITEM_GAP.split(part) if item)", '    return True', 'test_a_short_value_that_holds_a_word_of_the_copy_is_another_value'),
     ('a short value with a word read with the copies run into it', "        literal_word = (''.join(pieces[:with_word[0]]), ''.join(pieces[with_word[-1] + 1:])) if with_word else None", "        literal_word = ('', '') if with_word else None", 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
+    # a3-mask round 3, M-1 (tests/test_masking_words.py): diff compares a copy of the input to the letter
+    ('diff reads a copy of the input as shrink does', "    target.exact_echoes = True", "    target.exact_echoes = False", 'test_diff_keeps_the_sign_of_a_held_value'),
+    ('diff compares a held value by what is left of it', "    left = (lambda echo, of, **_: echo == of) if exact else remains_of", "    left = remains_of", 'test_diff_compares_a_copy_of_the_input_to_the_letter'),
+    ("diff's lines compare a held value by what is left of it", "        if self.exact:\n            return any(norm", "        if False:\n            return any(norm", 'test_diff_compares_a_copy_of_the_input_to_the_letter'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

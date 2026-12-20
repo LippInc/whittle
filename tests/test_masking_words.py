@@ -318,6 +318,28 @@ class MaskingWordsUnitTest(unittest.TestCase):
                              (one, other))
             self.assertNotEqual(Lines([said.format(one)], source, scope).new([said.format(other)]), '', (one, other))
 
+    def test_diff_compares_a_copy_of_the_input_to_the_letter(self):
+        # review 3 M-1: in diff the input never shrinks, so '150' is no remains of '-150' (both held by the changed
+        # lines); in shrink it still is what is left of the copy, as the input shrank
+        scope = self.scope('in.txt', 'in.whittled.txt')
+        said = "ValueError: value '{}' out of range\n"
+        for src, one, other in (('a=-150\nb=150\n', '-150', '150'), ('a=1,500\nb=500\n', '1,500', '500'),
+                                ('v=1.2.3\nw=1.3\n', '1.2.3', '1.3'), ('p=5,2,9\nx=5\ny=9\n', '5,2,9', '5,9')):
+            source = Source(src, is_source=False)
+            target, answer = strict(said.format(one), source), strict(said.format(other), source)
+            self.assertFalse(whole_alike(target, answer, exact=True), (one, other))
+            self.assertTrue(whole_alike(target, target, exact=True), one)
+            lines = Lines([said.format(one)], source, scope)
+            lines.exact = True
+            self.assertNotEqual(lines.new([said.format(other)]), '', (one, other))
+            self.assertEqual(lines.new([said.format(one)]), '', one)
+        # shrink keeps its rule: 'BAD' still reads as what is left of a long token that held it
+        source = Source('k=aaaaaaaaaaaaaaaaaaBADbbbbbbbbbbbbbbbbbbb\n', is_source=False)
+        target = strict("ValueError: bad 'aaaaaaaaaaaaaaaaaaBADbbbbbbbbbbbbbbbbbbb'\n", source)
+        shrunk = strict("ValueError: bad 'BAD'\n", source)
+        self.assertTrue(whole_alike(target, shrunk))
+        self.assertFalse(whole_alike(target, shrunk, exact=True))
+
     def test_a_quoted_value_made_of_input_numbers_is_compared_to_the_letter(self):
         # item 2 (review H-1): a quoted value composed from separate input numbers ('5,2' of ax=5 ay=2, '2025-13',
         # '1.2.3', '10 20', '$1.50') must not fall through to NUMBER masking where two distinct errors read 'N,N'
@@ -611,6 +633,19 @@ class MaskingWordsCliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(read(os.path.join(self.dir, 'neg.whittled.txt')).strip(), b'x=-15')
+
+    def test_diff_keeps_the_sign_of_a_held_value(self):
+        # review 3 M-1 end to end: -150 and 150 are both held by the changed lines (b=150, a=-150); BAD fails on
+        # a=-150 (strict), b=150 fails too but is another value, which round 2 read as the same failure
+        prog = self.write_range_check('rg100.py', 'not 0 <= int(v) <= 100')
+        good = self.write('goodr100.txt', 'b=50\nmode=lax\na=50\n')
+        bad = self.write('badr100.txt', 'b=150\nmode=strict\na=-150\n')
+        code, out = whittle('diff', good, bad, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 3 changes cause it', out)
+        self.assertIn('+ a=-150', out)
+        self.assertNotIn('+ b=150', out)
+        self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
 
     def test_shrink_drops_middle_number_from_quoted_numeric_list(self):
         # item 3 (review M-2) end to end: a quoted numeric list shrinks from '1,2,3' to '1,3' and stays verified

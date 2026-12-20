@@ -118,6 +118,7 @@ class Lines:
         self.texts, self.others, self.seen, self.first = list(texts), [], None, None
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
         self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
+        self.exact = False  # diff's: the input does not shrink, so a copy of it is the original's, to the letter
 
     def add(self, texts, original=True):
         """More runs: of the original (their first errors count too), or of another case that does
@@ -226,6 +227,8 @@ class Lines:
         if allowed is None or echoes in allowed:
             return True
         norm = tuple(PLURAL.sub(r'\1', e) for e in echoes)
+        if self.exact:
+            return any(norm == tuple(PLURAL.sub(r'\1', o) for o in of) for of in allowed)
         kinds = ((True, None),) * len(norm) if kinds is None else kinds
         return any(len(norm) == len(of)
                    and all(remains_of(e, PLURAL.sub(r'\1', o), split_long=sl, literal_word=lw)
@@ -519,6 +522,7 @@ class Outcome(str):
     sig_exact_re = None  # same without <str> quote expansion (when full is None)
     full_re = None  # wildcard strict pattern keeping <in> echoes intact
     unordered = False  # True when flat `{...}` set/dict order varies between runs
+    exact_echoes = False  # diff's target: the input never shrinks, so a copy of it must be the target's to the letter
 
 
 def failure(text, inputs=None):
@@ -697,7 +701,7 @@ def kept_tests(target, outcome, full=False):
     (how, (first, each)), (its_how, (_, kept)) = target.tests, outcome.tests
 
     def alike(test, answers):
-        return test[0] == answers[0] and (not full or whole_alike(test[1], answers[1]))
+        return test[0] == answers[0] and (not full or whole_alike(test[1], answers[1], exact=target.exact_echoes))
     return how == its_how and any(alike(first, test) for test in kept) \
         and all(any(alike(test, answers) for test in each) for answers in kept)
 
@@ -765,25 +769,27 @@ def matched_echoes(target, whole):
     return result if at == len(echoes) else None
 
 
-def whole_alike(target, whole, pattern=None, unordered=False):
+def whole_alike(target, whole, pattern=None, unordered=False, exact=False):
     """Does a strict fingerprint match the target's? The same text, and at each <in> the answer's copy of the input is
     the target's, or what is left of it once the input shrank: its characters in order, some left out ('BAD' of
     'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD', ',' of '1,50', '1,3' of '1,2,3'). A value found anywhere in the input would
     not do: when the input names both keys, an answer failing on the other key would read as verified, and in a diff of
-    code, which names every key it looks up, always."""
+    code, which names every key it looks up, always. `exact` (diff: the input never shrinks, a candidate's line is
+    GOOD's or BAD's whole): what each <in> stands for is the target's to the letter, '-150' is no '150'."""
     if whole is None:
         return False
+    left = (lambda echo, of, **_: echo == of) if exact else remains_of
     text_ok = (whole == target or (unordered and canon_sets(whole) == canon_sets(target))
                or (pattern is not None and pattern.fullmatch(whole) is not None))
     if text_ok:
         return len(whole.echoes) == len(target.echoes) and all(
-            remains_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
+            left(echo, of) for echo, of in zip(whole.echoes, target.echoes))
     if pattern is None:
         if unordered:  # canon_sets gives a plain str: the echoes go with it
             target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)
         matched = matched_echoes(target, whole)
         if matched is not None and len(matched) == len(target.echoes):
-            return all(remains_of(echo, of, split_long=split_long, literal_word=literal_word)
+            return all(left(echo, of, split_long=split_long, literal_word=literal_word)
                        for (echo, split_long, literal_word), of in zip(matched, target.echoes))
     return False
 
@@ -929,7 +935,8 @@ def same_in_full(target, outcome):
             return target.sig_exact_re.fullmatch(outcome) is not None
         return outcome == target
     return same(target, outcome) and whole_alike(
-        target.full, outcome.full, target.full_re, target.unordered) or kept_tests(target, outcome, full=True)
+        target.full, outcome.full, target.full_re, target.unordered, target.exact_echoes) \
+        or kept_tests(target, outcome, full=True)
 
 
 def in_full(outcome):

@@ -88,6 +88,9 @@ def diff(args, runner):
     runner.inputs = changes.scope
     changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
+    target.exact_echoes = True  # a candidate's line is GOOD's or BAD's whole: a copy of it is the target's or another
+    if target.lines is not None:
+        target.lines.exact = True
     work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so '

@@ -9,7 +9,7 @@ import re
 import threading
 
 from .text import cut
-from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, Source, Whole, has_missing_key, mask
+from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, SEARCHES, Source, Whole, has_missing_key, mask
 from .output import (ASSERT_LINE, BANNER_DIAG, CMAKE_ERR, COLOUR, ERRORISH, ESBUILD_ERR, GUTTER, LINT_DIAG,
                      NAMED, SOURCE_LINE, SUMMARY, TOOL_ERROR, WEBPACK_ERR, Failure, is_log_noise,
                      single_failure)
@@ -33,6 +33,9 @@ RUNNER_FRAME = re.compile(r'\s*(?:at\s|File ")[^\n]*?(?:node:internal/test_runne
                           r'|[\\/]unittest[\\/](?:case|suite|main|runner|loader|async_case)\.py"'
                           r'|\borg\.junit\.|\borg\.testng\.)')
 PY_RUNNER_FRAME = re.compile(r'\s*File "')  # Python's: the lines indented under it are its source and marks
+# a compiler's suggestion, shown as a diff of the source under a `|` gutter line (rustc's `34 -   1 + q;` and
+# `34 +   1 + m;`): a copy of the input, as the source line above its marks is
+SUGGESTION = re.compile(r'\s*\d+\s+[-+~]\s')
 # Passing-test lines (node --test, bun test, TAP, go test, pytest -v, dotnet test, cargo test): a shrunk input that
 # drops a second failing test may let it pass; a passing test is no new failure
 PASS_LINE = re.compile(
@@ -161,7 +164,10 @@ class Lines:
                     or EXPLAIN_FOOTER.match(line) or WARN_SUMMARY.match(line) \
                     or MARKS.fullmatch(line) and marks_input:
                 continue
-            # bare copied input source line (above ^/~ carets, or pytest echoed input body/locals)
+            # bare copied input source line (above ^/~ carets, a compiler's suggestion under its gutter, or a
+            # traceback's or pytest's indented copy of the input body/locals). Its words are the input's, or what is
+            # left of them once the input shrank (`first` of `first_leg`; a number stays whole, as the tokens round
+            # keeps it), past a suggestion's line number: a source line shrinks with the input, no new failure
             if not NAMED.search(plain) and not BANNER_DIAG.match(line) \
                     and not plain.startswith(('E ', 'ERROR', 'FAIL', 'error:', 'Error:')) and (
                 (idx + 1 < len(raw_lines) and MARKS.fullmatch(raw_lines[idx + 1]))
@@ -169,12 +175,19 @@ class Lines:
                 or (idx > 0 and PYTEST_LOCALS.match(line)
                     and raw_lines[idx - 1].strip() == ''
                     and any(raw_lines[k].startswith('_ _ _') for k in range(max(0, idx - 3), idx)))
+                or (SUGGESTION.match(line) and under_gutter(raw_lines, idx))
             ):
-                words = INPUT_WORD.findall(line)
-                if words and all(w in self.source.words for w in words):
+                words, budget = INPUT_WORD.findall(SUGGESTION.sub('', line, 1)), [SEARCHES]
+                if words and all(w in self.source.words or not w.isdigit() and self.source.holds(w, budget)
+                                 for w in words):
                     marks_input = True
                     continue
-            key = self.key(plain, keep)
+            if GCC_CONTEXT.match(line):  # where the next error is: the input's function, as far as it shrank
+                budget = [SEARCHES]
+                plain_key = QUOTED.sub(lambda m: '<in>' if self.source.holds(m[0][1:-1], budget) else m[0], plain)
+                key = self.key(plain_key, keep)
+            else:
+                key = self.key(plain, keep)
             marks_input = '<in>' in key
             for path, number in PLACE.findall(plain):
                 if not self.inputs.is_input(path):
@@ -195,6 +208,14 @@ class Lines:
                 self.other_keys.clear()
             (self.keyed if keep else self.other_keys)[plain] = key
         return key
+
+    def names_the_failure(self, plain, ck):
+        """Is this line one whose text copied from the input must be the original's (or what is left of it): a line
+        that looks like an error, one of the original's first error, or a program's message about its input
+        (`Main.hs: negative balance for account A42`, a runtime's `prog: message`)? Other lines may echo other input
+        text (`first record: alpha`, `processing beta`): the input shrank, which is no new failure."""
+        return bool(_is_error_start(plain) or ck in self.first
+                    or plain.startswith('<input>:') and not GCC_CONTEXT.match(plain))
 
     def _echoes_ok(self, ck, echoes):
         """Does `echoes` (what each `<in>` in this line stands for) remain of one of the original's for this key?"""
@@ -284,7 +305,8 @@ class Lines:
                     return f'prints a line the original never did:\n' \
                            f'  answer:   {cut(plain, 200)}\n' \
                            f'  original: {cut(self.nearest(key), 200)} (its nearest line)'
-                if key and compact(key) in self.seen and not self._echoes_ok(compact(key), key.echoes):
+                if key and compact(key) in self.seen and self.names_the_failure(plain, compact(key)) \
+                        and not self._echoes_ok(compact(key), key.echoes):
                     return f'prints a line the original never did:\n' \
                            f'  answer:   {cut(plain, 200)}\n' \
                            f'  original: {cut(self.seen[compact(key)], 200)} (its nearest line)'
@@ -681,9 +703,32 @@ def whole_alike(target, whole, pattern=None, unordered=False):
 
 
 def remains_of(part, whole):
-    """Is `part` what is left of `whole` with some of its characters taken out?"""
+    """Is `part` what is left of `whole` with some of its parts taken out: its characters in order, and each of its
+    words one of `whole`'s, in order ('n1 BAD' of 'n1 n2 BAD'), or what is left of a word longer than 16 characters,
+    which shrink's letters round splits ('BAD' of 'aaa...BAD...bbb')? A word cut short names another thing: 'id: auto'
+    is no remains of 'grid: auto', nor 'A10' of 'A42'."""
+    rest = iter(whole)
+    if not all(char in rest for char in part):
+        return False
+    words = iter(INPUT_WORD.findall(whole))
+    return all(any(word == its or len(its) > SPLIT_LONGER and in_order(word, its) for its in words)
+               for word in INPUT_WORD.findall(part))
+
+
+SPLIT_LONGER = 16  # shrink's letters round splits a run of letters or of digits longer than this (shrink.letters)
+
+
+def in_order(part, whole):
+    """Are `part`'s characters in `whole`, in order?"""
     rest = iter(whole)
     return all(char in rest for char in part)
+
+
+def under_gutter(lines, at):
+    """Is lines[at] (a SUGGESTION) one of a block of them right under a compiler's `|` gutter line?"""
+    while at > 0 and SUGGESTION.match(lines[at - 1]):
+        at -= 1
+    return at > 0 and GUTTER.fullmatch(lines[at - 1]) is not None
 
 
 @functools.lru_cache(maxsize=64)

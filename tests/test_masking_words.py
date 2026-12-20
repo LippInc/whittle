@@ -149,6 +149,116 @@ class MaskingWordsUnitTest(unittest.TestCase):
         vol = Lines(['Error: bad foo\n', 'Error: bad bar\n'], Source('foo bar baz'), self.scope('a.txt'))
         self.assertEqual(vol.new(['Error: bad baz\n']), '')
 
+    # fix round (a3-mask-fix-brief): each test below is built from its own small input
+
+    def test_a_short_quoted_value_or_a_piece_of_an_input_token_is_compared_to_the_letter(self):
+        # review H1: a quoted value too short to count as copied ('5', '//') or a piece of an input token ('13' of
+        # 20251301) fell through to number and path masking, so '5' and '7' both read 'N' and '//' and '/*' both
+        # read '<path>': two different errors read as one
+        for src, one, other in (
+            ('i = 5; j = 7\n', '5', '7'),
+            ('a = b // c; d = /* e */ f\n', '//', '/*'),
+            ('from=20251301 to=20251401\n', '13', '14'),
+            ('codes 5abcd 7abcd\n', '5abc', '7abc'),
+            ('ids: 1250 9990\n', '125', '999'),
+        ):
+            said = "ValueError: unexpected '{}'\n"
+            self.assertFalse(whole_alike(strict(said.format(one), src), strict(said.format(other), src)), (one, other))
+            self.assertTrue(whole_alike(strict(said.format(one), src), strict(said.format(one), src)), one)
+
+    def test_a_value_that_names_what_failed_keeps_its_whole_words(self):
+        # cause 3: `"row: on"` is what is left of `"arrow: on"` letter by letter, yet it names another rule; a copy of
+        # the input that shrank keeps whole words, in order, or what is left of a run the letters round splits
+        src = 'allow: row\narrow: on\nrow: on\n'
+        said = 'ConfigError: blocked rule "{}"\n'
+        self.assertFalse(whole_alike(strict(said.format('arrow: on'), src), strict(said.format('row: on'), src)))
+        self.assertTrue(whole_alike(strict(said.format('arrow: on'), src), strict(said.format('arrow: on'), src)))
+        lines = Lines([said.format('arrow: on')], Source(src), self.scope('rules.cfg', 'rules.whittled.cfg'))
+        self.assertNotEqual(lines.new([said.format('row: on')]), '')
+        self.assertEqual(lines.new([said.format('arrow: on')]), '')
+        # words dropped whole, and a piece of a long run, still remain of it
+        words = 'alpha beta CULPRIT gamma'
+        self.assertTrue(whole_alike(strict(f'ValueError: bad "{words}"\n', words),
+                                    strict('ValueError: bad "alpha CULPRIT"\n', words)))
+        blob = 'k' * 30 + 'CULPRIT' + 'm' * 30
+        self.assertTrue(whole_alike(strict(f'ValueError: bad "{blob}"\n', blob), strict('ValueError: bad "CULPRIT"\n', blob)))
+
+    def test_pieces_of_long_runs_count_as_copied_only_where_the_letters_round_splits_them(self):
+        # review M1: a data file's runs of 17+ letters are split by shrink's letters round, so a quoted culprit
+        # inside one shrinks to itself and is still the input's; in source code only runs of 65+ are, so `test`
+        # inside `testApplyDiscountRegular` stays no copy
+        data = 'k;v\n1;' + 'q' * 20 + 'ZAP' + 'w' * 20 + '\n'
+        said = "ValueError: unknown code '{}'\n"
+        original = said.format('q' * 20 + 'ZAP' + 'w' * 20)
+        as_data = Source(data, is_source=False)
+        self.assertTrue(whole_alike(strict(original, as_data), strict(said.format('ZAP'), as_data)))
+        self.assertFalse(whole_alike(strict(original, as_data), strict(said.format('PAZ'), as_data)))
+        as_code = Source(data, is_source=True)
+        self.assertFalse(whole_alike(strict(original, as_code), strict(said.format('ZAP'), as_code)))
+        code = 'def testApplyDiscountRegular(self): pass\n'
+        self.assertFalse(whole_alike(strict("ValueError: bad 'testApplyDiscountRegular'\n", code),
+                                     strict("ValueError: bad 'test'\n", code)))
+
+    def test_an_ordinary_line_may_echo_other_input_text(self):
+        # review M2: a program that prints a record of its input (`header row: north`) prints another once the input
+        # shrank; that line is no new failure. A line that looks like an error, or a program's message about its
+        # input (`prog: ...`), must still keep the original's text
+        src = 'north\nsouth\nZAP\neast\n'
+        scope = self.scope('rows.txt', 'rows.whittled.txt')
+        lines = Lines(['header row: north\nValueError: zap row north\n'], Source(src), scope)
+        self.assertEqual(lines.new(['header row: ZAP\nValueError: zap row north\n']), '')
+        self.assertNotEqual(lines.new(['header row: north\nValueError: zap row south\n']), '')
+        prog = Lines(['rows.txt: no route to north\n'], Source(src), scope)
+        self.assertNotEqual(prog.new(['rows.whittled.txt: no route to south\n']), '')
+
+    def test_a_number_the_program_computed_is_no_copy_of_the_input(self):
+        # keeps round 1's B06-class fix under M2's narrower echo check: `got: '2.40'` is computed (the input holds 2
+        # and 40 only apart), so an answer whose test got `'Widget'` (an input word) prints another line
+        src = "is(fmt(2, 40), '2.04', 'rounds half');\nmy $label = 'Widget';\n"
+        scope = self.scope('money.t', 'money.whittled.t')
+        tap = ("not ok 1 - rounds half\n#   Failed test 'rounds half'\n#   at money.t line 1.\n"
+               "#          got: '{}'\n#     expected: '2.04'\n")
+        lines = Lines([tap.format('2.40')], Source(src), scope)
+        self.assertNotEqual(lines.new([tap.format('Widget').replace('money.t', 'money.whittled.t')]), '')
+        self.assertEqual(lines.new([tap.format('2.40').replace('money.t', 'money.whittled.t')]), '')
+        # a number the input holds as it is still reads as its copy
+        self.assertTrue(whole_alike(strict("ValueError: bad amount '2.04'\n", src), strict("ValueError: bad amount '2.04'\n", src)))
+        self.assertIn('<in>', strict("ValueError: bad amount '2.04'\n", src))
+
+    def test_two_punctuation_characters_with_a_blank_between_are_no_copy(self):
+        # second review's lead: copied() counted the blank inside '! !' toward its 3 characters
+        src = 'x = a ! ! b\n'
+        self.assertNotIn('<in>', strict("SyntaxError: unexpected '! !'\n", src))
+        self.assertIn('<in>', strict("SyntaxError: unexpected '! ! b'\n", src))
+
+    def test_a_source_line_the_input_echoes_shrinks_with_it(self):
+        # cause 1: a traceback's indented source line, a compiler's suggestion under its gutter, and the
+        # function gcc names in its `In function` line are the input's text: shrunk, they are no new failure
+        py_src = 'subtotal_amount = 3\ntotal = subtotal_amount + rate\n'
+        py_scope = self.scope('calc.py', 'calc.whittled.py')
+        tb = ('Traceback (most recent call last):\n  File "{}", line {}, in <module>\n    {}\n'
+              "NameError: name 'rate' is not defined\n")
+        py = Lines([tb.format('calc.py', 2, 'total = subtotal_amount + rate')], Source(py_src), py_scope)
+        self.assertEqual(py.new([tb.format('calc.whittled.py', 1, 'total=subtotal+rate')]), '')
+        self.assertNotEqual(py.new([tb.format('calc.whittled.py', 1, 'print(brand_new_text)')]), '')
+        # a number stays whole (the tokens round never cuts one): `202` is no copy of the input's `2025`
+        years = Lines(['    year 2025\n'], Source('year = 2025\n'), py_scope)
+        self.assertEqual(years.new(['    year 2025\n']), '')
+        self.assertNotEqual(years.new(['    year 202\n']), '')
+        rs_src = 'fn main() {\n    let mm = 2;\n    1 + qq;\n}\n'
+        rs_scope = self.scope('calc.rs', 'calc.whittled.rs')
+        rustc = ('error[E0425]: cannot find value `qq` in this scope\n --> {0}:{1}:9\n  |\n{1} | {2}\n  |   ^^\n  |\n'
+                 'help: a local variable with a similar name exists\n  |\n{1} - {2}\n{1} + {3}\n  |\n')
+        rs = Lines([rustc.format('calc.rs', 3, '    1 + qq;', '    1 + mm;')], Source(rs_src), rs_scope)
+        self.assertEqual(rs.new([rustc.format('calc.whittled.rs', 1, 'fn main(){let mm=2;1+qq}',
+                                              'fn main(){let mm=2;1+mm}')]), '')
+        c_src = 'int compute_total_sum(void) {\n    int a = 0);\n}\n'
+        c_scope = self.scope('calc.c', 'calc.whittled.c')
+        gcc = "{}: In function \u2018{}\u2019:\n{}:2:14: error: expected \u2018;\u2019 before \u2018)\u2019 token\n"
+        c = Lines([gcc.format('calc.c', 'compute_total_sum', 'calc.c')], Source(c_src), c_scope)
+        self.assertEqual(c.new([gcc.format('calc.whittled.c', 'compute', 'calc.whittled.c')]), '')
+        self.assertNotEqual(c.new([gcc.format('calc.whittled.c', 'main', 'calc.whittled.c')]), '')
+
 
 class MaskingWordsCliTest(CliTest):
     """End-to-end shrinks confirming no drift on 1-char syntax errors and no bogus second search on unittest."""
@@ -205,6 +315,85 @@ class MaskingWordsCliTest(CliTest):
         answer = read(saved if os.path.isabs(saved) else os.path.join(self.dir, saved))
         self.assertIn(b'test_vip_discount', answer)
         self.assertEqual(answer.count(b'def test'), 1, answer)
+
+    def test_diff_keeps_the_change_whose_error_quotes_the_original_number(self):
+        # review H1 end to end: `gate: on` turns on the check of `p`; `q` is always checked. BAD fails on p's '6';
+        # q's '9' alone fails on '9', which read the same ('N') as '6' and was printed as the verified cause
+        gate = self.write(
+            'gate.py',
+            'import sys\n'
+            "cfg = dict(line.split(':', 1) for line in open(sys.argv[1]).read().split('\\n') if ':' in line)\n"
+            'cfg = {k.strip(): v.strip() for k, v in cfg.items()}\n'
+            "for k in (['p'] if cfg.get('gate') == 'on' else []) + ['q']:\n"
+            "    v = cfg.get(k, '0')\n"
+            "    if v.isdigit() and int(v) % 3 == 0 and v != '0':\n"
+            "        raise ValueError(f'multiple of three {v!r}')\n",
+        )
+        good = self.write('good.txt', 'gate: off\np: 4\nq: 5\n')
+        bad = self.write('bad.txt', 'gate: on\np: 6\nq: 9\n')
+        code, out = whittle('diff', good, bad, '--', PY, gate, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 3 changes cause it', out)
+        self.assertIn('+ gate: on', out)
+        self.assertIn('+ p: 6', out)
+        self.assertNotIn('+ q: 9', out)
+        self.assertIn('verified: GOOD + these fails as the target 3/3', out)
+
+    def test_shrink_does_not_take_a_shorter_name_inside_the_culprits(self):
+        # cause 3 end to end: `row` is allowed and `arrow` is not; an answer failing on `row: on` names another rule
+        rules = self.write(
+            'rules.py',
+            'import sys\nallowed = set()\n'
+            "for line in open(sys.argv[1]).read().split('\\n'):\n"
+            '    line = line.strip()\n'
+            "    if line.startswith('allow:'):\n"
+            "        allowed.update(n.strip() for n in line[6:].split(','))\n"
+            "    elif ':' in line:\n"
+            "        prop, val = (part.strip() for part in line.split(':', 1))\n"
+            '        if not prop:\n'
+            "            sys.exit('ConfigError: a rule with no name')\n"
+            "        if val == 'on' and prop not in allowed:\n"
+            '            sys.exit(f\'ConfigError: blocked rule "{prop}: on"\')\n',
+        )
+        lines = ['allow: row, col', 'row: on', 'col: on'] + [f'size{i}: {i}' for i in range(20)] + ['arrow: on']
+        path = self.write('panel.cfg', '\n'.join(lines) + '\n')
+        code, out = whittle('shrink', path, '--', PY, rules, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'arrow', read(os.path.join(self.dir, 'panel.whittled.cfg')))
+
+    def test_shrink_cuts_a_quoted_culprit_out_of_a_long_data_token(self):
+        # review M1 end to end: the culprit sits inside a 43-letter token of a data file; the letters round splits
+        # it and the answer is the culprit alone
+        tok = self.write(
+            'tok.py',
+            'import re, sys\n'
+            "for tok in re.split(r'[\\s;]+', open(sys.argv[1]).read()):\n"
+            "    if 'ZAP' in tok:\n"
+            "        raise ValueError(f'unknown code {tok!r}')\n",
+        )
+        path = self.write('codes.txt', 'k;v\n7;plain\n8;' + 'q' * 20 + 'ZAP' + 'w' * 20 + '\n9;end\n')
+        code, out = whittle('shrink', path, '--', PY, tok, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'codes.whittled.txt')), b'ZAP')
+
+    def test_shrink_drops_the_record_a_log_line_echoes(self):
+        # review M2 end to end: the program prints its first row; once that row goes, it prints another
+        hdr = self.write(
+            'hdr.py',
+            'import sys\n'
+            "rows = open(sys.argv[1]).read().split('\\n')\n"
+            "print('header row:', rows[0])\n"
+            'for row in rows:\n'
+            "    if 'ZAP' in row:\n"
+            "        raise ValueError('zap row')\n",
+        )
+        path = self.write('rows.txt', 'north\nsouth\nZAP\neast\n')
+        code, out = whittle('shrink', path, '--', PY, hdr, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'rows.whittled.txt')), b'ZAP')
 
 
 if __name__ == '__main__':

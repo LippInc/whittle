@@ -310,7 +310,7 @@ def shrink(args, runner):
             ended = [probe] + [outcome for outcome, _ in more]
         return ended, False
 
-    runner.source = Source(decoded(original))
+    runner.source = Source(decoded(original), is_source)  # what a message may quote, and which runs letters() splits
     runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
     first = [runner.run(path)]  # the original where it is: the target is what the command does
     wrote = watch.first_run()

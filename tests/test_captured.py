@@ -22,7 +22,7 @@ from whittlelib.fingerprint import signature  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAPTURED = os.path.join(ROOT, "tests", "fixtures", "captured")
-# the captures were taken in a scratch folder and its user folder scrubbed (C:/Users/marti -> C:/Users/user),
+# the captures were taken in a scratch folder and its user folder replaced by C:/Users/user,
 # so the scopes below use the scrubbed root, exactly as the paths are printed in the captures
 WIN_ROOT = "C:/Users/user/AppData/Local/Temp/wcapgen/win"  # as captured, scrubbed
 WSL_TMP = "/tmp/wcap"  # as captured in WSL

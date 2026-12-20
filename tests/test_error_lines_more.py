@@ -504,6 +504,40 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertNotIn('ConnectionError', mixed)
         self.assertNotIn('sync.py', mixed)
 
+    def test_a_childs_own_crash_after_a_log_line_is_its_failure(self):
+        # Review 4, HIGH-1: a log line right above a child's traceback is often the child's last progress line or a
+        # log-and-reraise, not a handled exception. When the exception was raised in a file the launcher's command
+        # names, it is the child's own failure: two different child crashes must read as two (D-40, D-41, D-41b, D-56),
+        # while a retry the parent logged (S-13) stays noise.
+        def cpe(cmd="['python', 'child.py']"):
+            return ('Traceback (most recent call last):\n'
+                    '  File "/app/runner.py", line 8, in <module>\n'
+                    '    subprocess.run(cmd, check=True)\n'
+                    '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+                    '    raise CalledProcessError(retcode, process.args,\n'
+                    f"subprocess.CalledProcessError: Command '{cmd}' returned non-zero exit status 1.\n")
+
+        def child(exc, fn, line, head):
+            return (head + 'Traceback (most recent call last):\n'
+                    '  File "/app/child.py", line 30, in <module>\n    main()\n'
+                    f'  File "/app/child.py", line {line}, in {fn}\n    raise X\n' + exc + '\n')
+
+        for head in ('INFO:root:loading rates from rates.csv\n',  # D-40: the last progress line, then uncaught
+                     'ERROR:etl.load:batch 7 failed\n',  # D-41: log.error, then re-raise
+                     '2026-12-20 10:00:01,123 ERROR etl.load batch 7 failed\n',  # D-41b
+                     ''):  # D-40b: no log line (control)
+            a = signature(child('ValueError: invalid rate', 'parse', 4, head) + cpe())
+            b = signature(child("KeyError: 'EUR'", 'lookup', 9, head) + cpe())
+            self.assertNotEqual(a, b, head)
+            self.assertIn('ValueError', str(a), head)
+
+        def node_child(exc, fn):
+            return ('[10:00:01] ERROR sync failed\n' f'{exc}\n    at {fn} (/app/child.js:9:11)\n'
+                    '    at main (/app/child.js:20:3)\n')
+        a = signature(node_child('TypeError: unsupported currency: ZZZ', 'checkCurrency') + cpe("['node', 'child.js']"))
+        b = signature(node_child('RangeError: amount out of range', 'checkAmount') + cpe("['node', 'child.js']"))
+        self.assertNotEqual(a, b)  # D-56
+
     def test_logged_exception_above_a_silent_child_is_not_the_failure(self):
         # The launcher's own statement is the failure whatever the run logged before it (review 3, HIGH-1):
         # a retry logged in only some runs, another exception type, or another retry count is noise, and

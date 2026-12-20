@@ -302,9 +302,9 @@ $ python3 tests/real/hostile_survey.py
 - Links: files copied; folder/junction links skipped; git links and submodules skipped.
 - First and last 64 KB per stream plus error lines between. Empty folders skipped; scripts run by interpreter (`sh run.sh`).
 - On Windows same-size rewrites keeping old mtime go unseen. Inputs needing neighbours, or commands writing their folder, may run one at a time; git revisions read the current repo root.
-- Only the top of the start and input folders is watched. An edit you make to a file while runs keep rewriting it the same way may be put back. A command whose leftovers decide its next run is judged as its runs leave the folder. A hard kill (`taskkill /F`, `SIGKILL`) leaves the backup for the next start.
+- Only the top of the start and input folders is watched. An edit you make to a file while runs keep rewriting it the same way may be put back. A command whose leftovers decide its next run is judged as its runs leave the folder. A hard kill (`taskkill /F`, `SIGKILL`) leaves the backup and the work folder for the next start, which puts back the one and removes the other.
 - Each indent level is a round; unshrinkable inputs cost about four runs per token (`--max-runs` caps it; `shrink` needs 2x `--runs`, `diff` 5x; `-j` affects partial stops; second search can double runs).
-- macOS lacks subreaper (detached daemons outlive runs); `SIGKILL` leaves a work folder.
+- macOS lacks subreaper (detached daemons outlive runs).
 - `KEY=VALUE` breaks multiline values (use `env -0`). `{}` substitutes inside words too. The line check is one-way.
 
 ## How AI tools were used

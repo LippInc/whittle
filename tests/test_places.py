@@ -538,6 +538,10 @@ COLLECTS = ('import os, sys\np = sys.argv[1]\n'
             'text = open(p, "rb").read()\n'
             'print("collected rows", "".join(chr(97 + i) for i in range(text.count(b"# row"))))\n'
             'if b"BUG" in text:\n    raise ValueError("the total is over the limit")\n')
+# the same that also cuts its summary line at 60 columns, as CUTS does
+COLLECTS_AND_CUTS = COLLECTS.replace(
+    '    raise', '    print(("summary " + os.path.basename(p) + " one failed, two passed, '
+    'in a while, more text")[:60])\n    raise')
 # a stand-in for jest: runs only files named *.test.js or *.spec.js (others: "No tests found")
 JEST = ('import re, sys\np = sys.argv[1]\n'
         'if not re.search(r"\\.(test|spec)\\.js$", p):\n'
@@ -591,6 +595,16 @@ class ToolNamesTest(CliTest):
         self.assertIn('saved to test_orders_whittled.py', out)
         self.assertNotIn('NOT verified', out)
         self.assertEqual(code, 0, out)
+
+    def test_an_answer_checked_twice_under_new_names_leaves_none_of_them_behind(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', COLLECTS_AND_CUTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(6)) + '# BUG\n')
+        code, out = self.run_here('shrink', 'test_orders.py', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to test_ordewd.py', out)
+        self.assertEqual(sorted(os.listdir(self.dir)),
+                         ['conftest.py', 'runner.py', 'test_orders.py', 'test_ordewd.py'], out)
 
     def test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for(self):
         self.write('jest.py', JEST)

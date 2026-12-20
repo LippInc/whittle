@@ -613,12 +613,14 @@ class AnswerFile:
         path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
         if not new or (path.exists() and not path.is_file()):
             return False
-        replaced = ' (replacing the file that was there)' if path.exists() else ''
+        again = path == self.path  # a later check of an answer saved under this name already
+        replaced = self.replaced if again else \
+            ' (replacing the file that was there)' if path.exists() else ''
         try:
             write_file(path, data)
         except OSError:
             return False
-        if not self.replaced:
+        if not self.replaced and not again:
             with contextlib.suppress(OSError):
                 self.path.unlink()
         self.path, self.replaced, self.alias = path, replaced, (new, stem)

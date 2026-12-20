@@ -389,7 +389,8 @@ MUTANTS = [
     ('a tool cache forces one run at a time', "                       if os.path.basename(path) not in caches)", "                       if True)", 'test_a_tools_own_cache_folders_leave_the_runs_side_by_side'),
     ('pytest --lf reading its cache ignored', "    if any(word in PYTEST_CACHE_READERS for word in cmd):", "    if False:", 'test_pytests_cache_still_counts_when_the_command_reads_it'),
     ("a line cut elsewhere by a longer name kept", "                target.lines is None\n", "                True\n", 'test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input'),
-    ("a new line every name prints keeps the dotted name", "and all_in_full([probe]):", "and fits([probe]):", 'test_an_answer_printing_a_new_line_under_any_name_gets_a_name_the_tool_imports'),
+    ("an answer name a later check moves from left behind", "        again = path == self.path  #", "        again = False  #", 'test_an_answer_checked_twice_under_new_names_leaves_none_of_them_behind'),
+    ("a new line every name prints keeps the dotted name","and all_in_full([probe]):", "and fits([probe]):", 'test_an_answer_printing_a_new_line_under_any_name_gets_a_name_the_tool_imports'),
     ('a jest answer loses its .test ending', "        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'", "        new = f'{stem}_whittled'", 'test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for'),
     # alike fix 2026-12-20 (strict-c/alike-fix-brief.md): the input's folder never makes a copy's run fail otherwise
     ("the input's folder kept in a test id (alike)", "        return match[2] if self.leads_to_input(match[1], match[2]) else match[0]", "        return match[0]", 'test_a_test_id_that_names_the_input_reads_as_the_inputs_name'),

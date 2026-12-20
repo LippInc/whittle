@@ -11,7 +11,7 @@ from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
-                     told)
+                     test_end, told, tool_caches)
 from .runner import decoded
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
@@ -51,7 +51,8 @@ CLAUSE_SPLIT = re.compile(
     rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|'
     rb'[ \t]*(?:&&|\|\||[+*,-])[ \t]*[^;{}\r\n+*,&|]*'
 )
-TEST_FILE = re.compile(r'test_.*\.py|.*_test\.py', re.I)  # what pytest and unittest collect
+# what pytest and unittest collect, `go test` runs, jest and vitest find
+TEST_FILE = re.compile(r'test_.*\.py|.*_test\.(?:py|go)|.*\.(?:test|spec)\.[cm]?[jt]sx?', re.I)
 
 
 def strip_dangling_outside_strings(data):
@@ -271,24 +272,27 @@ def shrink(args, runner):
         if not saved.save(data) or (place.taken and not placeholder):
             # with no `{}` the program reads FILE by its name: the answer is checked there
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
+        def fits(outcomes):  # every run fails as the target, printing no line the original never did
+            return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes) \
+                and (target.lines is None
+                     or not target.lines.new([outcome.text or '' for outcome in outcomes]))
         ended = saved.run(runner, here, data)
         # each run past the check's own must fit under --max-runs too
-        if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
-                or not has_room(runner, 1):
+        if fits(ended) or not has_room(runner, 1):
             return ended, True
         probe = attempt(data).outcome
-        if not saved.kept_name and same_in_full(target, probe):  # only the `.whittled.` file name broke the tool
+        if not saved.kept_name and fits([probe]):  # only the `.whittled.` file name broke the tool
             if not has_room(runner, args.runs):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
-            # then one as long as the original's (a runner cuts long report lines to fit)
-            # (or any test file whose runner reads only `*_test.EXT`, as `go test` does)
-            test_stem = os.path.splitext(name)[0].endswith('_test')
+            # then one as long as the original's (a runner cuts long report lines to fit: a
+            # longer name may cut a line elsewhere, a new line); also for any test file whose
+            # runner reads only names with its ending (`go test`: *_test.go, jest: *.test.js)
+            test_stem = test_end(os.path.splitext(name)[0])
             for as_long in (False, True):
                 if (beside or test_stem) and saved.move_to_sibling_name(data, as_long):
                     ended = saved.run(runner, here, data)
-                    if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
-                            or not has_room(runner, args.runs):
+                    if fits(ended) or not has_room(runner, args.runs):
                         break
             else:
                 if saved.move_to_original_name(data):
@@ -308,7 +312,7 @@ def shrink(args, runner):
     runner.source = Source(decoded(original))
     runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
     first = [runner.run(path)]  # the original where it is: the target is what the command does
-    wrote = watch.first_run()
+    wrote = watch.first_run(tool_caches(runner.cmd))
     if wrote:
         runner.fewer_jobs(1)
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
@@ -569,15 +573,17 @@ class AnswerFile:
         return ended
 
     def move_to_sibling_name(self, data, as_long=False):
-        """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`
-        for `x_test.py`), when candidates ran beside the original under such names: a test runner
-        imports `test_x.whittled.py` as a package `test_x`, and in a folder of its own the answer
+        """Save the answer as STEM_whittled.EXT beside the original instead, before a test-name
+        ending (`x_whittled_test.py` for `x_test.py`, `calc_whittled.test.js` for
+        `calc.test.js`), when candidates ran beside the original under such names or the name is
+        a test file's: a test runner imports `test_x.whittled.py` as a package `test_x`, finds
+        only names with its ending (jest's *.test.js), and in a folder of its own the answer
         loses the conftest.py beside the original. One name per input: a file of that name (an
         earlier whittle's answer) is replaced, as FILE.whittled.EXT is. The answer file whittle
         moves from goes unless it was there before whittle. False when it cannot be written."""
         stem, ext = os.path.splitext(self.name)
-        new = f'{stem[:-5]}_whittled_test' if stem.endswith('_test') and stem != '_test' \
-            else f'{stem}_whittled'
+        end = test_end(stem)
+        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'
         new = same_length(stem, 'wd') if as_long else new
         path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
         if not new or (path.exists() and not path.is_file()):

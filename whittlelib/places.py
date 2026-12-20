@@ -185,12 +185,33 @@ class Session:
             os.rmdir(SESSIONS)  # when it was the last: nothing of whittle's stays in temp
 
 
+TEST_ENDS = ('_test', '.test', '.spec', '_spec', 'Test')  # what test runners look for in a name
+# folders a tool keeps for itself; what a run finds there was written for the same files, so it
+# cannot make one run end otherwise than another (Python checks bytecode against its source's
+# time and size). Not pytest's cache when the command asks pytest to read it (`--lf`, `--ff`, ...)
+TOOL_CACHES = ('__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache')
+PYTEST_CACHE_READERS = ('--lf', '--last-failed', '--ff', '--failed-first', '--nf', '--new-first',
+                        '--sw', '--stepwise', '--sw-skip', '--stepwise-skip')
+
+
+def tool_caches(cmd):
+    """The cache folders whose changes do not make the command a writer of its folder."""
+    if any(word in PYTEST_CACHE_READERS for word in cmd):
+        return tuple(name for name in TOOL_CACHES if name != '.pytest_cache')
+    return TOOL_CACHES
+
+
+def test_end(stem):
+    """The test-name ending of `stem` (`_test`, `.test`, `.spec`, ...), or ''."""
+    return next((end for end in TEST_ENDS if stem.endswith(end) and len(stem) > len(end)), '')
+
+
 def same_length(stem, tag):
     """`stem` with the last letters before a `_test`, `.test` or `.spec` ending made `tag`, a
     `test_` start kept: as long as `stem` (`test_invoice`, 'w1': `test_invoiw1`); None if too
     short."""
     head = 'test_' if stem.startswith('test_') else ''
-    tail = next((end for end in ('_test', '.test', '.spec', '_spec', 'Test')
+    tail = next((end for end in TEST_ENDS
                  if stem.endswith(end) and len(stem) > len(head) + len(end)), '')
     core = stem[len(head):len(stem) - len(tail)]
     if len(core) <= len(tag):
@@ -224,14 +245,13 @@ class Siblings:
         """Worker n's stem: as long as the original's (a test runner cuts its report lines to the
         terminal's width, so a longer name cut a message elsewhere), its last letters before a
         `_test`, `.test` or `.spec` ending made `w{n}`; a `test_` start stays. A stem too short for
-        that gets `_whittle{n}` (before a `_test` ending)."""
+        that gets `_whittle{n}` (before a test-name ending: `calc_whittle1.test`)."""
         stem = self.stem
         same = same_length(stem, f'w{n}')
         if same:
             return same
-        if stem.endswith('_test') and stem != '_test':
-            return f'{stem[:-5]}_whittle{n}_test'
-        return f'{stem}_whittle{n}'
+        end = test_end(stem)
+        return f'{stem[:len(stem) - len(end)]}_whittle{n}{end}'
 
     def mine(self):
         """This thread's sibling: (its path, its stem), made the first time."""
@@ -847,9 +867,12 @@ class Watch:
                    if files.get(path) != stamp and not self.skip(path)]
         return added + changed
 
-    def first_run(self):
-        """After the first run of the original: what it added or changed, as paths for a message."""
-        wrote = sorted(shown(path) for path in self.changes())
+    def first_run(self, caches=TOOL_CACHES):
+        """After the first run of the original: what it added or changed, as paths for a message,
+        but a tool's own cache folders (`caches`, see TOOL_CACHES): those alone leave the runs side
+        by side."""
+        wrote = sorted(shown(path) for path in self.changes()
+                       if os.path.basename(path) not in caches)
         self.writes = bool(wrote)
         return wrote
 

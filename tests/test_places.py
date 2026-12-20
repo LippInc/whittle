@@ -499,5 +499,73 @@ class InPlaceOptInTest(CliTest):
         self.assertEqual(snapshot(self.dir), before)
 
 
+# a stand-in for pytest: keeps its cache folder (and bytecode) beside the start folder as pytest does,
+# then fails on BUG
+CACHING = ('import os, sys\nfor folder in (".pytest_cache", "__pycache__"):\n'
+           '    os.makedirs(os.path.join(folder, "v"), exist_ok=True)\n'
+           '    open(os.path.join(folder, "v", "lastfailed"), "w").write("{}")\n'
+           'if b"BUG" in open(sys.argv[-1], "rb").read():\n    raise ValueError("bug")\n')
+# a stand-in for a test runner that needs the conftest.py beside the test file, fails with one
+# error, and cuts its summary line at 60 columns, as pytest cuts its "short test summary" to the
+# terminal's width: a longer file name cuts that line elsewhere, the error stays the same
+CUTS = ('import os, sys\np = sys.argv[1]\n'
+        'if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(p)), "conftest.py")):\n'
+        '    print("ERROR: fixture limit not found"); sys.exit(4)\n'
+        'if b"BUG" in open(p, "rb").read():\n'
+        '    print(("summary " + os.path.basename(p) + " one failed, two passed, in a while, '
+        'more text")[:60])\n'
+        '    raise ValueError("the total is over the limit")\n')
+# a stand-in for jest: runs only files named *.test.js or *.spec.js (others: "No tests found")
+JEST = ('import re, sys\np = sys.argv[1]\n'
+        'if not re.search(r"\\.(test|spec)\\.js$", p):\n'
+        '    print("No tests found, exiting with code 1"); sys.exit(1)\n'
+        'if b"BUG" in open(p, "rb").read():\n    print("expect(received).toBe(expected)"); sys.exit(1)\n')
+
+
+class ToolNamesTest(CliTest):
+    """What test tools keep or look for: their cache folders, the width they cut lines to, the
+    names they run."""
+
+    def setUp(self):
+        super().setUp()
+        isolated(self)
+
+    run_here = PlacesTest.run_here
+
+    def test_a_tools_own_cache_folders_leave_the_runs_side_by_side(self):
+        self.write('runner.py', CACHING)
+        self.write('in.txt', ''.join(f'line {i}\n' for i in range(20)) + 'BUG\n')
+        code, out = self.run_here('shrink', 'in.txt', '-j', '4', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('one at a time', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_pytests_cache_still_counts_when_the_command_reads_it(self):
+        self.write('runner.py', CACHING)
+        self.write('in.txt', ''.join(f'line {i}\n' for i in range(6)) + 'BUG\n')
+        code, out = self.run_here('shrink', 'in.txt', '-j', '4', '--', PY, 'runner.py', '--lf',
+                                  '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('the command writes into the folder it runs in (.pytest_cache)', out)
+
+    def test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', CUTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(12)) + '# BUG\n')
+        code, out = self.run_here('shrink', 'test_orders.py', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to test_ordewd.py', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for(self):
+        self.write('jest.py', JEST)
+        self.write('calc.test.js', ''.join(f'// line {i}\n' for i in range(12)) + '// BUG\n')
+        code, out = self.run_here('shrink', 'calc.test.js', '--', PY, 'jest.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to calc_whittled.test.js', out)
+        self.assertRegex(out, r'\nverified[^\n]*: fails as the target in 3/3 runs')
+        self.assertIn(b'BUG', read(os.path.join(self.dir, 'calc_whittled.test.js')))
+
+
 if __name__ == '__main__':
     unittest.main()

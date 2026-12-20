@@ -8,7 +8,7 @@ from .masking import Source
 from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
-from .places import Original, Watch, in_the_way, names_work_folder, shown, told
+from .places import Original, Watch, in_the_way, names_work_folder, shown, told, tool_caches
 from .runner import Ran, decoded
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
@@ -337,7 +337,7 @@ class InPlace:
 
     def first(self):
         self.firsts.append(self.runner.run(self.bad_path))
-        wrote = self.watch.first_run()
+        wrote = self.watch.first_run(tool_caches(self.runner.cmd))
         if wrote:
             self.runner.fewer_jobs(1)
             print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'

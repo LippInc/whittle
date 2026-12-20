@@ -368,6 +368,11 @@ MUTANTS = [
     ('a changed input left without its original', "        if held == self.whole:\n            return ''", "        if True:\n            return ''", 'test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept'),
     ("what the runs leave noted as someone's edit", "                [digest(self.left)] if self.left is not None else [])", "                [])", 'test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start'),
     ("diff's BAD not given its bytes again", "        self.guard(self.place)\n", "        pass\n", 'test_a_diff_whose_command_deletes_what_it_reads_leaves_good_and_bad_as_they_were'),
+    # test tools: their own cache folders, the width they cut lines to, the names they run
+    ('a tool cache forces one run at a time', "                       if os.path.basename(path) not in caches)", "                       if True)", 'test_a_tools_own_cache_folders_leave_the_runs_side_by_side'),
+    ('pytest --lf reading its cache ignored', "    if any(word in PYTEST_CACHE_READERS for word in cmd):", "    if False:", 'test_pytests_cache_still_counts_when_the_command_reads_it'),
+    ("a line cut elsewhere by a longer name kept", "                and (target.lines is None\n", "                and (True\n", 'test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input'),
+    ('a jest answer loses its .test ending', "        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'", "        new = f'{stem}_whittled'", 'test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

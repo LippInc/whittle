@@ -344,6 +344,13 @@ MUTANTS = [
     ("the linker's first error not the target (7)", "        link = LINK_ERROR.search(line) or MSVC_LINK.match(line)\n        if link:", "        link = None\n        if link:", 'test_a_linkers_first_error_is_the_target_not_the_drivers_last_line'),
     ("a driver's line alone a strong target (7)", "kind = 'summary' if drivers_only else 'line' if (telling or located)", "kind = 'line' if (telling or located)", 'test_a_drivers_line_alone_is_a_weak_target'),
     ("gcc's where-line over a warning compared (7)", "            if GCC_CONTEXT.match(line) and heads_a_warning(raw_lines, idx):", "            if False:", 'test_gccs_where_line_over_a_warning_is_no_new_line_but_over_an_error_it_is'),
+    # fix/timeout-load 2026-12-20 (a busy machine turned search runs into 'timeout'): one per rule of Runner.again
+    ('a search run past the timeout counts at once', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    ('a slower machine not rerun in diff', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_diff_on_a_slower_machine_finds_the_one_change'),
+    ('a hang runs again with a longer timeout', "slow = float('inf') if isinstance(ran, Late) else ran.seconds / max(slowest, 0.001)", "slow = float('inf')", 'test_a_candidate_that_hangs_stays_cheap'),
+    ('--timeout times the original again', "        runner.timeout = 3 * slowest + 1  # the original again (Runner.again)\n        runner.timed = (slowest, runner.timeout)", "        runner.timeout = 3 * slowest + 1  # the original again (Runner.again)\n    runner.timed = (slowest, runner.timeout)", 'test_a_timeout_given_changes_nothing'),
+    ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
+    ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

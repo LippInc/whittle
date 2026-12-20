@@ -58,7 +58,7 @@ def whittle(variant, argv, cwd=ROOT, python=sys.executable):
 
 def row(target, variant, result):
     summary, ended, seconds = result
-    print(f'{target:<9} {variant:<14} {summary:<26} {seconds:6.1f} s   {textwrap.shorten(ended, 48, placeholder='...')}', flush=True)
+    print(f'{target:<9} {variant:<14} {summary:<26} {seconds:6.1f} s   {textwrap.shorten(ended, 48, placeholder="...")}', flush=True)
 
 
 def main(argv):

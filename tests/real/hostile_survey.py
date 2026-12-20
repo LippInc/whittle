@@ -124,14 +124,17 @@ def win_peak_rss_mb(proc):
     return None
 
 
-def wait_proc_with_rusage(proc, timeout, send_sigint_after=None):
-    """Wait for proc up to timeout seconds; optionally send SIGINT after N seconds (POSIX).
+def wait_proc_with_rusage(proc, timeout, send_sigint_after=None, ready=None):
+    """Wait for proc up to timeout seconds; optionally send SIGINT N seconds after `ready()` first returns true (from
+    the start when there is no `ready`) (POSIX). A clock from the start alone failed on a slower macOS runner: at 1 s
+    whittle was still timing the original, so Ctrl-C found nothing shrunk yet.
     Returns (returncode_or_None_on_timeout, elapsed_s, peak_rss_mb_or_None).
     """
     start = time.monotonic()
     deadline = start + timeout
     sigint_sent = False
     peak_mb = None
+    ready_at = None if ready is not None else start
 
     if IS_WIN:
         try:
@@ -146,7 +149,10 @@ def wait_proc_with_rusage(proc, timeout, send_sigint_after=None):
     # POSIX: poll with os.wait4 so we can send SIGINT accurately and read ru_maxrss
     while True:
         now = time.monotonic()
-        if send_sigint_after is not None and not sigint_sent and (now - start) >= send_sigint_after:
+        if ready_at is None and send_sigint_after is not None and ready():
+            ready_at = now
+        if send_sigint_after is not None and not sigint_sent and ready_at is not None and \
+                (now - ready_at) >= send_sigint_after:
             sigint_sent = True
             with contextlib.suppress(OSError):
                 os.kill(proc.pid, signal.SIGINT)
@@ -684,8 +690,15 @@ def build_cases():
     def s_opt_max_runs_1(d):
         write_file(d, 'in.txt', _lines_with_boom(50, 27))
         return ['shrink', 'in.txt', '--max-runs', '1', '--', PY, fixture('contains.py'), '{}', 'BOOM']
+    # one run cannot even time the original and check an answer: refused up front, saying how many it needs
     cases.append(make_case('opt_max_runs_1', 'options', s_opt_max_runs_1,
-                           expect(contains='stopped early')))
+                           expect(code=2, contains=['--max-runs counts every run', 'give at least 6'])))
+
+    def s_opt_max_runs_6(d):
+        write_file(d, 'in.txt', _lines_with_boom(50, 27))
+        return ['shrink', 'in.txt', '--max-runs', '6', '--', PY, fixture('contains.py'), '{}', 'BOOM']
+    cases.append(make_case('opt_max_runs_6', 'options', s_opt_max_runs_6,
+                           expect(code=0, contains='stopped early', file_contains=('in.whittled.txt', b'BOOM'))))
 
     def s_opt_match_bad_regex(d):
         write_file(d, 'in.txt', _lines_with_boom(10, 4))
@@ -941,6 +954,8 @@ def build_cases():
     def check_sigint(rc, out, folder):
         whittled = os.path.join(folder, 'long.whittled.txt')
         orig = os.path.join(folder, 'long.txt')
+        if rc != 130:  # a run that ended before the Ctrl-C tests nothing about Ctrl-C
+            return f'exit {rc}, not 130: the Ctrl-C did not land during the search'
         if not os.path.exists(whittled):
             return 'no .whittled file saved after SIGINT'
         data = read_bytes(whittled)
@@ -950,7 +965,8 @@ def build_cases():
             return f'.whittled file did not shrink before SIGINT ({len(data)}B vs {os.path.getsize(orig)}B)'
         return None
     cases.append(make_case('interrupt_sigint_shrink', 'interrupt', s_interrupt_sigint_shrink,
-                           expect(custom=check_sigint), posix_only=True, sigint_after=1.0))
+                           expect(custom=check_sigint), posix_only=True, sigint_after=1.0,
+                           extra_env={'PYTHONUNBUFFERED': '1'}))  # its target line shows as it is printed
 
     return cases
 
@@ -984,7 +1000,9 @@ def run_case(case, timeout):
         with open(out_path, 'wb') as out_f:
             proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                     stdout=out_f, stderr=subprocess.STDOUT, **kw)
-            code, elapsed, peak_mb = wait_proc_with_rusage(proc, timeout, send_sigint_after=case['sigint_after'])
+            code, elapsed, peak_mb = wait_proc_with_rusage(  # Ctrl-C a while after the search began
+                proc, timeout, send_sigint_after=case['sigint_after'],
+                ready=lambda: b'target:' in read_bytes(out_path))
         raw = read_bytes(out_path) if os.path.exists(out_path) else b''
         output = raw.decode('utf-8', 'replace').replace('\r\n', '\n')
 

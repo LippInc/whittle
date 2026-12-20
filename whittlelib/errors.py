@@ -162,7 +162,6 @@ DRIVER_TRAILER = re.compile(
     re.I,
 )
 PAYLOAD_TRAILER = re.compile(r'^\s*(?:npm (?:ERR!|error)|(?:error:?\s+)?Command failed)', re.I)
-NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
 NODE_THROW_LOC = re.compile(r'^\s*(?:node:[^\s:]+|[^\s:]+\.[cm]?js):\d+\s*$')
 # a runtime's stack header printed directly under its error message (GHC CallStack, Lua, Julia, generic Backtrace)
 STACK_HEADER = re.compile(

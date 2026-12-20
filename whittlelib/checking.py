@@ -241,7 +241,11 @@ class Checked:
     stopped the search; `confirmed`, how many of them failed as the target in full; `other`, the
     first that failed as the target by its signature only, when every run did (else None); `new`,
     when every run failed as the target in full, what one printed that the original never did
-    (Lines.new), else ''."""
+    (Lines.new), else ''.
+
+    shrink alone sets the rest, after its search: `disk_checked`, `ignored_input`, `disk_flaky` and `disk_error`,
+    what its check of the answer on disk found (reads_original); `left`, what earlier runs left in the folder beside
+    an empty answer, '' when nothing."""
 
     def __init__(self, answer, searched, ended, target, runner, budget_exhausted=None,
                  internal_limit=None):
@@ -254,6 +258,7 @@ class Checked:
         self.disk_checked = False
         self.disk_error = None
         self.disk_flaky = None
+        self.left = ''
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
@@ -303,7 +308,7 @@ def search_again(runner, attempt, original, target, ended, what):
         print(f'{what} {verb} as the target by its fingerprint, but with another whole error:\n'
               f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         return other
-    other = fails_otherwise(target, ended)
+    other = fails_otherwise(target, ended)  # steady() may have dropped target.full or set unordered: ask again
     if other is not None:
         print(f'{what} {verb} as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
               'so whittle searches again from the start, comparing fingerprints exactly')

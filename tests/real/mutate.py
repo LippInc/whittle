@@ -262,7 +262,7 @@ MUTANTS = [
     ('bad bytes read as U+FFFD', "'backslashreplace')  # `caf\\xe8` were one failure", "'replace')  # `caf\\xe8` were one failure", 'test_output_that_is_not_utf8_keeps_its_bytes_apart'),
     ('skipped links not said', '    for side, paths in skipped.items():\n        if paths:', '    for side, paths in skipped.items():\n        if False:', 'test_links_and_pipes_a_tree_holds_are_said_to_be_skipped'),
     ('env -0 CR LF made LF', "    if text.endswith('\\0'):  # a value is kept as it is", "    text = text.replace('\\r\\n', '\\n')\n    if text.endswith('\\0'):  # a value is kept as it is", 'test_a_value_of_an_env_0_dump_keeps_its_cr_lf'),
-    ('check runs on top of max-runs', "        caps.append(args.max_runs - reserved)", '        caps.append(args.max_runs)', 'test_max_runs_counts_every_run_the_check_too'),
+    ('check runs on top of max-runs', "        caps.append(user)", '        caps.append(runner.args.max_runs)', 'test_max_runs_counts_every_run_the_check_too'),
     ('a cap below the first runs taken', '    if 0 < args.max_runs < least:', '    if False:', 'test_max_runs_counts_every_run_the_check_too'),
     ('start /b child outlives its run', '    if job is not None:\n        JOBS.end(job)', '    if job is not None:\n        pass', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'nt'),
     ('a run killed before its job outlives whittle', '            JOBS.home()  # Windows', '            pass  # Windows', 'test_a_run_killed_with_whittle_before_it_has_a_job_ends_too', 'nt'),  # 2026-12-20 fix/homejob

@@ -36,7 +36,8 @@ from whittlelib.traces import MESSAGE_TAIL  # noqa: E402
 from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
 from whittlelib.runner import decoded, head_and_tail, HINT, HINT_AFTER, Runner, Stop  # noqa: E402
-from whittlelib.search import ddmin, pieces, reduce  # noqa: E402
+from whittlelib.search import ddmin, reduce  # noqa: E402
+from whittlelib.text import plural  # noqa: E402
 from whittlelib.shrink import letters  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
 
@@ -2175,7 +2176,7 @@ class ProgressTest(unittest.TestCase):
     def test_one_piece_and_one_run_are_singular(self):
         runner, err = self.runner(live=True), io.StringIO()
         with contextlib.redirect_stderr(err):
-            runner.progress.show(f'round 1 of 1: {pieces(1)} left')
+            runner.progress.show(f"round 1 of 1: {plural(1, 'piece')} left")
             runner.processes.append(None)
             runner.progress.drawn_at -= 2
             runner.progress.show()
@@ -2183,7 +2184,8 @@ class ProgressTest(unittest.TestCase):
         runner.processes.clear()
         self.assertEqual(err.getvalue().split('\r')[1:3], ['  round 1 of 1: 1 piece left, 0 runs so far',
                                                           '  round 1 of 1: 1 piece left, 1 run so far '])  # padded over the longer line
-        self.assertEqual([pieces(0), pieces(2), pieces(1234)], ['0 pieces', '2 pieces', '1,234 pieces'])
+        self.assertEqual([plural(0, 'piece'), plural(2, 'piece'), plural(1234, 'piece')],
+                         ['0 pieces', '2 pieces', '1,234 pieces'])
 
     def test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case(self):
         # a slow test runner (Jest, about a second a run) can keep a search going for minutes; after a minute the

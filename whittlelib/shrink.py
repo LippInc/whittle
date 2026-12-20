@@ -677,7 +677,7 @@ def verdict(checked, runner, saved):
                 f"{name} from disk instead (emptying {name} changed the failure to: "
                 f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "
                 'name, or use `whittle diff GOOD BAD -- ...` on two folders')
-    if getattr(checked, 'left', ''):
+    if checked.left:
         return (f'NOT verified: an empty input fails the same way, but only beside what earlier '
                 f'runs left in the folder ({checked.left}); remove that and run whittle again to '
                 'tell whether the failure depends on the input')

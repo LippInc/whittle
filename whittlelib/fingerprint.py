@@ -965,8 +965,7 @@ def remains_of(part, whole, split_long=True, literal_word=None):
     '1,2,3'; see is_list_remains), so '15' of '-15', '50' of '1,50', '5' of '0.5' and '1.3' of '1.2.3' are other
     values. A value with no word left may go: ',' of '1,50' (and '.' of '1.5', which no rule of this shape can tell
     from it)."""
-    rest = iter(whole)
-    if not all(char in rest for char in part):
+    if not in_order(part, whole):
         return False
     if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):
         return False  # a literal value with a word: '15' of '-15', '50' of '1,50', '1.3' of '1.2.3' are other values

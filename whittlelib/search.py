@@ -15,6 +15,9 @@ PROBES = {'shrink': 1}
 # the fewest --max-runs accepts, times --runs: the first runs and the check. diff: BAD's and GOOD's first runs, then
 # CHECKS; shrink: the original's first runs and one check of the answer
 FEWEST = {'shrink': 2, 'diff': 5}
+# after 1-minimal settles, try removing pairs when at most this many units remain (C(10, 2) = 45 pairs at most;
+# measured on prices.json: 7 lines -> +18 runs (+8.5 %), while 16-17 tokens stay above the cap)
+PAIR_LIMIT = 10
 
 
 def pieces(count):
@@ -40,7 +43,42 @@ def has_room(runner, runs):
     return not runner.args.max_runs or runner.run_count + runs <= runner.args.max_runs
 
 
-def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2):
+def _key(candidate):
+    """A candidate's 16-byte digest. Keeping and re-hashing the tuples themselves cost memory and time that grew
+    with the square and the cube of the input (4,000 units no run could shrink: 261 MB, 235 s of search alone)."""
+    return hashlib.blake2b(array.array('q', candidate).tobytes(), digest_size=16).digest()
+
+
+def _first_failing(candidates, fails, runner, cache):
+    """The first `(tag, candidate)` in order that fails, running only as many as it takes to
+    know which: the next -j untested ones at a time."""
+    candidates = iter(candidates)
+    ahead = collections.deque()  # (key, tag, candidate) read but not yet known to pass
+    while True:
+        while len({k for k, _, _ in ahead if k not in cache}) < runner.args.jobs:
+            item = next(candidates, None)
+            if item is None:
+                break
+            tag, candidate = item
+            ahead.append((_key(candidate), tag, candidate))
+        while ahead and ahead[0][0] in cache:
+            k, tag, candidate = ahead.popleft()
+            if cache[k]:
+                return tag, candidate
+        if not ahead:
+            return None, None
+        cap = search_cap(runner)
+        if cap is not None and runner.run_count >= cap:
+            raise Stop
+        room = runner.args.jobs if cap is None else cap - runner.run_count
+        batch = {}
+        for k, _, candidate in ahead:
+            if k not in cache and len(batch) < min(room, runner.args.jobs):
+                batch[k] = candidate
+        cache.update(zip(batch, runner.map(fails, batch.values())))
+
+
+def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2, cache=None):
     """Delta debugging: return a 1-minimal subset of `units` (which must fail as a whole) that still fails.
 
     ddmin splits the units into n chunks and tests each chunk, then each complement. The first candidate that still
@@ -61,41 +99,8 @@ def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2
     Together with shrink's comment and whitespace passes, they took a 33-line Java file (about 1 s a run) from no
     answer in 6 minutes to one in 1,056 runs (2026-12-19).
     """
-    cache = {}  # key(candidate) -> does it fail?
-
-    def key(candidate):
-        """A candidate's 16-byte digest. Keeping and re-hashing the tuples themselves cost memory and time that grew
-        with the square and the cube of the input (4,000 units no run could shrink: 261 MB, 235 s of search alone)."""
-        return hashlib.blake2b(array.array('q', candidate).tobytes(), digest_size=16).digest()
-
-    def first_failing(candidates):
-        """The first `(tag, candidate)` in order that fails, running only as many as it takes to
-        know which: the next -j untested ones at a time."""
-        candidates = iter(candidates)
-        ahead = collections.deque()  # (key, tag, candidate) read but not yet known to pass
-        while True:
-            while len({k for k, _, _ in ahead if k not in cache}) < runner.args.jobs:
-                item = next(candidates, None)
-                if item is None:
-                    break
-                tag, candidate = item
-                ahead.append((key(candidate), tag, candidate))
-            while ahead and ahead[0][0] in cache:
-                k, tag, candidate = ahead.popleft()
-                if cache[k]:
-                    return tag, candidate
-            if not ahead:
-                return None, None
-            cap = search_cap(runner)
-            if cap is not None and runner.run_count >= cap:
-                raise Stop
-            room = runner.args.jobs if cap is None else cap - runner.run_count
-            batch = {}
-            for k, _, candidate in ahead:
-                if k not in cache and len(batch) < min(room, runner.args.jobs):
-                    batch[k] = candidate
-            cache.update(zip(batch, runner.map(fails, batch.values())))
-
+    if cache is None:
+        cache = {}  # _key(candidate) -> does it fail?
     units = tuple(units)
     n = 2  # how many chunks the units are split into
     start = 0  # rotating cursor in range(n) for complement sweeps when `rotate` is set
@@ -107,9 +112,9 @@ def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2
         use_chunks = chunks if (check_chunks or n == 2) else []
         order = [(start + k) % n for k in range(n)] if rotate else range(n)
         rests = ((i, units[:cuts[i]] + units[cuts[i + 1]:]) for i in order if n > 2)
-        tag, hit = first_failing(itertools.chain(
+        tag, hit = _first_failing(itertools.chain(
             [(-1, ())], ((-1, c) for c in use_chunks), rests
-        ))
+        ), fails, runner, cache)
         if hit is not None:
             on_better(hit)
             if tag < 0:  # empty set or chunk hit: restart coarse
@@ -126,14 +131,32 @@ def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2
     return units
 
 
-def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, step=2):
-    """Run ddmin once per round and return the units kept at the end.
+def drop_pairs(units, fails, runner, on_better, cache, try_chunks=True, rotate=False, step=2,
+               pair_limit=PAIR_LIMIT):
+    """Pair pass: once 1-minimal settles, for at most `pair_limit` units try removing each pair (two coupled units
+    neither of which can go alone). When a pair goes, re-run ddmin on what is left and repeat until no pair goes."""
+    units = tuple(units)
+    while 2 < len(units) <= pair_limit:
+        pairs = ((0, units[:i] + units[i + 1:j] + units[j + 1:])
+                 for i in range(len(units)) for j in range(i + 1, len(units)))
+        _, hit = _first_failing(pairs, fails, runner, cache)
+        if hit is None:
+            break
+        on_better(hit)
+        units = ddmin(hit, fails, runner, on_better,
+                      try_chunks=try_chunks, rotate=rotate, step=step, cache=cache)
+    return units
+
+
+def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, step=2,
+           pair_limit=PAIR_LIMIT):
+    """Run ddmin once per round, then a pair pass on the settled answer, and return the units kept at the end.
 
     Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
     lines, tokens; diff: files, hunks, blocks, lines); only removable groups can go. Every smaller failing case is
     saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
     """
-    def pick(chosen):
+    def pick(chosen, groups):
         """The units of every fixed group and of the chosen removable ones (a set of group numbers), in order."""
         picked = []
         for i, (units, removable) in enumerate(groups):
@@ -141,23 +164,33 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
                 picked.extend(units)
         return picked
 
-    def fails(chosen):
-        return fails_on(pick(set(chosen)))
-
-    def better(chosen):
-        """A smaller failing case: it becomes `kept`, and is saved at once."""
-        nonlocal kept
-        kept = pick(set(chosen))
-        save(kept)
-        runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
-
     try:
+        active = None
         for number, regroup in enumerate(rounds, 1):
             runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
-            better(ddmin(removable, fails, runner, better,
-                         try_chunks=try_chunks, rotate=rotate, step=step))
+
+            def fails(chosen, groups=groups):
+                return fails_on(pick(set(chosen), groups))
+
+            def better(chosen, groups=groups, number=number):
+                """A smaller failing case: it becomes `kept`, and is saved at once."""
+                nonlocal kept
+                kept = pick(set(chosen), groups)
+                save(kept)
+                runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
+
+            cache = {}
+            chosen = ddmin(removable, fails, runner, better,
+                           try_chunks=try_chunks, rotate=rotate, step=step, cache=cache)
+            better(chosen)
+            if removable:
+                active = (chosen, fails, better, cache)
+        if active is not None:
+            chosen, fails, better, cache = active
+            drop_pairs(chosen, fails, runner, better, cache,
+                       try_chunks=try_chunks, rotate=rotate, step=step, pair_limit=pair_limit)
     except (Stop, KeyboardInterrupt) as stop:
         runner.stop_search(interrupted=isinstance(stop, KeyboardInterrupt))
         runner.progress.show('')

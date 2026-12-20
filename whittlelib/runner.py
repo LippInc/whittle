@@ -33,6 +33,10 @@ NOTICE = 10  # seconds a run may go on with no timeout set before whittle says t
 # a check run that went past the timeout whittle set itself runs once more with this many times as long: under load
 # (a suite on a busy WSL) a 0.05 s script took over its 1.2 s, and an answer that fails every time read as flaky
 PATIENCE = 10
+# a search run past that timeout: the original, run again (the yardstick), must now take this many times as long as
+# when trust() timed it for whittle to call the machine slower; under that, the candidate hangs (see Runner.again)
+SLOWER = 1.5
+REUSE = 5  # seconds one yardstick's result stands for every search run that went past the timeout meanwhile
 
 
 QUIET = None  # in the helper process: where faulthandler writes (nowhere)
@@ -42,6 +46,15 @@ class Ran(NamedTuple):
     """One run of the command: how it ended, and how long it took."""
     outcome: Outcome
     seconds: float
+
+
+class Late(Ran):
+    """A run killed at its timeout: `limit`, that timeout. A search that knows how the run was staged may ask whether
+    the machine got slower (`again`: only when whittle set the timeout itself)."""
+
+    def again(self, attempt, candidate):
+        """This run, or a second one of `candidate` through `attempt` with a longer timeout (see Runner.again)."""
+        return self.runner.again(attempt, candidate, self)
 
 
 class Stop(Exception):
@@ -134,6 +147,12 @@ class Runner:
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
         self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)
         self.watches = []  # places.Watch: the user's folders, looked at around each run
+        self.timed = None  # (the slowest of trust()'s runs, the timeout it set), when it set one (no --timeout)
+        self.yardstick = None  # (attempt, original): how the search runs the original (see again)
+        self.measuring = threading.Lock()  # one yardstick at a time; the others wait for its result
+        self.measured = None  # (when, how many times as slow as in trust()) the last yardstick
+        self.promised = 0  # runs again() allowed under --max-runs that have not ended yet
+        self.local = threading.local()  # `timeout`: a yardstick run's own
 
     @property
     def run_count(self):
@@ -187,8 +206,9 @@ class Runner:
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
             self.progress.show()
+            limit = getattr(self.local, 'timeout', None) or self.timeout
             with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(self.timeout)
+                proc.wait(limit)
             code = proc.poll()  # None: still running when the timeout came
             if code is None or os.name != 'nt' or 'job' in proc.__dict__:  # on Windows without a job only a hung
                 kill_tree(proc)                                                # run: taskkill per run would be slow
@@ -197,7 +217,11 @@ class Runner:
             text = head_and_tail(out) + '\n' + head_and_tail(err)
             if alias:
                 text = text.replace(*alias)
-            return Ran(self.fingerprint(code, text), time.monotonic() - start)
+            ran = Ran(self.fingerprint(code, text), time.monotonic() - start)
+            if code is None and not self.closing:  # killed at the timeout
+                ran = Late(*ran)
+                ran.runner, ran.limit = self, limit
+            return ran
 
     def reap(self, every=False):
         """Linux: end what ended runs left behind. Whittle is their subreaper (see subreaper), so a process a run left
@@ -302,6 +326,64 @@ class Runner:
             for i, ran in zip(late, again):
                 results[i] = ran
         return results
+
+    def again(self, attempt, candidate, late):
+        """A search run of `candidate` killed at the timeout whittle set itself (`late`, a Late): a slower machine
+        (a build in the background), or a candidate that hangs? The original, timed again (slowdown), tells. Now
+        SLOWER times as slow as in trust() or more: the timeout grows as much (to PATIENCE times trust()'s at most),
+        says so once, and `candidate` runs once more through `attempt`, as the search staged it (never in the folder
+        the killed run may have changed); that run counts. Else the candidate hangs: `late` stands, at its old cost.
+        A run that began before another raised the timeout runs again at once. Every run here counts under
+        --max-runs, and none is remembered as a candidate's outcome but the one returned."""
+        if self.timed is None or self.yardstick is None or self.stopped or self.closing:
+            return late
+        with self.measuring:
+            if self.timeout <= late.limit:  # no other run raised it since this one began
+                slow = self.slowdown()
+                trusted = self.timed[1]
+                wanted = min(trusted * slow, PATIENCE * trusted) if slow >= SLOWER else 0
+                if wanted <= late.limit:
+                    return late
+                self.timeout = wanted
+                status = self.progress.status
+                self.progress.show('')
+                print(f'the machine is slower than when whittle timed your command: timeout raised to '
+                      f'{wanted:.3g} s', flush=True)
+                self.progress.show(status)
+            if not self.fits(1):
+                return late
+            self.promised += 1
+        try:
+            return attempt(candidate)
+        finally:
+            with self.measuring:
+                self.promised -= 1
+
+    def slowdown(self):
+        """How many times as long the original takes now as the slowest of trust()'s runs: the last yardstick's
+        answer when it is at most REUSE s old, else a new yardstick's, run through the search's own attempt, with
+        PATIENCE times trust()'s timeout (inf: past that too). 1 when --max-runs has no room for it and the
+        candidate's run after it. Called with `measuring` held."""
+        if self.measured is not None and time.monotonic() - self.measured[0] <= REUSE:
+            return self.measured[1]
+        if not self.fits(2):
+            return 1
+        attempt, original = self.yardstick
+        slowest, trusted = self.timed
+        self.local.timeout = PATIENCE * trusted
+        try:
+            ran = attempt(original)
+        finally:
+            self.local.timeout = None
+        slow = float('inf') if isinstance(ran, Late) else ran.seconds / max(slowest, 0.001)
+        self.measured = (time.monotonic(), slow)
+        return slow
+
+    def fits(self, runs):
+        """May `runs` more runs start under the search's cap (search_cap), counting those again() allowed?"""
+        from .search import search_cap  # search.py imports this module
+        cap = search_cap(self)
+        return cap is None or self.run_count + self.promised + runs <= cap
 
     def map(self, fn, items):
         """fn over items on the pool, results in order. It waits a second at a time, not in one call: on Windows,

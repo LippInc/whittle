@@ -360,6 +360,13 @@ MUTANTS = [
     ('a quoted , ends a map item (c33)', "            i = quoted.end() if quoted else i + 1\n            continue\n", "            i += 1\n            continue\n", 'test_a_map_whose_values_differ_still_differs'),
     ("an arity read as a path (c05)", r"|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),
     ("an arity's number masked (c05)", r"|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')", r")|\d+')", 'test_a_function_named_by_its_arity_keeps_it'),
+    # fix/timeout-load 2026-12-20 (a busy machine turned search runs into 'timeout'): one per rule of Runner.again
+    ('a search run past the timeout counts at once', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    ('a slower machine not rerun in diff', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_diff_on_a_slower_machine_finds_the_one_change'),
+    ('a hang runs again with a longer timeout', "slow = float('inf') if isinstance(ran, Late) else ran.seconds / max(slowest, 0.001)", "slow = float('inf')", 'test_a_candidate_that_hangs_stays_cheap'),
+    ('--timeout times the original again', "\n        runner.timed = (slowest, runner.timeout)  # a search run past it", "\n    runner.timed = (slowest, runner.timeout)  # a search run past it", 'test_a_timeout_given_changes_nothing'),
+    ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
+    ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

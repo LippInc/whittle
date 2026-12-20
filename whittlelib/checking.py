@@ -78,7 +78,7 @@ def allow_varying_whole(target, outcomes):
         target.full = None
 
 
-def search_and_check(runner, target, strict, search, check, attempt, original, what):
+def search_and_check(runner, target, strict, find_answer, check_answer, attempt, original, what):
     """Search, check the answer, and search once more from the start when the check finds it fails otherwise; returns
     a Checked. These are the steps after trust() that shrink and diff share.
 
@@ -88,14 +88,14 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
     is inside the search too). The first answer is then set aside (`set_aside`: its size and how it differed).
 
     `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
-    same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
-    count when alike(target, outcome); `check(answer, strict)`: the outcomes of the answer's check runs, and whether
-    the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the original again (see
-    steady); `what(answer)`: the answer's size, as search_again says it."""
+    same() alone would let its <str> wildcard through unchecked); `find_answer(alike)`: an answer from a search whose
+    runs count when alike(target, outcome); `check_answer(answer, strict)`: the outcomes of the answer's check runs,
+    and whether the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the
+    original again (see steady); `what(answer)`: the answer's size, as search_again says it."""
     lined, runs_before, first_runs, set_aside = False, runner.run_count, None, None
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
-        answer = search(alike)
+        answer = find_answer(alike)
         searched = runner.run_count
         runner.limit_search(None)
         first_runs = searched - runs_before if first_runs is None else first_runs  # the first search's runs
@@ -104,7 +104,7 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
         # --max-runs ran out before the second search found anything smaller: report the answer set aside
         if set_aside is not None and runner.stopped and answer == original:
             return Checked(answer, searched, [], target, runner, budget_exhausted=set_aside)
-        ended, done = check(answer, strict)
+        ended, done = check_answer(answer, strict)
         checked = Checked(answer, searched, ended, target, runner)
         if checked.confirmed == runner.args.runs:  # every check run failed as the target in full
             if lined or not checked.new \

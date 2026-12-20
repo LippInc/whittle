@@ -486,6 +486,7 @@ MUTANTS = [
     ('payload under a colon read as a trailer', "PAYLOAD_TRAILER = re.compile(r'^\\s*(?:npm (?:ERR!|error)|(?:error:?\\s+)?Command failed)', re.I)", "PAYLOAD_TRAILER = re.compile(r'(?!x)x', re.I)", 'test_colon_error_keeps_command_failed_and_npm_payload_lines'),
     ('a bare Node head always a launcher', '    return bool(NODE_CHILD_PROCESS.search(text)) or not all(', '    return True or not all(', 'test_node_apps_own_command_failed_error_is_not_a_launcher'),
     ('generic frames dropped again', '            frames = [generic_frame(line.strip(), inputs) for line in below if HAS_WORD.search(line)][:1]', '            frames = []', 'test_generic_stack_trace_keeps_message_and_first_frame_as_place'),
+    ('a child crash after a log line taken as handled', '    if not statement or not isinstance(statement[0], str) or not launcher:', '    if True:', 'test_a_childs_own_crash_after_a_log_line_is_its_failure'),  # review 4 HIGH-1 (t-fix4)
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

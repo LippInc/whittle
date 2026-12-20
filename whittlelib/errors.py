@@ -225,6 +225,33 @@ def logged_exception(lines, statement):
     return bool(top and LOGGED_EXCEPTION.search('\n'.join(lines[top - 1:top + 1])))
 
 
+CHILD_FILE = re.compile(r'^\s+File "([^"]+)"|^\s+at (?:.*\()?([^\s()]+?\.[cm]?[jt]sx?):\d+')
+
+
+def raised_in_child(lines, statement, launcher):
+    """Was the exception whose statement is `statement` raised in a file the launcher's command names
+    (`['python', 'child.py']`, `node child.js`)? Then it is the child's own failure, logged before it exited or not."""
+    if not statement or not isinstance(statement[0], str) or not launcher:
+        return False
+    mine = [i for i, line in enumerate(lines) if line.strip() == statement[0].strip()]
+    if not mine:
+        return False
+    k, files = mine[-1], []
+    while k and lines[k - 1][:1].isspace():  # Python: the frames above the statement
+        k -= 1
+        found = CHILD_FILE.match(lines[k])
+        if found:
+            files.append(found[1] or found[2])
+    k = mine[-1] + 1
+    while k < len(lines) and lines[k][:1].isspace():  # JavaScript: the frames under it
+        found = CHILD_FILE.match(lines[k])
+        if found:
+            files.append(found[1] or found[2])
+        k += 1
+    command = ' '.join(launcher)
+    return any(re.search(r'(?<![\w.-])' + re.escape(base_of(f)) + r'(?![\w.-])', command) for f in files)
+
+
 def frames_under(lines, statement, inputs):
     """The frames printed under a statement (errors printed above their frames, as Java, JavaScript and C# do), when the
     statement is found in `lines`: those of its own stack, not of one printed earlier, an exception the program caught
@@ -484,7 +511,8 @@ def single_failure(text, inputs=None, _peeled=False):
                 inner = single_failure('\n'.join(peeled), inputs, _peeled=True)
                 # an exception the program caught and logged before it ran the child is not taken: a retry logged in
                 # some runs only made one failure read as two, and shrink refused to start
-                if inner.form == 'exception' and not logged_exception(peeled, inner.said):
+                if inner.form == 'exception' and (not logged_exception(peeled, inner.said)
+                                                  or raised_in_child(peeled, inner.said, said)):
                     # keep the launcher statement (and its exit status) as a cause: another child exit is another failure
                     return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)
                 if inner.form == 'diagnostic' or (

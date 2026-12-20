@@ -391,8 +391,14 @@ MUTANTS = [
     ("an input gone at the end left gone", "        if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep", "        if False:", 'test_an_input_a_later_run_deleted_is_back_in_its_place_at_the_end'),
     ("a half backup put at the input", "        if not whole:\n", "        if False:\n", 'test_a_backup_a_kill_cut_short_is_never_put_at_the_input'),
     ("the original put back with whittle's times", "                os.utime(partial, ns=self.times)", "                pass", 'test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back'),
-    ("only the original's runs given its bytes", "            runner.run = guarded_run", "            pass", 'test_the_check_on_disk_of_a_command_that_rewrites_its_input_by_name_keeps_the_original'),
+    ("only the original's runs given its bytes", "        runner.run = guarded_run", "        pass", 'test_the_check_on_disk_of_a_command_that_rewrites_its_input_by_name_keeps_the_original'),
     ("the disk check's last run left at the input", "        return probed\n", "        return run\n", 'test_a_command_that_reads_and_rewrites_its_input_by_name_gets_it_back_after_the_check'),
+    # the first run of the original, before any backup: a hard kill there, and --runs 1
+    ("no copy of the input before its first run", "    place.keep_copy(original)  # a hard kill during the first run, at FILE, loses nothing", "    pass", 'test_a_hard_kill_during_the_first_run_of_a_command_that_rewrites_its_input_loses_nothing'),
+    ("a first-run copy never put back", "            if info.get('copy') and not os.path.lexists(info.get('backup') or ''):", "            if False:", 'test_an_input_a_kill_left_changed_during_the_first_run_is_back_at_the_next_start'),
+    ("a run on a copy taken for the original's", "            if untouched and not at_file:  # a run elsewhere (a copy) tells nothing of FILE\n                return\n", "            pass\n", 'test_one_run_of_a_command_that_rewrites_its_input_puts_it_back_and_blames_no_one'),
+    ("an input brought back with the umask's mode", "                    os.chmod(self.path, self.start_mode)", "                    pass", 'test_an_input_brought_back_after_a_run_deleted_it_has_its_own_mode'),
+    ("a whole partial backup called half", "            if whole:  # it is the backup (closed first: Windows renames no open file)", "            if False:", 'test_a_whole_backup_a_kill_left_before_its_rename_is_put_back'),
     # test tools: their own cache folders, the width they cut lines to, the names they run
     ('a tool cache forces one run at a time', "                       if os.path.basename(path) not in caches)", "                       if True)", 'test_a_tools_own_cache_folders_leave_the_runs_side_by_side'),
     ('pytest --lf reading its cache ignored', "    if any(word in PYTEST_CACHE_READERS for word in cmd):", "    if False:", 'test_pytests_cache_still_counts_when_the_command_reads_it'),

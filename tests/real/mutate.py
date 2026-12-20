@@ -376,7 +376,7 @@ MUTANTS = [
     ('a new line called failing otherwise', "    if not new:\n        return str(outcome)", "    if True:\n        return str(outcome)", 'test_without_in_place_whittle_stops_before_writing_in_the_input_s_place'),
     ('an empty answer verified by leftovers', "    left = watch.changes() if not data and checked.verified and watch.writes else []", "    left = []", 'test_an_empty_answer_that_fails_only_beside_what_runs_left_is_not_verified'),
     ('a _test file saved where its tool skips it', "                if (beside or test_file) and saved.move_to_sibling_name(data, as_long):", "                if beside and saved.move_to_sibling_name(data, as_long):", 'test_a_test_file_s_answer_gets_a_name_its_tool_runs'),
-    ('a test file run as copies saved under a name its runner cannot import', " or TEST_FILE.fullmatch(name)\n", "\n", 'test_a_test_file_gets_one_answer_name_however_often_whittle_runs', 'posix'),
+    ('a test file run as copies saved under a name its runner cannot import', " or TEST_FILE.fullmatch(name)\n", "\n", 'test_a_test_file_gets_one_answer_name_however_often_whittle_runs'),
     ('a misnamed answer called flaky', "    if saved.misnamed:\n", "    if False:\n", 'test_an_answer_its_tool_never_runs_under_its_name_is_not_called_flaky'),
     # a command that deletes or rewrites the file it reads: every run of the original sees its bytes, kept beside it
     ('a command that changes its input not seen', "        if held == original:\n            return False", "        if True:\n            return False", 'test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back'),

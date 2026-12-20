@@ -2351,6 +2351,8 @@ class EveryLineTest(CliTest):
             answer = f.read().hex()
         runs = collections.Counter(read(log).decode().split())
         again = {data: n for data, n in runs.items() if n > 1 and data not in (original, answer)}
+        if 'the machine is slower than when whittle timed your command' in out:  # a busy machine: a run past
+            again = {data: n for data, n in again.items() if n > 2}  # the timeout ran once more, on purpose
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 
 

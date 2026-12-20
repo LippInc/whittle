@@ -124,5 +124,32 @@ class BusyMachineTest(CliTest):
         self.assertEqual(made, searched + 3, out)  # the yardstick is among the runs the search says it made
 
 
+
+class SameBytesTest(unittest.TestCase):
+    def test_two_candidates_of_the_same_bytes_at_once_run_once(self):
+        # shrink keys each outcome by the candidate's bytes; two lines that are both blank give two candidates of the
+        # same bytes, and in one parallel batch both missed the memory and both ran
+        import threading
+        import time
+        from whittlelib.checking import Outcomes
+        from whittlelib.fingerprint import Outcome
+        from whittlelib.runner import Ran
+        calls = []
+
+        def attempt(candidate):
+            calls.append(candidate)
+            time.sleep(0.3)
+            return Ran(Outcome('exit 1'), 0.3)
+        outcomes = Outcomes(attempt)
+        said = []
+        threads = [threading.Thread(target=lambda: said.append(outcomes(b'k', b'\n'))) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(said, ['exit 1'] * 4)
+        self.assertEqual(len(calls), 1, 'a candidate of the same bytes ran while the first one ran')
+
+
 if __name__ == '__main__':
     unittest.main()

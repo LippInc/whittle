@@ -1,6 +1,8 @@
 """Before the search, the failure is trusted only if it fails the same way every time; after it, the answer is
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
+import threading
+
 from .text import cut
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
@@ -137,18 +139,35 @@ class Outcomes:
 
     def __init__(self, attempt):
         self.attempt, self.seen, self.kept = attempt, {}, 0
+        # key -> an Event set when its run ends: two candidates of the same bytes in one parallel batch (two different
+        # lines that are both blank) ran both; the second now waits for the first's outcome
+        self.running, self.lock = {}, threading.Lock()
 
     def __call__(self, key, candidate):
-        outcome = self.seen.get(key)
-        if outcome is None:
+        while True:
+            with self.lock:
+                outcome = self.seen.get(key)
+                if outcome is not None:
+                    return outcome
+                ended = self.running.get(key)
+                if ended is None:
+                    ended = self.running[key] = threading.Event()
+                    break
+            ended.wait()  # then its outcome is remembered, or (past SEEN_TEXT, a stopped search) this one runs
+        try:
             ran = self.attempt(candidate)
             if isinstance(ran, Late):  # past the timeout whittle set: a slower machine, or a hang (Runner.again)
                 ran = ran.again(self.attempt, candidate)
             outcome = ran.outcome
             size = len(outcome.text or '') + OUTCOME_SIZE
-            if self.kept + size <= SEEN_TEXT:
-                self.kept += size
-                self.seen[key] = outcome
+            with self.lock:
+                if self.kept + size <= SEEN_TEXT:
+                    self.kept += size
+                    self.seen[key] = outcome
+        finally:
+            with self.lock:
+                del self.running[key]
+            ended.set()
         return outcome
 
 

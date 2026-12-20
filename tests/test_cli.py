@@ -1321,6 +1321,25 @@ class DiffTest(CliTest):
         self.assertIn(f"    -     {alpha!r}: 1,\nverified: GOOD + these fails as the target 3/3; BAD - these fails that way "
                       '0/3\nso reverting just these ends this failure', out)
 
+    def test_a_diff_search_again_runs_no_candidate_the_first_search_ran(self):
+        # the same as shrink's: the second search of a diff takes the outcome of a candidate the first one ran from the
+        # first's run, and runs only the others. diff --env, where a candidate is the set of variables chosen (a file
+        # diff's rounds make new changes for most candidates). BAD fails on T_A2's value; GOOD + T_A1's fails on another
+        # one: searched again. 20 runs with each candidate run once, 23 when the second search runs them again
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+        prog = self.write('prog.py', 'import os\n'
+                          'for k in ("T_A2", "T_A1"):\n'
+                          '    if os.environ.get(k, "ok") != "ok":\n'
+                          '        raise ValueError(f"bad value {os.environ[k]!r}")\n')
+        fill = ''.join(f'T_F{i}=%d\n' for i in range(8))  # eight changes that matter to nothing: the rounds try many sets
+        good = self.write('good.env', 'T_A1=ok\nT_A2=ok\n' + fill % ((0,) * 8))
+        bad = self.write('bad.env', f'T_A1={beta}\nT_A2={alpha}\n' + fill % ((1,) * 8))
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--', PY, prog)
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle searches again from the start, comparing whole errors', out)
+        self.assertIn('1 of 10 changes cause it', out)
+        self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 21, out)
+
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
         # `if not isinstance(...)`, `raise TypeError(` and `)` each look needed (any one alone breaks the code);

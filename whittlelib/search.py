@@ -13,6 +13,11 @@ CHECKS = {'shrink': 2, 'diff': 3}
 PROBES = {'shrink': 1}
 
 
+def pieces(count):
+    """'1 piece', '2 pieces', '1,234 pieces': the progress line's count."""
+    return f'{count:,} piece' + ('' if count == 1 else 's')
+
+
 def search_cap(runner):
     """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
     every run, the first runs and the answer's check included, so the search stops where the check still fits.
@@ -128,11 +133,11 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
         nonlocal kept
         kept = pick(set(chosen))
         save(kept)
-        runner.progress.show(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+        runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
 
     try:
         for number, regroup in enumerate(rounds, 1):
-            runner.progress.show(f'round {number} of {len(rounds)}: {len(kept):,} pieces left')
+            runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
             better(ddmin(removable, fails, runner, better,

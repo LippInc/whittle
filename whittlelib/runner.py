@@ -360,7 +360,8 @@ class ProgressLine:
             elif time.monotonic() - self.drawn_at < 1:
                 return
             self.drawn_at = time.monotonic()
-            line = f'  {self.status}, {len(self.runs):,} runs so far' if self.status else ''
+            count = len(self.runs)
+            line = f'  {self.status}, {count:,} run{"" if count == 1 else "s"} so far' if self.status else ''
             if line or self.width:
                 sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))
                 sys.stderr.flush()

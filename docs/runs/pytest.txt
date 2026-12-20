@@ -9,8 +9,12 @@ git bisect: first bad commit c95e8a759 "approx: improve typing"
  testing/python/approx.py  |  30 ++++++++
  2 files changed, 159 insertions(+), 49 deletions(-)
 $ python whittle.py diff 2eac0d6cfe0be3d2d49b86c3860ee00f60517813 32e3ddb2379865c24201f9391086bfefd940b8e8 -- python tests/real/check_15412.py
-target: exit 1: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel  (BAD fails this way 3/3; GOOD: pass)
-48 of 295 changes cause it (763 runs):
+target: exit 1: testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType  (BAD fails this way 3/3; GOOD: pass)
+43 of 284 changes fail as the target, but the answer prints a line the original never did:
+  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x21ae5fde5d0>
+  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x1b93c70f380> (its nearest line)
+so whittle searches again from the start, comparing every line too
+44 of 284 changes cause it (758 runs):
   src/_pytest/approx.py:6
     + import abc
   src/_pytest/approx.py:20
@@ -25,19 +29,17 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     + ExpectedT = TypeVar("ExpectedT", covariant=True)
   src/_pytest/approx.py:63
     - class ApproxBase:
-    -     """Provide shared utilities for making approximate comparisons between
-    -     numbers or sequences of numbers."""
     + class Approx(abc.ABC, Generic[ExpectedT]):
     +     """The return type of :func:`pytest.approx`.
-    +     """
+    -     """Provide shared utilities for making approximate comparisons between
+    +     ``Approx`` objects support (approximate) equality comparisons and ``repr``,
   src/_pytest/approx.py:145
     - class ApproxNumpy(ApproxBase):
     + class ApproxNumpy(Approx[ndarray]):
   src/_pytest/approx.py:249
     - class ApproxMapping(ApproxBase):
     + class ApproxMapping(Approx[Mapping[Any, Any]]):
-  src/_pytest/approx.py:347
-    -     def _check_type(self) -> None:
+  src/_pytest/approx.py:348
     + class ApproxSequenceLike(Approx[Sequence[Any]]):
     +     def __init__(
     +         self,
@@ -45,6 +47,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         rel: float | Decimal | timedelta | None,
     +         abs: float | Decimal | timedelta | None,
     +         nan_ok: bool,
+    -     def _check_type(self) -> None:
     +     ) -> None:
   src/_pytest/approx.py:359
     -         for key, value in self.expected.items():
@@ -66,6 +69,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         abs: float | Decimal | timedelta | None,
     +         nan_ok: bool,
     +     ) -> None:
+    +         __tracebackhide__ = True
     +         if rel is not None:
     +             if not isinstance(expected, SupportsAbs):
     +                 raise TypeError(
@@ -77,17 +81,15 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     - class ApproxTimedelta(ApproxBase):
     + class ApproxTimedelta(Approx[datetime | timedelta]):
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
-so reverting just these ends this failure
+so reverting just these ends this failure, though BAD - these fails another way: exit 1: IndentationError: unexpected indent in <module>
+603 candidates failed another way and were not taken
 $ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 --match 'must support abs' -- python tests/real/check_15412.py
 target: output matches  (BAD fails this way 3/3; GOOD: no match)
-1 of 186 changes cause it (186 runs):
-  src/_pytest/python_api.py:449
-    +                     f"expected value must support abs(...) when relative tolerance is used, "
-verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
-so reverting just these ends this failure
-$ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
-target: exit 1: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel  (BAD fails this way 3/3; GOOD: pass)
-15 of 186 changes cause it (228 runs):
+1 of 181 changes fail as the target, but the answer prints a line the original never did:
+  answer:   Traceback (most recent call last):
+  original: def _approx_scalar(self, x) -> ApproxScalar[Any] | ApproxTimedelta: (its nearest line)
+so whittle searches again from the start, comparing every line too
+16 of 181 changes cause it (227 runs):
   src/_pytest/python_api.py:19
     + from typing import SupportsAbs
   src/_pytest/python_api.py:433
@@ -98,6 +100,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         abs: float | Decimal | timedelta | None,
     +         nan_ok: bool,
     +     ) -> None:
+    +         __tracebackhide__ = True
     +         if rel is not None:
     +             if not isinstance(expected, SupportsAbs):
     +                 raise TypeError(
@@ -106,5 +109,34 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +                 )
     +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
-so reverting just these ends this failure
-[268.0 s, exit 0]
+so reverting just these ends this failure, though BAD - these fails another way: no match
+5 candidates failed another way and were not taken
+$ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
+target: exit 1: testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType  (BAD fails this way 3/3; GOOD: pass)
+15 of 181 changes fail as the target, but the answer prints a line the original never did:
+  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x185fd6ca5d0>
+  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x22e00b7b380> (its nearest line)
+so whittle searches again from the start, comparing every line too
+16 of 181 changes cause it (244 runs):
+  src/_pytest/python_api.py:19
+    + from typing import SupportsAbs
+  src/_pytest/python_api.py:433
+    +     def __init__(
+    +         self,
+    +         expected: ExpectedT,
+    +         rel: float | Decimal | timedelta | None,
+    +         abs: float | Decimal | timedelta | None,
+    +         nan_ok: bool,
+    +     ) -> None:
+    +         __tracebackhide__ = True
+    +         if rel is not None:
+    +             if not isinstance(expected, SupportsAbs):
+    +                 raise TypeError(
+    +                     f"expected value must support abs(...) when relative tolerance is used, "
+    +                     f"got {type(expected).__name__}"
+    +                 )
+    +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
+verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
+so reverting just these ends this failure, though BAD - these fails another way: exit 1: IndentationError: unexpected indent in <module>
+144 candidates failed another way and were not taken
+[297.5 s, exit 0]

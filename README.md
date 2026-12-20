@@ -19,8 +19,12 @@ files. Given that commit and the upstream regression test, whittle names the lin
 $ python3 tests/real/run_15412.py ../pytest-15412
 ...
 $ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
-target: exit 1: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel  (BAD fails this way 3/3; GOOD: pass)
-15 of 186 changes cause it (228 runs):
+target: exit 1: testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType  (BAD fails this way 3/3; GOOD: pass)
+15 of 181 changes fail as the target, but the answer prints a line the original never did:
+  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x185fd6ca5d0>
+  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x22e00b7b380> (its nearest line)
+so whittle searches again from the start, comparing every line too
+16 of 181 changes cause it (244 runs):
   src/_pytest/python_api.py:19
     + from typing import SupportsAbs
   src/_pytest/python_api.py:433
@@ -31,6 +35,7 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +         abs: float | Decimal | timedelta | None,
     +         nan_ok: bool,
     +     ) -> None:
+    +         __tracebackhide__ = True
     +         if rel is not None:
     +             if not isinstance(expected, SupportsAbs):
     +                 raise TypeError(
@@ -39,8 +44,9 @@ target: exit 1: TypeError: expected value must support abs(...) when relative to
     +                 )
     +         super().__init__(expected, rel=rel, abs=abs, nan_ok=nan_ok)
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
-so reverting just these ends this failure
-[268.0 s, exit 0]
+so reverting just these ends this failure, though BAD - these fails another way: exit 1: IndentationError: unexpected indent in <module>
+144 candidates failed another way and were not taken
+[297.5 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -61,12 +67,17 @@ whittle searches again and keeps a comma:
 <!-- run prices -->
 ```
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
-target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (the same in 3/3 runs)
-56,555 bytes -> 24 bytes (0.0424 %) in 376 runs; saved to tests\fixtures\prices.whittled.json
+target: exit 1: ValueError: could not convert string to float: <str> in parse_price (price.py:12)  (the same in 3/3 runs)
+24 bytes fail as the target by its fingerprint, but with another whole error:
+  original: exit 1: ValueError: could not convert string to float: '1,50' in parse_price (price.py:12)
+  answer:   exit 1: ValueError: could not convert string to float: '' in parse_price (price.py:12)
+so whittle searches again from the start, comparing whole errors
+56,555 bytes -> 25 bytes (0.0442 %) in 257 runs; saved to tests\fixtures\prices.whittled.json
 verified: fails as the target in 3/3 runs
+164 candidates failed another way and were not taken
 ---
-{"items":[{"price":""}]}
-[8.6 s, exit 0]
+{"items":[{"price":","}]}
+[9.1 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -75,10 +86,10 @@ A test that fails only sometimes: `check` lists every way it ended (exit 1 if mo
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    4x  exit 1: KeyError: 'session' in <module>  (0.16-0.18 s)
-    4x  exit 1: TimeoutError: upstream slow in <module>  (0.11-0.17 s)
-    4x  pass  (0.07-0.11 s)
-[0.4 s, exit 1]
+    5x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.25-0.30 s)
+    4x  pass  (0.08-0.21 s)
+    3x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.18-0.31 s)
+[0.7 s, exit 1]
 ```
 <!-- end check -->
 
@@ -96,20 +107,21 @@ $ python3 tests/fixtures/make_mailbox.py list.mbox
 
 [0.1 s, exit 0]
 $ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
-target: exit 1: IndexError: list index out of range in startswith_fws  (the same in 3/3 runs)
-1,163,446 bytes -> 87 bytes (0.00748 %) in 437 runs; saved to list.whittled.mbox
+target: exit 1: IndexError: list index out of range in startswith_fws (_header_value_parser.py:151, mailstats.py:22)  (the same in 3/3 runs)
+1,163,446 bytes -> 87 bytes (0.00748 %) in 177 runs; saved to list.whittled.mbox
 verified: fails as the target in 3/3 runs
+51 candidates failed another way and were not taken
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[16.3 s, exit 0]
+[11.9 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
-1,163,446 bytes -> 0 bytes (0 %) in 9 runs; saved to list.whittled.mbox (replacing the file that was there)
+1,163,446 bytes -> 0 bytes (0 %) in 10 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[2.6 s, exit 0]
+[3.5 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -123,12 +135,12 @@ $ git commit -a  (the outer commit, in the scratch repository)
 error: invalid object 100644 ce013625030ba8dba906f756967f9e9ca394464a for 'a.txt'
 error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
-target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run  (BAD fails this way 3/3; GOOD: pass)
-1 of 12 changes cause it (11 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmp9ilgpm_h/repo/.git/index.lock
+target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run (subprocess.py:577, git_commit.py:14)  (BAD fails this way 3/3; GOOD: pass)
+1 of 12 changes cause it (12 runs):
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmps7ryt8s6/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[4.4 s, exit 0]
+[4.3 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -206,13 +218,12 @@ The rows a reader needs first; [docs/edge-cases.md](docs/edge-cases.md) has them
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
 or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
 tries on cases whittle's builders never saw end 95 / 7 / 4 of 106 on this build (right / refused / wrong but called
-verified); those cases steered our fixes, so the clean number is a set written after them: 16 / 1 / 0 of 17.
+verified); those cases steered our fixes, so the clean number is a set written after them: 16 / 1 / 0 of 17. The cases and their grading live outside this repository.
 
 Input | What whittle does | Test
 ---|---|---
 **Empty** | |
 an empty input, or one that passes | refused: nothing to find, exit 3 | `test_empty_input`, `test_input_that_does_not_fail`
-a failure needing none of the input | the empty input, said | `test_empty_set_is_interesting`, `test_a_failure_that_needs_no_input_says_so`
 a missing input or program; a device (`/dev/null`) or empty name; a folder for `shrink` or `diff --env`; a revision git cannot read, or no git | one sentence (with git's reason), exit 4 | `test_missing_input`, `test_command_not_found`, `test_a_device_or_an_empty_name_is_one_sentence`, `test_shrinking_a_folder_says_to_use_diff`, `test_an_env_dump_that_is_a_folder_is_one_sentence`, `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why`
 **Malformed** | |
 raw bytes, invalid UTF-8, CRLF, no final newline | kept byte for byte in the saved file; on screen, control bytes print as codes (`\x1b`) and line-end changes are shown quoted | `test_raw_bytes_survive_byte_exact`, `test_crlf_and_no_final_newline_are_kept_byte_exact`, `test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are`, `test_the_answer_on_screen_keeps_its_line_ends`, `test_a_change_in_line_ends_only_is_shown_quoted`
@@ -221,28 +232,21 @@ no `--`, wrong inputs, 0, negatives, `nan`, `inf`, `--timeout` past 11 days, `--
 **Huge** | |
 a 20 MB file; a culprit inside a 1 MB word or 100 KB of blanks | the culprit; long messages cost no time | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself`, `test_a_word_of_a_megabyte_is_cut_into_pieces_first`, `test_a_culprit_inside_a_long_run_of_blanks`, `test_a_big_input_and_a_long_message_stay_quick`
 megabytes of output (cut inside a UTF-8 character too), long runs of blanks | read in linear time (how much: Limits) | `test_a_utf8_output_cut_inside_a_character_is_still_utf8`, `test_a_long_run_of_blanks_takes_no_time`, `test_an_error_after_a_flood_is_seen_in_bounded_time`, `test_match_sees_a_needle_before_a_long_log`
-an input nothing can be removed from | kept whole (100 %), in flat memory | `test_nothing_to_remove_reads_100_percent`, `test_search_stays_small_when_nothing_can_go`
 **Ambiguous** | |
 a flaky failure | refused; `check` lists each outcome; an answer that does not fail again: NOT verified | `test_flaky_input_is_refused`, `test_check_lists_every_outcome`, `test_an_answer_that_does_not_fail_again_is_not_verified`
 GOOD equal to BAD, or failing the same way; a file against a folder; a name that is both a path and a revision | refused | `test_good_equal_to_bad`, `test_good_fails_too`, `test_a_file_against_a_tree_is_refused`
-two bugs in one input | the one given (`--any-failure` drifts to the easier) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug`
-paths, numbers, ids, times that change between runs; colour codes | one failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_colour_codes_are_not_part_of_it`, `test_ids_without_0x_do_not_split_a_failure`, `test_relative_paths_that_change_between_runs_still_shrink`
 compilers and linters (clang, gcc, mypy, rustc, cargo, javac, tsc, csc, MSBuild, *ESLint*, *ghc*, *Elm*, *webpack*, esbuild, *bun*, jq, flake8, pylint); linkers (*GNU ld*, *Apple ld*, *MSVC link*); *make* and *collect2* driver lines | the first error and its details; never a count or a driver's line (alone: a weak target, said) | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_with_two_errors_keeps_the_first`, `test_first_error_holds_for_every_error_report_shape`, `test_compiler_detail_lines_and_missing_symbol_decide`, `test_bun_build_first_error_bun_test_no_echoed_source_and_jq_line_number`, `test_node_launcher_exception_does_not_hide_esbuild_diagnostic`, `test_a_linkers_first_error_is_the_target_not_the_drivers_last_line`, `test_a_drivers_line_alone_is_a_weak_target`
 test runners (unittest, pytest, node, *cargo*, jest, *vitest*, *mocha*, go, rspec, *dotnet*, JUnit, Maven, *Gradle*, PHPUnit) | every failing test and its failure; an answer needs only the first | `test_test_runners_name_every_failing_test_and_its_failure`, `test_test_runner_shrink_keeps_the_first_failing_test_and_its_error`, `test_one_failing_test_is_the_target_and_the_others_may_go`
 exceptions of any name in Python, JavaScript, Java, *C#*, *PHP*, *Elixir*; *aggregates* (`ExceptionGroup`, `AggregateError`); *a thread's error*; Rust panics; valgrind; *deep recursion* | the exception and its message (not a log line or later output), each inner error, the panic's place, memcheck's error, the recursing frame | `test_an_exception_of_any_name_keeps_its_message`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_every_inner_error_of_an_aggregate_counts`, `test_a_threads_error_printed_before_the_programs_own_counts`, `test_a_rust_panic_keeps_its_program_place_in_every_form`, `test_valgrinds_error_is_read_under_its_prefix`, `test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut`
-another message (any line, past a blank line, not UTF-8, an exit status), innermost function, frame line, failed test or cause | another failure; a weak fallback says what it compared | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause`, `test_every_line_of_a_message_counts`, `test_a_python_message_runs_on_past_a_blank_line_in_any_wording`, `test_output_that_is_not_utf8_keeps_its_bytes_apart`, `test_an_exit_status_in_a_message_is_kept`
-an answer printing a new line or `file:line`, or not the first error | searched again; still: NOT verified, naming the line | `test_a_new_line_above_the_same_last_line_is_searched_again`, `test_an_answer_that_still_prints_a_new_line_is_not_verified_and_says_which`, `test_a_place_outside_the_input_must_be_one_the_original_named`, `test_an_answer_that_loses_the_first_error_fails`, `test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is`
 **Hostile commands** | |
 a command that hangs | the timeout kills its process tree; with no `--timeout`, a line after `10` s says whittle waits | `test_timeout_is_a_failure_and_kills_the_whole_tree`, `test_kill_tree_falls_back_when_tree_kill_fails`, `test_a_run_with_no_timeout_says_it_is_waiting`
 Ctrl-C, SIGTERM or SIGHUP while a run hangs | stops at once, Windows too: runs killed, folders gone, exit 130 or the signal's code | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c`
 a run that deletes, rewrites (in the same clock tick too), replaces or adds files | the next run gets GOOD's files; links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back`
 a command with no `{}` | the candidate on stdin; if an empty input fails the same way: stopped, as the program may read the file by its name (`--in-place` writes candidates there) | `test_stdin_is_fed_when_there_is_no_placeholder`, `test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk`, `test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name`
 an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs beside the input, or one at a time; in its place only with `--in-place`, else stopped before the search | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_without_in_place_whittle_stops_before_writing_in_the_input_s_place`, `test_with_in_place_candidates_go_in_the_input_s_place_and_it_comes_back`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_closing_the_console_window_puts_the_original_back`
-files the runs make or rewrite; your edit to one | left as the runs left them, and named; your edit kept | `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_a_file_the_runs_rewrote_or_made_is_left_as_they_left_it_and_named`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_another_whittles_candidates_are_never_written_back`
 a command that deletes or rewrites its own input (a formatter) | the bug found; the input back byte for byte, or, if it may hold your edit, left with the original beside it | `test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back`, `test_a_formatter_finds_its_bug_and_the_input_comes_back_unformatted`, `test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept`, `test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start`
 **The search itself** (generated cases) | |
 any failure on up to 10 units; a token that can go only once a long word shrinks | no one unit can go, as brute force finds; in `shrink`, no one token, and no one byte of a long run | `test_answer_is_one_minimal_by_brute_force`, `test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too`
-any subset of a diff's changes; blocks at every indentation level | the files a reference patcher builds; no byte lost | `test_any_subset_of_edits_matches_a_reference_patch`, `test_blocks_lose_no_byte_at_any_level`
 `--max-runs`, or Ctrl-C mid-round | the best so far, in `FILE.unverified.EXT` unless its check passed (Ctrl-C: exit 130, unchecked; after a minute a line says Ctrl-C keeps it); never past `--max-runs`, checks included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case`
 
 Each bad input below ends in one sentence, no traceback:
@@ -250,18 +254,20 @@ Each bad input below ends in one sentence, no traceback:
 <!-- run bad -->
 ```
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
+no `{}` in the command, so whittle sends the input on stdin
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.5 s, exit 1]
+[0.4 s, exit 3]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
+no `{}` in the command, so whittle sends the input on stdin
 the command writes into the folder it runs in (counter.txt), so whittle runs it one at a time; each run sees what the runs before it left, as yours do
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> (flaky.py:10) | exit 1: TimeoutError: upstream slow in <module> (flaky.py:12) | pass
-see `whittle check` for how often each happens, or use --match or --any-failure
-whittle: your command made: counter.txt; left as its runs left them
-[0.8 s, exit 1]
+see `whittle check` for how often each happens
+whittle: 1 file: counter.txt changed while whittle ran (by its runs, by you or by another program); whittle left each as it is
+[0.5 s, exit 3]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 git says: fatal: Not a valid object name v0.1
-[0.6 s, exit 1]
+[0.4 s, exit 4]
 ```
 <!-- end bad -->
 
@@ -274,7 +280,7 @@ file in the temp folder.
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[219.1 s, exit 0]
+[264.1 s, exit 0]
 ```
 <!-- end survey -->
 
@@ -348,7 +354,7 @@ the text was printed by no run, or a run broke.
 $ python3 -m unittest discover -s tests
 ...
 
-OK (skipped=2)
-[265.3 s, exit 0]
+OK (skipped=11)
+[1597.5 s, exit 0]
 ```
 <!-- end tests -->

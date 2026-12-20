@@ -45,7 +45,9 @@ KEEP = {'tests': 3, 'pytest': '$ python whittle.py', 'survey': 1, 'mutate': 2}  
 FIRST = {'ablation': 7}  # README shows only the command and its first N lines: the table's header and the price list's six rows
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
 FACTS = {'2002', '3.9', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0', '10', '20', '40', '64', '100',
-         '130', '16', '11', '100,000', '256', '120', '2,000'}
+         '130', '16', '11', '100,000', '256', '120', '2,000', '70', '128', '95', '7', '106', '17'}
+# 70 and 128 + N: exit codes in the exit table (a bug in whittle; stopped by signal N); 95 / 7 / 4 of 106 and 16 / 1 / 0
+# of 17: the held-out tallies, judged outside this repo (the held-out cases are not in it, so no run here prints them)
 # not results: the paper's year (2002), the oldest Python (3.9), the default --runs (3), issue numbers, git's rename
 # rule (50 %); the edge-case table's test sizes (10 units, a 20 MB file, 100 KB of blanks, the 100 % a test asserts), the
 # 40-character cap on kept quoted keys, the 64 KB output tail, 130, the exit code after Ctrl-C; the 8 and 16 of UTF-8

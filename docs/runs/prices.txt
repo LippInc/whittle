@@ -1,7 +1,12 @@
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/price.py {}
-target: exit 1: ValueError: could not convert string to float: <str> in parse_price  (the same in 3/3 runs)
-56,555 bytes -> 24 bytes (0.0424 %) in 376 runs; saved to tests\fixtures\prices.whittled.json
+target: exit 1: ValueError: could not convert string to float: <str> in parse_price (price.py:12)  (the same in 3/3 runs)
+24 bytes fail as the target by its fingerprint, but with another whole error:
+  original: exit 1: ValueError: could not convert string to float: '1,50' in parse_price (price.py:12)
+  answer:   exit 1: ValueError: could not convert string to float: '' in parse_price (price.py:12)
+so whittle searches again from the start, comparing whole errors
+56,555 bytes -> 25 bytes (0.0442 %) in 257 runs; saved to tests\fixtures\prices.whittled.json
 verified: fails as the target in 3/3 runs
+164 candidates failed another way and were not taken
 ---
-{"items":[{"price":""}]}
-[8.6 s, exit 0]
+{"items":[{"price":","}]}
+[9.1 s, exit 0]

@@ -27,18 +27,19 @@ class InternalError(unittest.TestCase):
         with open(self.path, 'wb') as f:
             f.write(INPUT)
 
-    def run_main(self, mode, args, failure):
-        """main() with `failure` raised by the named mode: (what it exited with, what it printed to stderr)."""
+    def run_main(self, mode, args, failure, run_as=None):
+        """main() with `failure` raised by `mode`, a name in whittlelib.cli: a mode, or a setup step with the mode
+        `run_as`: (what it exited with, what it printed to stderr)."""
         stderr = io.StringIO()
         with mock.patch(f'whittlelib.cli.{mode}', side_effect=failure), contextlib.redirect_stderr(stderr):
             try:
-                code = main([mode, *args, '--', sys.executable, '-c', 'pass'])
+                code = main([run_as or mode, *args, '--', sys.executable, '-c', 'pass'])
             except SystemExit as stop:
                 code = stop.code
         return code, stderr.getvalue()
 
-    def assert_one_sentence(self, mode, args, failure, name, message):
-        code, said = self.run_main(mode, args, failure)
+    def assert_one_sentence(self, mode, args, failure, name, message, run_as=None):
+        code, said = self.run_main(mode, args, failure, run_as)
         self.assertEqual(code, 70, said)
         lines = said.splitlines()
         self.assertEqual(len(lines), 1, said)
@@ -53,7 +54,7 @@ class InternalError(unittest.TestCase):
         self.assertIn('Traceback (most recent call last)', details)
         self.assertIn(f'{name}: {message}', details)
         self.assertIn('Python: ' + sys.version, details)
-        self.assertIn(mode, details.split('whittle arguments:')[1])
+        self.assertIn(run_as or mode, details.split('whittle arguments:')[1])
         with open(self.path, 'rb') as f:
             self.assertEqual(f.read(), INPUT)  # the user's file is as it was
 
@@ -86,6 +87,16 @@ class InternalError(unittest.TestCase):
         self.assertEqual(code, 130, said)
         self.assertNotIn('internal error', said)
 
+    def test_a_bug_while_starting_is_one_sentence_and_70(self):
+        # before any run: reading what an earlier whittle left (recover), starting the runner
+        self.assert_one_sentence('recover', [self.path], RuntimeError('setup broke'), 'RuntimeError', 'setup broke',
+                                 run_as='shrink')
+
+    def test_a_folder_whittle_cannot_use_while_starting_is_one_sentence_and_1(self):
+        code, said = self.run_main('recover', [self.path], PermissionError(13, 'Permission denied', 'locked'), 'shrink')
+        self.assertEqual((code, said), (1, 'whittle: Permission denied: locked\n'))
+
 
 if __name__ == '__main__':
     unittest.main()
+

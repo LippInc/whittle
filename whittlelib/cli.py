@@ -120,13 +120,21 @@ def internal_error(error, argv):
 def main(argv=None, as_program=False):
     """Run whittle with these arguments; the exit code. `as_program`: whittle.py was run, not imported (see
     Runner.reap)."""
-    args, cmd = parse(sys.argv[1:] if argv is None else argv)
-    for line in recover():  # first, what a whittle killed earlier left (an input as a candidate)
-        print(line, file=sys.stderr)
-    runner = Runner(cmd, args, as_program)
+    given = sys.argv[1:] if argv is None else argv
+    try:  # before any run: the same one sentence as below, for a bug in the setup too (a usage error is SystemExit)
+        args, cmd = parse(given)
+        for line in recover():  # first, what a whittle killed earlier left (an input as a candidate)
+            print(line, file=sys.stderr)
+        runner = Runner(cmd, args, as_program)
+        handled = on_signals(runner)
+        on_console_close(lambda: closed(runner))
+    except OSError as error:  # a folder whittle cannot read or write: the user's to fix, not a bug
+        print(f'whittle: {error.strerror or error}: {error.filename or ""}'.rstrip(': '), file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(internal_error(error, given).code, file=sys.stderr)
+        return INTERNAL_ERROR
     modes = {'shrink': shrink, 'diff': diff, 'check': check}
-    handled = on_signals(runner)
-    on_console_close(lambda: closed(runner))
     try:
         try:
             code = modes[args.mode](args, runner)
@@ -138,7 +146,7 @@ def main(argv=None, as_program=False):
         except KeyboardInterrupt:
             code = 130
         except Exception as error:  # a bug in whittle: one sentence, the traceback in a file
-            raise internal_error(error, sys.argv[1:] if argv is None else argv)
+            raise internal_error(error, given)
     except SystemExit as stop:  # its sentence before what the end says of the user's folders
         if isinstance(stop.code, str):
             sys.stdout.flush()

@@ -299,7 +299,10 @@ def shrink(args, runner):
         if fits(ended) or not has_room(runner, 1):
             return ended, True
         probe = attempt(data).outcome
-        if not saved.kept_name and all_in_full([probe]):  # only the `.whittled.` name broke it
+        # only the `.whittled.` name broke it: its runs fail otherwise, or print a new line that a
+        # candidate under a name as long as the original's did not
+        if not saved.kept_name and all_in_full([probe]) \
+                and (not all_in_full(ended) or fits([probe])):
             if not has_room(runner, args.runs):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
@@ -323,6 +326,8 @@ def shrink(args, runner):
             # run as the search ran it, it fails as the target: if saved it does not, its name may
             # be why (a tool that runs only files named as it expects)
             saved.misnamed = sum(same_in_full(target, outcome) for outcome in ended) < args.runs
+            return ended, True
+        if all_in_full(ended):  # a new line under any name: the verdict says so, or searches again
             return ended, True
         if not strict and same(target, probe) \
                 and not all(same(target, outcome) for outcome in ended) \

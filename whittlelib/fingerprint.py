@@ -376,11 +376,11 @@ def first_error(lines):
 class Outcome(str):
     """How a run ended, as the search compares runs: `pass`, `timeout`, `output matches`, or a failure's signature
     (`exit 1: KeyError: 'price' in total`). Once shrink or diff has given the runner its input, a failure also has:
-    `full`, its strict fingerprint, a Whole, which the final check compares too (None when there is none to compare);
-    `printed`, the error as printed, cut to 300 characters, for a person to read. `basis`: when whittle read no
-    specific error message, what it compared instead (`exit code only`, `exit code and last line only`, ...)."""
-    full = None
-    printed = None
+    the attributes below, each None (or False) unless the runner, trust() or steady() set it. They are read as plain
+    attributes, except in same() and kept_tests(), which also take a plain str (the tests pass some)."""
+    full = None  # its strict fingerprint, a Whole, which the final check compares too (None: none to compare)
+    printed = None  # the error as printed, cut to 300 characters, for a person to read
+    # what was compared when no specific error message was read (`exit code only`, `exit code and last line only`, ...)
     basis = None
     text = None  # the run's output, once shrink or diff has given the runner its input (for Lines)
     tests = None  # a test runner's: (how it ended, failing_tests())
@@ -616,14 +616,13 @@ def same_in_full(target, outcome):
     whole error changed from run to run), the very same fingerprint: same()'s wildcard is safe only with the strict
     check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
     if target.full is None:
-        if getattr(target, 'unordered', False):
+        if target.unordered:
             return canon_sets(outcome) == canon_sets(target)
-        if getattr(target, 'sig_exact_re', None) is not None:
+        if target.sig_exact_re is not None:
             return target.sig_exact_re.fullmatch(outcome) is not None
         return outcome == target
     return same(target, outcome) and whole_alike(
-        target.full, outcome.full, getattr(target, 'full_re', None),
-        getattr(target, 'unordered', False)) or kept_tests(target, outcome, full=True)
+        target.full, outcome.full, target.full_re, target.unordered) or kept_tests(target, outcome, full=True)
 
 
 def in_full(outcome):

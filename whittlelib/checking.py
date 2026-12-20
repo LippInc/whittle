@@ -19,7 +19,7 @@ def trust(runner, args, what, attempt, candidate):
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
     that changes from run to run (a random value in a message) cannot judge an answer: it is dropped, and said so."""
     results = runner.repeat(attempt, candidate)
-    own = next((o for o, _ in results if getattr(o, 'own_folder', None)), None)
+    own = next((o for o, _ in results if o.own_folder), None)
     if own is not None:
         raise SystemExit(
             f'whittle: {what} failed on a whittle work folder ({own.own_folder}), not your program '
@@ -237,7 +237,7 @@ def steady(runner, attempt, candidate, target):
     matching = [o for o in again if same(target, o)]
     if all(in_full(outcome) == in_full(target) for outcome in matching):
         return True
-    if getattr(target, 'full_re', None) is not None and target.full is not None and all(
+    if target.full_re is not None and target.full is not None and all(
             o.full is not None and o.full.echoes == target.full.echoes
             and target.full_re.fullmatch(o.full) is not None for o in matching):
         return True

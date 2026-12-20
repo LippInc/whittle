@@ -2864,6 +2864,90 @@ class LinkerTest(unittest.TestCase):
                                  'make: *** [in.mk:11: build] Error 1\n')[4], 'diagnostic')
 
 
+class Port7Test(unittest.TestCase):
+    """Round 7: five things the other round-6 build did, ported (each red on eb3941d)."""
+    ROOT = os.path.join(tempfile.gettempdir(), 'whittle-t2rpmwcj')
+
+    def scope(self, name='test_invoice.py'):
+        stem, ext = os.path.splitext(name)
+        return InputScope(self.ROOT, names=[name, f'{stem}.whittled{ext}'])
+
+    def test_a_set_printed_in_another_order_is_the_same_failure(self):
+        # round 5's open 5e: Python prints a set in an order that changes with each process's
+        # string hashes, so the original's runs can agree and the answer's print another order
+        said = ('Traceback (most recent call last):\n  File "x.py", line 3, in <module>\n'
+                'ValueError: unknown keys {}\n')
+        one, two = said.format("{'tax', 'qty'}"), said.format("{'qty', 'tax'}")
+        self.assertEqual(signature(one), signature(two))
+        self.assertTrue(whole_alike(strict(one, 'tax qty'), strict(two, 'tax qty')))
+        self.assertEqual(Lines([one], Source('tax qty'), self.scope()).new([two]), '')
+        # both ways: another member, or a dict's order (insertion order: the program's), still
+        # differs
+        self.assertNotEqual(signature(one), signature(said.format("{'qty', 'cost'}")))
+        self.assertFalse(whole_alike(strict(one, ''), strict(said.format("{'qty', 'cost'}"), '')))
+        self.assertNotEqual(Lines([one], Source(''), self.scope()).new(
+            [said.format("{'qty', 'cost'}")]), '')
+        self.assertNotEqual(signature(said.format("{'a': 1, 'b': 2}")),
+                            signature(said.format("{'b': 2, 'a': 1}")))
+
+    def test_a_test_runners_own_frames_are_no_new_line(self):
+        # tester J T04 (node --test, capped): with one test left node's stack shows its runner's
+        # `Test.start` where the original's showed `Test.run`: NOT verified for the right answer
+        frames = ("AssertionError [ERR_ASSERTION]: price is not a number: 1,50\n"
+                  "    at TestContext.<anonymous> (C:\\x\\test_cart.test.js:9:12)\n"
+                  "    at Test.{} (node:internal/test_runner/test:{}:12)\n")
+        lines = Lines([frames.format('run', 1175)], Source(''), self.scope())
+        self.assertEqual(lines.new([frames.format('start', 1015)]), '')
+        python = '  File "/usr/lib/python3.12/unittest/case.py", line {}, in {}\n'
+        self.assertEqual(Lines([python.format(58, 'testPartExecutor')], Source(''), self.scope())
+                         .new([python.format(634, 'run')]), '')
+        # both ways: a frame of the program's own code is still compared
+        moved = frames.format('run', 1175).replace('TestContext.<anonymous>', 'total')
+        self.assertNotEqual(lines.new([moved]), '')
+        # and the source line Python prints under a runner's frame goes with it
+        self.assertEqual(Lines([python.format(58, 'testPartExecutor') + '    yield\n'], Source(''),
+                               self.scope()).new([python.format(634, 'run')
+                                                  + '    self._callTestMethod(testMethod)\n']), '')
+        own = '  File "/home/u/shop/cart.py", line {}, in {}\n    {}\n'
+        self.assertNotEqual(Lines([own.format(58, 'total', 'yield')], Source(''), self.scope())
+                            .new([own.format(634, 'run', 'yield')]), '')
+        self.assertNotEqual(Lines([own.format(58, 'total', 'yield')], Source(''), self.scope())
+                            .new([own.format(58, 'total', 'return 0')]), '')
+        mine = '  File "/home/u/shop/unittest/{}.py", line 3, in check\n'  # a folder of the program's
+        self.assertNotEqual(Lines([mine.format('cart')], Source(''), self.scope())
+                            .new([mine.format('stock')]), '')
+
+    def test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling(self):
+        # tester E t01: pytest's test ids carried the run folder, which differs per worker
+        pytest = ('FAILED {}::test_rate_bad_divisor - ZeroDivisionError: division by zero\n'
+                  "FAILED {}::test_rate_missing_country - KeyError: 'IT'\n"
+                  '3 failed, 9 passed in 0.1s\n')
+        root, slash = self.ROOT, self.ROOT.replace('\\', '/')
+        places = [r'..\..\..\..\whittle-t2rpmwcj\16988\test_invoice.py',
+                  '../../whittle-t2rpmwcj/245964/test_invoice.py',
+                  root + os.sep + '84344' + os.sep + 'test_invoice.py',
+                  slash + '/7/test_invoice.whittled.py',
+                  'file:///' + slash.lstrip('/') + '/9/test_invoice.py',
+                  'whittle-t2rpmwcj.16988.test_invoice.py',
+                  root.replace('\\', '\\\\') + '\\\\31\\\\test_invoice.py', 'test_invoice.py']
+        signatures = {signature(pytest.format(place, place), self.scope()) for place in places}
+        self.assertEqual(len(signatures), 1, signatures)
+        unittest_ = ('ERROR: {} (unittest.loader._FailedTest.{})\n' + '-' * 70
+                     + '\nImportError: Failed to import test module\n')
+        linux = [signature(unittest_.format(f'/tmp/whittle-t2rpmwcj/{n}/test_invoice', 'x'),
+                           InputScope('/tmp/whittle-t2rpmwcj', names=['test_invoice.py']))
+                 for n in (1353, 1354)]
+        self.assertEqual(linux[0], linux[1])
+        # both ways: a folder that is not whittle's still tells two tests apart
+        real = '../../real-{}/16988/test_invoice.py'
+        other = {signature(pytest.format(real.format(n), 'test_invoice.py'), self.scope())
+                 for n in (1, 2)}
+        self.assertEqual(len(other), 2, other)
+        lines = Lines([pytest.format(places[0], places[0])], Source(''), self.scope())
+        self.assertEqual(lines.new([pytest.format(places[1], places[4])]), '')
+        self.assertNotEqual(lines.new([pytest.format(real.format(1), places[1])]), '')
+
+
 def alive(pid):
     """Is a process with this id still running?"""
     if os.name == 'nt':

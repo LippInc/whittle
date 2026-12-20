@@ -9,6 +9,9 @@ from .search import search_cap
 
 # the fewest runs a search with every line in its check may take (see search_and_check)
 LINED_RUNS = 300
+# characters of output the searches keep (Ran outcomes), so that no search runs a candidate twice;
+# each outcome counts OUTCOME_SIZE more for itself
+SEEN_TEXT, OUTCOME_SIZE = 32_000_000, 200
 
 
 def trust(runner, args, what, attempt, candidate):
@@ -112,6 +115,27 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
         set_aside = (what(answer), checked.how_it_differs())
         strict = True  # once: a second answer that fails otherwise is NOT verified
         runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS) if lined else None
+
+
+class Outcomes:
+    """Each candidate's outcome in the searches, by a key of its bytes (or of the changes chosen): run
+    once, then remembered, so the search again runs nothing the first search ran (its check is the
+    first's and more, read from the same outcome), nor a round what an earlier one did. Up to
+    SEEN_TEXT characters of output are kept; past that a candidate runs again. The original's own
+    runs (trust, steady) and an answer's check never come from here: they run again on purpose."""
+
+    def __init__(self, attempt):
+        self.attempt, self.seen, self.kept = attempt, {}, 0
+
+    def __call__(self, key, candidate):
+        outcome = self.seen.get(key)
+        if outcome is None:
+            outcome = self.attempt(candidate).outcome
+            size = len(outcome.text or '') + OUTCOME_SIZE
+            if self.kept + size <= SEEN_TEXT:
+                self.kept += size
+                self.seen[key] = outcome
+        return outcome
 
 
 def with_lines(alike, lines):

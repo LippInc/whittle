@@ -9,7 +9,7 @@ from .files import ignores_case
 from .runner import Ran, decoded
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
-from .checking import Checked, compared_by, hint, search_and_check, trust, with_lines
+from .checking import Checked, Outcomes, compared_by, hint, search_and_check, trust, with_lines
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
@@ -39,9 +39,18 @@ def diff(args, runner):
                          f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
                          'on something outside GOOD and BAD')
 
+    ran = Outcomes(attempt)  # each candidate's outcome, for every search: none runs twice
+    number = {id(edit): n for n, edit in enumerate(edits)}
+
+    def outcome_of(chosen):
+        """A candidate's outcome, remembered; GOOD itself (no change chosen) runs again each time: that is how a
+        GOOD that starts to fail during the search is caught."""
+        key = tuple(number.get(id(edit), -1) for edit in chosen)
+        return attempt(chosen).outcome if not key or -1 in key else ran(key, chosen)
+
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
-        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, attempt(chosen).outcome),
+        answer = reduce(runner, changes.rounds, edits, lambda chosen: alike(target, outcome_of(chosen)),
                         lambda chosen: None)
         if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             good_failed()

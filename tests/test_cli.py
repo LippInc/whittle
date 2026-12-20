@@ -3,6 +3,7 @@
 Run from the repository root with only the standard library:   python -m unittest discover -s tests
 The git tests skip themselves when git is not installed.
 """
+import collections
 import contextlib
 import json
 import re
@@ -2169,6 +2170,58 @@ class EveryLineTest(CliTest):
                       'never did:\n  answer:   note: the configuration file name has two dots\n  original: ', out)
         self.assertNotIn('flaky', out)
 
+    TWO_PHASE = ('import sys\n'
+                 't = open(sys.argv[1], encoding="utf-8").read()\n'
+                 'if len(t) < 400:\n'
+                 '    print("extra unexpected diagnostic line")\n'
+                 '    print("ERROR: failed")\n'
+                 '    sys.exit(1)\n'
+                 'if "KEEP" in t:\n'
+                 '    print("normal header line")\n'
+                 '    print("ERROR: failed")\n'
+                 '    sys.exit(1)\n')
+
+    def test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside(self):
+        # tester J T04: under --max-runs the search again stopped inside its first round, and the
+        # report said `605 bytes -> 605 bytes; saved to blk.whittled.txt` while the file held the
+        # 0 bytes it had set aside: the size line and the saved file must be the same bytes
+        prog = self.write('two_phase.py', self.TWO_PHASE)
+        blocks = ''.join(f'sec_{i:02d}:\n  a=1\n  b=2\n' for i in range(30))
+        path = self.write('blk.txt', blocks + 'KEEP\n')
+        for runs in (16, 40):  # both ways: out of runs, and with runs enough to shrink and verify
+            code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--max-runs', str(runs),
+                                '--', PY, prog, '{}')
+            said = re.search(r'^605 bytes -> (\d+) bytes .*; saved to ', out, re.M)
+            self.assertIsNotNone(said, out)
+            self.assertEqual(len(read(os.path.join(self.dir, 'blk.whittled.txt'))), int(said[1]), out)
+            if runs == 16:
+                self.assertEqual(code, 1, out)
+                self.assertIn('NOT verified', out)
+                self.assertIn('the earlier search found 0 bytes, which was set aside', out)
+            else:
+                self.assertEqual(code, 0, out)
+                self.assertLess(int(said[1]), 605, out)
+
+    def test_a_search_again_runs_no_candidate_the_first_search_ran(self):
+        # tester E t22, J T04: a search again began from the input and ran again what the first
+        # search had run; its check is the first's and more, read from the same outcome
+        log = os.path.join(self.dir, 'seen.log')
+        logged = self.write('logged.py', 'import runpy, sys\n'
+                            'open(%r, "a").write(open(sys.argv[-1], "rb").read().hex() + "\\n")\n'
+                            'sys.argv = sys.argv[1:]\n'
+                            'runpy.run_path(sys.argv[0], run_name="__main__")\n' % log)
+        path = self.write('job.cfg', self.CONFIG)
+        code, out = whittle('shrink', path, '-j', '4', '--', PY, logged, fixture('shards.py'), '{}')
+        self.assertIn('so whittle searches again from the start, comparing every line too', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        with open(path, 'rb') as f:
+            original = f.read().hex()
+        with open(os.path.join(self.dir, 'job.whittled.cfg'), 'rb') as f:
+            answer = f.read().hex()
+        runs = collections.Counter(read(log).decode().split())
+        again = {data: n for data, n in runs.items() if n > 1 and data not in (original, answer)}
+        self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
+
 
 class Round6CliTest(CliTest):
     """End-to-end CLI tests for Round 6 classes."""
@@ -2310,6 +2363,9 @@ class Round6CliTest(CliTest):
         self.assertNotIn('\nverified:', out)
         self.assertIn('NOT verified:', out)
         self.assertIn('set aside', out)
+        said = re.search(r'^\d+ bytes -> (\d+) bytes .*; saved to ', out, re.M)
+        self.assertIsNotNone(said, out)
+        self.assertEqual(len(read(os.path.join(self.dir, 'big.whittled.txt'))), int(said[1]), out)
 
     def test_test_file_with_run_folder_in_nodeids_shrinks_and_verifies(self):
         # class 4d (E t01/t17/t20): runner prints staged path in test ids

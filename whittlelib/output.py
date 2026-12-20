@@ -135,13 +135,20 @@ WRAPPER = re.compile(
     r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
     re.I,
 )
-# an exception whose message only says that a child command/process failed (Node's `Error: Command failed`, Python's
-# `subprocess.CalledProcessError`, execa's `ExecaError`, Ruby Rake's `Command failed with status`, Gradle's `ExecException`)
-LAUNCHER_HEAD = re.compile(r'\b(?:CalledProcessError|ExecaError)\b|(?:^|:\s+)Command failed\b', re.I)
-LAUNCHER_SUBJECT = re.compile(r'\b(?:command|process|subprocess|child)\b', re.I)
-LAUNCHER_EXIT = re.compile(
-    r"\b(?:non-zero exit|exited with (?:code|status|exit code)|didn't exit successfully"
-    r'|terminated with (?:code|status|signal)|failed with (?:exit )?(?:code|status))\b',
+# an exception whose type or message explicitly reports that a child command/process failed (Python's
+# `subprocess.CalledProcessError`, Node's `Error: Command failed` and execa's `ExecaError`, Ruby Rake's
+# `Command failed with status`, Gradle/Apache `ExecException`/`ExecuteException`, etc.) — never an application's
+# own generic exception whose message merely mentions a business "process" and HTTP/domain "status"
+LAUNCHER_TYPE = re.compile(
+    r'\b(?:CalledProcessError|SubprocessError|ExecaError|Exec(?:ute)?Exception'
+    r'|Process(?:Execution|Failed)(?:Error|Exception)'
+    r'|(?:Shell)?Command(?:Execution|Failed)?(?:Error|Exception|Failed)'
+    r'|ExitError|UnexpectedExit|ErrorReturnCode(?:_\d+)?)\b'
+)
+LAUNCHER_HEAD = re.compile(r'(?:^|:\s+)Command failed\b', re.I)
+RUST_PANIC_END = re.compile(
+    r"^\s*(?:note: run with `RUST_BACKTRACE=|error:\s+process didn't exit successfully\b"
+    r'|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error))',
     re.I,
 )
 NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
@@ -564,7 +571,8 @@ class InputScope:
 # loggers): never ERROR/FATAL/SEVERE/CRITICAL
 LOG_NOISE_LEVEL = re.compile(
     r'^\s*(?:\[(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\]'
-    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
+    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\s+\S)'
+    r'|(?:FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
 )
 LOG_TS_LEVEL = re.compile(
     r'^\s*\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?'
@@ -752,8 +760,7 @@ def is_launcher_error(statement):
     """Does an exception's statement only report that a child command or process exited non-zero, rather than a failure
     in the program itself?"""
     head = ' '.join(line.strip() for line in statement[:3] if line.strip())[:2000]
-    return bool(LAUNCHER_HEAD.search(head)
-                or LAUNCHER_SUBJECT.search(head) and LAUNCHER_EXIT.search(head))
+    return bool(LAUNCHER_TYPE.search(head) or LAUNCHER_HEAD.search(head))
 
 
 def strip_launcher_blocks(lines):
@@ -847,15 +854,16 @@ def strip_launcher_blocks(lines):
 
 
 def rust_panic(lines, place):
-    """A Rust panic (`thread '...' panicked at file:line:col:` and its message lines underneath, up to a blank line
-    or a driver line like cargo's `error: process didn't exit successfully:`)."""
+    """A Rust panic (`thread '...' panicked at file:line:col:` and its message lines underneath, up to a blank line,
+    Rust's `note: run with `RUST_BACKTRACE=` hint, or an anchored driver trailer like cargo's
+    `error: process didn't exit successfully:`)."""
     at = next((i for i in range(len(lines) - 1, -1, -1) if RUST_PANIC_LOC.match(lines[i])), None)
     if at is None:
         return None
     end = at + 1
-    while end < len(lines) and lines[end].strip() and not WRAPPER.search(lines[end]):
+    while end < len(lines) and lines[end].strip() and not RUST_PANIC_END.match(lines[end]):
         end += 1
-    said = [line.rstrip() for line in lines[at:end] if not line.startswith('note: run with `RUST_BACKTRACE=')]
+    said = [line.rstrip() for line in lines[at:end]]
     return Failure(said, [], place, [], 'line')
 
 
@@ -915,9 +923,11 @@ def stack_header_failure(lines, inputs=None):
         raw_said = [line.strip() for line in lines[start:top + 1] if line.strip() and not is_log_noise(line)]
         if not raw_said:
             continue
-        if lines[i].strip().lower() == 'stack trace:' and (
-                SAID.search('\n'.join(raw_said)) or any(FRAME_LINE.match(line) for line in below)):
-            continue
+        above = '\n'.join(line for line in lines[max(0, i - 40):i] if not is_log_noise(line))
+        if SAID.search(above) or any(
+                not LUA_FRAME.match(line) and (FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line))
+                for line in below):
+            return None
         first = STACK_MSG_PREFIX.sub('', raw_said[0], count=1).strip()
         said = [first or raw_said[0]] + raw_said[1:]
         return Failure(said, [], _stack_header_frames(below, inputs), [], 'exception')
@@ -965,7 +975,8 @@ def single_failure(text, inputs=None, _peeled=False):
             peeled = strip_launcher_blocks(lines)
             if peeled != lines:
                 inner = single_failure('\n'.join(peeled), inputs, _peeled=True)
-                if inner.form in ('exception', 'diagnostic', 'line'):
+                if inner.form in ('exception', 'diagnostic') or (
+                        inner.form == 'line' and inner.said and not is_log_noise(inner.said[0])):
                     return inner
         return Failure(said, causes, frames or place, tests, 'exception')
     if panic:
@@ -1431,8 +1442,10 @@ def error_lines(lines):
     kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')
-    while end < len(lines) and lines[end].strip() and not WRAPPER.search(lines[end]) \
-            and (goes_on or indent(lines[end]) > indent(lines[at])):
+    base = indent(lines[at])
+    while end < len(lines) and lines[end].strip() \
+            and not (indent(lines[end]) <= base and WRAPPER.search(lines[end])) \
+            and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind
 

@@ -272,6 +272,61 @@ class LauncherExceptionTest(unittest.TestCase):
         )
         self.assertIn('ValueError: failed to parse JSON', signature(app_err))
 
+    def test_launcher_peel_rejects_log_noise_and_keeps_own_exceptions(self):
+        # A WARNING: or bare INFO log line containing "error" above a real launcher traceback
+        # is never taken as the child's failure
+        for log_line in (
+            'WARNING: cache disabled, error reports will be slow',
+            'INFO retrying charge after error 502',
+        ):
+            under_log = (
+                f'{log_line}\n'
+                'Traceback (most recent call last):\n'
+                '  File "deploy.py", line 9, in <module>\n'
+                '    subprocess.run(["rsync", "-a", "src/", "host:/srv"], check=True)\n'
+                '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+                '    raise CalledProcessError(retcode, process.args)\n'
+                "subprocess.CalledProcessError: Command '['rsync', '-a', 'src/', 'host:/srv']'"
+                ' returned non-zero exit status 23.\n'
+            )
+            sig = signature(under_log)
+            self.assertIn('CalledProcessError', sig, log_line)
+            self.assertNotIn('WARNING:', sig, log_line)
+            self.assertNotIn('INFO ', sig, log_line)
+
+        # A program's own exception mentioning "process" and "failed with status" is NOT a launcher
+        own_exc = (
+            'INFO retrying charge after error 502\n'
+            'Traceback (most recent call last):\n'
+            '  File "pay.py", line 20, in charge\n'
+            '    raise RuntimeError(f"payment process failed with status {code}")\n'
+            'RuntimeError: payment process failed with status 402\n'
+        )
+        own_sig = signature(own_exc)
+        self.assertIn('RuntimeError: payment process failed with status', own_sig)
+        self.assertIn('in charge', own_sig)
+        self.assertNotIn('INFO', own_sig)
+
+        # Even above a real diagnostic line, a generic RuntimeError with process+status words is not peeled
+        own_over_diag = (
+            'billing.c:4:1: error: earlier warning note\n'
+            'Traceback (most recent call last):\n'
+            '  File "pay.py", line 20, in charge\n'
+            '    raise RuntimeError("payment process failed with status 402")\n'
+            'RuntimeError: payment process failed with status 402\n'
+        )
+        self.assertIn('RuntimeError: payment process failed with status', signature(own_over_diag))
+
+        # A real launcher exception above a genuine (non-log-noise) child error line still peels
+        real_line_child = (
+            'fatal: bad checksum in ledger.csv\n'
+            'Traceback (most recent call last):\n'
+            '  File "run.py", line 4, in <module>\n'
+            '    subprocess.run(["check", "ledger.csv"], check=True)\n'
+            "subprocess.CalledProcessError: Command '['check', 'ledger.csv']' returned non-zero exit status 1.\n"
+        )
+        self.assertEqual(signature(real_line_child), 'fatal: bad checksum in ledger.csv')
+
 
 class StackHeaderTest(unittest.TestCase):
     def setUp(self):
@@ -368,6 +423,59 @@ class StackHeaderTest(unittest.TestCase):
         )
         self.assertIn('in Demo.Validator.CheckSku', signature(csharp_st, self.data_scope))
 
+    def test_stack_header_defers_to_named_errors_and_native_frames(self):
+        # Julia MethodError separated from `Stacktrace:` by `Closest candidates are:` and blank lines
+        jl_a = (
+            'ERROR: LoadError: MethodError: no method matching f(::String)\n\n'
+            'Closest candidates are:\n'
+            '  f(::Int64)\n'
+            '   @ Main /tmp/x.jl:1\n\n'
+            'Stacktrace:\n'
+            ' [1] top-level scope\n'
+            '   @ /tmp/x.jl:3\n'
+            'in expression starting at /tmp/x.jl:3\n'
+        )
+        jl_b = jl_a.replace('f(::String)', 'f(::Nothing)')
+        self.assertIn('MethodError: no method matching f(::String)', signature(jl_a))
+        self.assertNotIn('Closest candidates', signature(jl_a))
+        self.assertNotEqual(signature(jl_a), signature(jl_b))
+
+        # PHP Fatal error with a blank line inside its message above `Stack trace:`
+        php_a = (
+            'PHP Fatal error:  Uncaught InvalidArgumentException: Invalid configuration\n\n'
+            'port: must be positive in /x.php:3\n'
+            'Stack trace:\n'
+            '#0 /x.php(5): check()\n'
+        )
+        php_b = (
+            'PHP Fatal error:  Uncaught DomainException: other\n\n'
+            'port: must be positive in /x.php:3\n'
+            'Stack trace:\n'
+            '#0 /x.php(5): check()\n'
+        )
+        self.assertIn('InvalidArgumentException', signature(php_a))
+        self.assertIn('port: must be positive', signature(php_a))
+        self.assertNotEqual(signature(php_a), signature(php_b))
+
+        # ExUnit `stacktrace:` keeps its Elixir frame instead of dropping it in stack_header_failure
+        ex_a = (
+            '  1) test parses rate (ParserTest)\n'
+            '     test/parser_test.exs:4\n'
+            '     ** (ArgumentError) invalid rate: "12%"\n'
+            '     stacktrace:\n'
+            '       lib/parser.ex:10: Parser.parse_rate/1\n'
+            '       test/parser_test.exs:5: (test)\n'
+        )
+        ex_b = ex_a.replace('lib/parser.ex:10: Parser.parse_rate/1', 'lib/parser.ex:20: Parser.parse_amount/1')
+        self.assertIn('Parser.parse_rate/1', signature(ex_a))
+        self.assertNotEqual(signature(ex_a), signature(ex_b))
+
+        # Even a custom Elixir struct (no SAID Error/Exception suffix) above `stacktrace:` defers for native frames
+        ex_custom_a = ex_a.replace('ArgumentError', 'BadState')
+        ex_custom_b = ex_b.replace('ArgumentError', 'BadState')
+        self.assertIn('Parser.parse_rate/1', signature(ex_custom_a))
+        self.assertNotEqual(signature(ex_custom_a), signature(ex_custom_b))
+
 
 class CargoPanicTest(unittest.TestCase):
     def setUp(self):
@@ -416,6 +524,56 @@ class CargoPanicTest(unittest.TestCase):
         # Alone, cargo's trailer is a weak summary target
         alone = "error: process didn't exit successfully: `target\\debug\\app.exe` (exit code: 101)\n"
         self.assertEqual(failure(alone).form, 'summary')
+
+    def test_rust_panic_keeps_message_containing_wrapper_words(self):
+        # `.expect("failed to ...")` panic messages must not be cut off by WRAPPER's unanchored `failed to`
+        expect_a = (
+            "thread 'main' panicked at src/main.rs:5:10:\n"
+            'failed to read orders.csv: Os { code: 2, kind: NotFound, message: "No such file or directory" }\n'
+            'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+        )
+        expect_b = (
+            "thread 'main' panicked at src/main.rs:5:10:\n"
+            'failed to read orders.csv: Os { code: 13, kind: PermissionDenied, message: "Permission denied" }\n'
+            'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+        )
+        sig_a, sig_b = signature(expect_a), signature(expect_b)
+        self.assertIn('NotFound', sig_a)
+        self.assertNotIn('RUST_BACKTRACE', sig_a)
+        self.assertNotEqual(sig_a, sig_b)
+
+        # Panic message with `exited with status` directly above cargo's trailer (no `note:` line)
+        no_note_a = (
+            "thread 'main' panicked at src/worker.rs:12:5:\n"
+            'worker exited with status 1: bad checksum\n'
+            "error: process didn't exit successfully: `target/debug/app` (exit code: 101)\n"
+        )
+        no_note_b = no_note_a.replace('bad checksum', 'timeout')
+        self.assertIn('bad checksum', signature(no_note_a))
+        self.assertNotIn("process didn't exit successfully", signature(no_note_a))
+        self.assertNotEqual(signature(no_note_a), signature(no_note_b))
+
+    def test_error_line_keeps_indented_continuation_with_wrapper_words(self):
+        # Indented continuation containing `exited with code` under `ERROR: ...:` stays part of the error
+        mig_a = 'ERROR: migration 0042 failed:\n  psql exited with code 3: relation "orders" does not exist\n'
+        mig_b = 'ERROR: migration 0042 failed:\n  psql exited with code 3: column "x" does not exist\n'
+        self.assertIn('relation "orders" does not exist', signature(mig_a))
+        self.assertNotEqual(signature(mig_a), signature(mig_b))
+
+        # Indented continuation containing `failed to` under `fatal: ...:` stays part of the error
+        led_a = 'fatal: could not load ledger:\n    failed to parse row 7: invalid amount "abc"\n'
+        led_b = 'fatal: could not load ledger:\n    failed to open ledger.db: locked\n'
+        self.assertIn('failed to parse row', signature(led_a))
+        self.assertNotEqual(signature(led_a), signature(led_b))
+
+        # Driver trailer at or left of the target's indentation still stops continuation
+        both = (
+            '  fatal: could not load ledger:\n'
+            '    failed to parse row 7: invalid amount "abc"\n'
+            "error: process didn't exit successfully: `target/debug/app` (exit code: 1)\n"
+        )
+        self.assertIn('failed to parse row', signature(both))
+        self.assertNotIn("process didn't exit successfully", signature(both))
 
 
 class UnicodeGutterTest(unittest.TestCase):

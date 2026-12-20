@@ -1,6 +1,11 @@
 # Known-bad check for the whittle test suite (instrument-validation rule): plants each mutant in a copy of the repo
 # and runs the named test; every line must say CAUGHT. Usage: python tests/real/mutate.py .   (from the repository root)
-import glob, os, shutil, subprocess, sys, tempfile
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 repo = sys.argv[1]
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
 MUTANTS = [
@@ -437,5 +442,7 @@ for name, old, new, test, *only in MUTANTS:
     bad += not caught
     shutil.rmtree(work, True)
 shutil.rmtree(snapshot, True)
-print(f'{len(MUTANTS) - bad - skipped} of {len(MUTANTS) - skipped} mutants ' + ('located (dry run: nothing ran)' if DRY else 'caught') + (f' ({skipped} skipped here: only another OS catches them)' if skipped else ''))
+ran_here = len(MUTANTS) - skipped
+print(f'{ran_here - bad} of {ran_here} planted bugs ' + ('located (dry run: nothing ran)' if DRY else 'caught by the tests')
+      + (f' ({skipped} more only another OS can catch)' if skipped else ''))
 sys.exit(1 if bad else 0)

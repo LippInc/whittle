@@ -357,16 +357,20 @@ def shrink(args, runner):
                         lambda: beside_it(original).outcome, name, place, siblings):
         beside.append(True)
     saved.look_before_writing()
-    checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
-                               lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
-    data = checked.answer
-    in_place = place.taken
-    if (original and checked.verified and not in_place
-            and (not data or uses_stdin(runner)) and has_room(runner, 1)):
-        run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
-        checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
-            reads_original(run_answer, place, data, target, runner)
-        )
+    try:
+        checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
+                                   lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
+        data = checked.answer
+        in_place = place.taken
+        if (original and checked.verified and not in_place
+                and (not data or uses_stdin(runner)) and has_room(runner, 1)):
+            run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
+            checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
+                reads_original(run_answer, place, data, target, runner)
+            )
+    except BaseException:  # Ctrl-C, a signal, or any stop outside the search (in the check): nothing is verified
+        saved.stopped()
+        raise
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
@@ -742,12 +746,14 @@ class AnswerFile:
         if verified:
             if not moved and data is not None:  # stopped: the file may hold a step of the search, not the answer
                 self.save(data)
+            if self.path != self.initial_path and self.previous is not None:  # moved to another name: the file
+                put_back(self.previous)  # that was at FILE.whittled.EXT before whittle comes back
             self.remove_checkpoint()
             return
         final = self.unverified
         try:
             final.parent.mkdir(parents=True, exist_ok=True)
-            if moved and self.wrote:
+            if moved and self.wrote and self.path.is_file():  # else the check ran none (its move failed): write it
                 os.replace(self.path, final)
             else:
                 write_file(final, data)
@@ -760,6 +766,25 @@ class AnswerFile:
             self.remove_checkpoint()
         if self.error is None:
             self.path, self.replaced = final, self.unverified_replaced
+
+    def stopped(self):
+        """Ctrl-C or a signal past the search, in the check: the file the check ran is not verified, so it takes the
+        other name (no file of this run keeps a name that says verified), and a file that was there before comes back.
+        Nothing is removed unless the move succeeded."""
+        if not self.wrote:
+            return
+        try:
+            self.unverified.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(self.path, self.unverified)
+        except OSError:
+            return
+        if self.kept_name:
+            with contextlib.suppress(OSError):
+                self.path.parent.rmdir()
+        if self.previous is not None:
+            put_back(self.previous)
+        self.wrote = False
+        print(f'whittle: the check did not finish; the answer, not verified, is in {self.unverified}', file=sys.stderr)
 
     def leave_whittled_name(self):
         """No file of this run stays under a name that says verified: the one the check ran (when it did not move),

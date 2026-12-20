@@ -489,6 +489,8 @@ MUTANTS = [
     ('generic frames dropped again', '            frames = [generic_frame(line.strip(), inputs) for line in below if HAS_WORD.search(line)][:1]', '            frames = []', 'test_generic_stack_trace_keeps_message_and_first_frame_as_place'),
     ('a child crash after a log line taken as handled', '    if not statement or not isinstance(statement[0], str) or not launcher:', '    if True:', 'test_a_childs_own_crash_after_a_log_line_is_its_failure'),  # review 4 HIGH-1 (t-fix4)
     # W2a: what an answer is called, and what the exit code says (whittlelib/refusals.py, shrink.py AnswerFile, cli.py exit_code)
+    ('a stop in the check keeps the verified name', '        saved.stopped()\n        raise', '        raise',
+     'test_a_stop_during_the_check_leaves_no_file_named_whittled'),
     ('a refusal classed as a file problem', "raise Refused('whittle: GOOD fails the same way too", "raise FileProblem('whittle: GOOD fails the same way too", 'test_good_failing_too_is_refused_with_3'),
     ('a file problem classed as a refusal', "raise FileProblem(f'whittle: {path} is a folder; shrink takes one file", "raise Refused(f'whittle: {path} is a folder; shrink takes one file", 'test_a_folder_where_a_file_is_needed_is_4'),
     ('a sentence of no class ends with 1', "), REFUSED)", "), 1)", 'test_a_sentence_of_no_class_ends_with_3_never_1'),

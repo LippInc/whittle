@@ -154,6 +154,41 @@ class ExitCodeTest(CliTest):
         out = proc.communicate(timeout=60)[0].decode('utf-8', 'replace')
         self.assertExits(proc.returncode, out, 128 + number)
 
+    def test_a_stop_during_the_check_leaves_no_file_named_whittled(self):
+        # the search is over and the check runs the answer at FILE.whittled.EXT: a stop there (Ctrl-C, a CI timeout's
+        # SIGTERM) must leave the unchecked answer under the not-verified name and put the user's earlier file back
+        path = self.failing_input()
+        earlier = os.path.join(self.dir, 'in.whittled.txt')
+        with open(earlier, 'w') as f:
+            f.write('an earlier answer\n')
+        checking = os.path.join(self.dir, 'checking')
+        hang = self.write('hang_in_check.py', (
+            'import os, sys, time\n'
+            'path, mark = sys.argv[1], sys.argv[2]\n'
+            'text = open(path).read()\n'
+            'if ".whittled." in os.path.basename(path) and not os.path.exists(mark):\n'
+            '    open(mark, "w").close()\n'
+            '    time.sleep(60)\n'
+            'if "BOOM" in text:\n'
+            '    print("BOOM found")\n'
+            '    sys.exit(1)\n'))
+        how = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '--', PY, hang, '{}', checking],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **how)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        deadline = time.monotonic() + 60
+        while not os.path.exists(checking) and time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(checking), 'the check never ran the answer at FILE.whittled.EXT')
+        number = getattr(signal, 'SIGBREAK', None) if os.name == 'nt' else signal.SIGINT
+        proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
+        out = proc.communicate(timeout=60)[0].decode('utf-8', 'replace')
+        self.assertExits(proc.returncode, out, 128 + number, 'not verified, is in')
+        with open(os.path.join(self.dir, 'in.unverified.txt')) as f:
+            self.assertIn('BOOM', f.read(), out)
+        with open(earlier) as f:
+            self.assertEqual(f.read(), 'an earlier answer\n', out)
+
 
 if __name__ == '__main__':
     unittest.main()

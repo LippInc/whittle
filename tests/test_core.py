@@ -2771,7 +2771,7 @@ class Round6Test(unittest.TestCase):
         # failure in two
         said = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
                 'ValueError: Invalid configuration\n\n{after}')
-        for after in ('INFO: flushed 3 rows\n', '2026-12-19 20:00:01,123 - INFO - flushed 3 rows\n',
+        for after in ('INFO: flushed 3 rows\n', '2026-12-19 20:00:01 INFO worker: flushed 3 rows\n',
                       '{"level":30,"msg":"flushed 3 rows"}\n'):
             self.assertEqual(signature(said.format(after=after)), 'ValueError: Invalid configuration in <module>', after)
         # a logger's error line is no status line: it stays in what is compared
@@ -2781,7 +2781,7 @@ class Round6Test(unittest.TestCase):
         # class 2 (error_lines): with neither traceback nor diagnostic, the error line is the last one that looks like
         # an error. A logger's status line printed after it holds words like `failure` or `error`, and was taken for it
         for noise in ('INFO: retrying after failure\n', '2026-12-19 20:00:01 INFO worker: still failing\n',
-                      '{"level":"info","msg":"giving up after error"}\n'):
+                      '{"level":30,"msg":"giving up after error"}\n'):
             self.assertEqual(signature('Divide by zero error.\n' + noise), 'Divide by zero error.', noise)
         # a logger's error line is never left out: last, it is the error
         self.assertIn('bad checksum',

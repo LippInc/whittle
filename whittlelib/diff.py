@@ -4,6 +4,7 @@ import contextlib
 import os
 import sys
 
+from .text import plural
 from .masking import Source
 from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
@@ -11,8 +12,9 @@ from .files import ignores_case
 from .places import Original, Watch, names_work_folder, shown
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
-from .search import has_room, reduce, search_cap
-from .checking import Checked, Outcomes, compared_by, hint, search_and_check, trust, with_lines
+from .search import has_room, hit_internal_cap, reduce, search_cap
+from .checking import (Checked, Outcomes, compared_by, hint, search_and_check, trust, uses_stdin,
+                       with_lines)
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
@@ -86,6 +88,8 @@ def diff(args, runner):
 
     runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
     runner.inputs = changes.scope
+    if uses_stdin(runner):
+        print("no `{}` in the command, so whittle sends the input on stdin")
     changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
     work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
@@ -111,21 +115,22 @@ def diff(args, runner):
               'errors')
         strict = True
     checked = search_and_check(runner, target, strict, search, check, attempt, edits,
-                               lambda answer: f'{len(answer)} of {len(edits)} changes')
+                               lambda answer: f'{len(answer)} of {plural(len(edits), "change")}')
     answer = checked.answer
     if checked.interrupted:
         changes.put_back()
-        print(f'{len(answer)} of {len(edits)} changes so far ({checked.searched} runs):')
+        print(f'{len(answer)} of {plural(len(edits), "change")} so far ({plural(checked.searched, "run")}):')
         print(printable(show(answer)), end='')
         print(f'not verified: stopped by {runner.why}')
         return 130
     if checked.budget_exhausted:
-        print(f'{len(answer)} of {len(edits)} changes ({checked.searched} runs):')
-        print(f'NOT verified: {verdict(checked, 0)}')
+        print(f'{len(answer)} of {plural(len(edits), "change")} ({plural(checked.searched, "run")}):')
+        print(f'NOT verified: {verdict(checked, 0, runner=runner)}')
         return 1
     rest = [edit for edit in edits if edit not in answer]
     reverted_runs = [outcome for outcome, _ in runner.repeat(attempt, rest)]
     reverted = sum(same_in_full(target, outcome) for outcome in reverted_runs)
+    revert_note = ''
     # when BAD - these fails another way (e.g. broken syntax from a split edit), prefer an answer
     # whose revert passes if one exists within the run budget — without pulling in an independent
     # second bug (extra edits that alone reproduce the other failure)
@@ -137,63 +142,100 @@ def diff(args, runner):
         if room >= 2 * args.runs + 10:
             bad_rev = next(o for o in reverted_runs if o != 'pass')
             alike_fin = with_lines(same_in_full, target.lines)
-            runner.limit_search(min(max(2 * checked.searched, 60), room))
+            before_revert = runner.run_count
+            runner.limit_search(min(max(2 * checked.searched, 60), 200))
             was_stopped = runner.stopped
             alt = reduce(
                 runner, changes.rounds, edits,
                 lambda chosen: alike_fin(target, outcome_of(chosen))
                 and outcome_of([e for e in edits if e not in chosen]) == 'pass',
                 lambda chosen: None,
+                quiet=True,
             )
             hit_max = cap is not None and runner.run_count >= cap
+            revert_stopped = runner.stopped and not runner.interrupted
+            revert_internal = hit_internal_cap(runner)
             runner.limit_search(None)
             if not hit_max and not runner.interrupted:
                 runner.stopped = was_stopped
+            accepted, no_room = False, False
             if not runner.interrupted and alt and len(alt) < len(edits) and alt != answer:
                 accept = True
                 if set(answer) < set(alt) and has_room(runner, 1):
                     extra = [e for e in alt if e not in answer]
                     if same(bad_rev, attempt(extra).outcome):
                         accept = False  # extra is an independent second bug, not a revert fix
-                if accept and has_room(runner, 2 * args.runs):
-                    alt_ended = [o for o, _ in runner.repeat(attempt, alt)]
-                    alt_chk = Checked(alt, runner.run_count, alt_ended, target, runner)
-                    if alt_chk.verified:
-                        alt_rest = [e for e in edits if e not in alt]
-                        alt_rev_runs = [o for o, _ in runner.repeat(attempt, alt_rest)]
-                        if all(o == 'pass' for o in alt_rev_runs):
-                            answer, checked = alt, alt_chk
-                            rest, reverted_runs, reverted = alt_rest, alt_rev_runs, 0
+                if accept:
+                    if has_room(runner, 2 * args.runs):
+                        alt_ended = [o for o, _ in runner.repeat(attempt, alt)]
+                        alt_chk = Checked(alt, runner.run_count, alt_ended, target, runner)
+                        if alt_chk.verified:
+                            alt_rest = [e for e in edits if e not in alt]
+                            alt_rev_runs = [o for o, _ in runner.repeat(attempt, alt_rest)]
+                            if all(o == 'pass' for o in alt_rev_runs):
+                                answer, checked = alt, alt_chk
+                                rest, reverted_runs, reverted = alt_rest, alt_rev_runs, 0
+                                accepted = True
+                    else:
+                        no_room = True
+            if not accepted and not runner.interrupted and (revert_stopped or no_room):
+                spent = runner.run_count - before_revert
+                if (not revert_internal or no_room) and args.max_runs:
+                    revert_note = (f'\nwhittle looked for changes whose revert passes and stopped '
+                                   f'at --max-runs {args.max_runs} after {plural(spent, "run")} '
+                                   'without finding them')
+                else:
+                    revert_note = (f'\nwhittle looked for changes whose revert passes and stopped '
+                                   f'after {plural(spent, "run")} without finding them')
     # GOOD once more when BAD - these still failed, or a stopped search did not try them all: it must still pass
     if checked.verified and (reverted or (runner.stopped and len(answer) < len(edits))):
         good_again = runner.repeat(attempt, []) if reverted else [attempt([])]
         if any(same_in_full(target, outcome) for outcome, _ in good_again):
             good_failed()
     changes.put_back()
-    print(f'{len(answer)} of {len(edits)} changes cause it ({checked.searched} runs):')
+    print(f'{len(answer)} of {len(edits)} changes cause it ({plural(checked.searched, "run")}):')
     print(printable(show(answer)), end='')
     print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
           f'{checked.confirmed}/{args.runs}; BAD - these fails that way {reverted}/{args.runs}\n'
-          f'{verdict(checked, reverted, reverted_runs)}')
+          f'{verdict(checked, reverted, reverted_runs, runner=runner, revert_note=revert_note)}')
     if runner.slipped:
         print(runner.slip_line())
     return 0 if checked.verified else 1
 
 
-def verdict(checked, reverted, reverted_runs=()):
+def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
         prev_what, prev_reason = checked.budget_exhausted
-        return (f'runs ran out during the stricter search before it could reduce the changes\n'
+        if checked.internal_limit is not None:
+            args = getattr(runner, 'args', None)
+            advice = ('if the changes cannot be reduced without changing those lines, wrap the '
+                      'command to check only the error you want')
+            if not getattr(args, 'any_failure', False):
+                if getattr(args, 'match', None):
+                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
+                else:
+                    advice += ' (or use --any-failure if any non-zero exit counts)'
+            return (f"the stricter search hit whittle's internal {checked.internal_limit}-run cap "
+                    'before it could reduce the changes\n'
+                    f'the earlier search found {prev_what}, which was set aside because it '
+                    f'{prev_reason}\n'
+                    f'{advice}')
+        if checked.max_runs:
+            return (f'--max-runs {checked.max_runs} ran out during the stricter search before '
+                    'it could reduce the changes\n'
+                    f'the earlier search found {prev_what}, which was set aside because it '
+                    f'{prev_reason}\nraise --max-runs to finish the stricter search')
+        return ('the stricter search stopped before it could reduce the changes\n'
                 f'the earlier search found {prev_what}, which was set aside because it '
-                f'{prev_reason}\nraise --max-runs to finish the stricter search')
+                f'{prev_reason}')
     if checked.verified:
         if reverted:
             return 'other changes cause it too'
         other = sorted({str(o) for o in reverted_runs if o != 'pass'})
         if other:
             return ('so reverting just these ends this failure, though BAD - these fails '
-                    f'another way: {" | ".join(other)}')
+                    f'another way: {" | ".join(other)}' + revert_note)
         return 'so reverting just these ends this failure'
     if checked.new:
         return f'it fails as the target, but it {checked.new}'

@@ -25,6 +25,40 @@ def pieces(count):
     return f'{count:,} piece' + ('' if count == 1 else 's')
 
 
+def max_runs_cap(runner):
+    """The search cap from --max-runs alone, or None when --max-runs was not given."""
+    args = getattr(runner, 'args', None)
+    if not args or not getattr(args, 'max_runs', 0):
+        return None
+    mode = getattr(args, 'mode', None)
+    reserved = CHECKS.get(mode, 0) * getattr(args, 'runs', 0) + PROBES.get(mode, 0)
+    return args.max_runs - reserved
+
+
+def hit_internal_cap(runner):
+    """Did whittle's internal cap (`runner.limit`), rather than --max-runs, bind the search?
+    True whenever `runner.limit` is set and no stricter --max-runs cap stopped it first (so raising
+    --max-runs cannot allow more runs)."""
+    internal = getattr(runner, 'limit', None)
+    if internal is None:
+        return False
+    user = max_runs_cap(runner)
+    return user is None or internal <= user
+
+
+def stopped_early_line(runner, interrupted):
+    """Why the search stopped early, truthful for this run."""
+    if interrupted:
+        return 'stopped early: reporting the smallest failing case found so far'
+    if hit_internal_cap(runner):
+        return ("stopped early (whittle's internal run cap on the stricter search): "
+                'reporting the smallest failing case found so far')
+    if max_runs_cap(runner) is not None:
+        return (f'stopped early (--max-runs {runner.args.max_runs}): '
+                'reporting the smallest failing case found so far')
+    return 'stopped early: reporting the smallest failing case found so far'
+
+
 def search_cap(runner):
     """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
     every run, the first runs and the answer's check included, so the search stops where the check still fits.
@@ -149,12 +183,13 @@ def drop_pairs(units, fails, runner, on_better, cache, try_chunks=True, rotate=F
 
 
 def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, step=2,
-           pair_limit=PAIR_LIMIT):
+           pair_limit=PAIR_LIMIT, quiet=False):
     """Run ddmin once per round, then a pair pass on the settled answer, and return the units kept at the end.
 
     Each round regroups what the last one kept into (units, removable) groups, finer each time (shrink: blocks,
     lines, tokens; diff: files, hunks, blocks, lines); only removable groups can go. Every smaller failing case is
-    saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far.
+    saved at once, so Ctrl-C or --max-runs still leaves the best answer found so far. `quiet`: do not print
+    `stopped early` (for best-effort auxiliary searches run after the main search has finished).
     """
     def pick(chosen, groups):
         """The units of every fixed group and of the chosen removable ones (a set of group numbers), in order."""
@@ -194,6 +229,7 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
     except (Stop, KeyboardInterrupt) as stop:
         runner.stop_search(interrupted=isinstance(stop, KeyboardInterrupt))
         runner.progress.show('')
-        print('stopped early: reporting the smallest failing case found so far')
+        if not quiet:
+            print(stopped_early_line(runner, isinstance(stop, KeyboardInterrupt)))
     runner.progress.show('')
     return kept

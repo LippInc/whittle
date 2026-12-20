@@ -596,6 +596,55 @@ class ShrinkTest(CliTest):
                 self.assertIn(said, out)
                 self.assertEqual(code, exit_code, out)
 
+    # a loader that stops at the first key set twice in a section and names no key, only where it is (tomllib's
+    # `Cannot overwrite a value (at line 13, column 10)`), as python 3.9 has no tomllib
+    DUPLICATE_KEYS = ('import sys\nseen, section = set(), ""\n'
+                      'for number, line in enumerate(open(sys.argv[1]).read().split("\\n"), 1):\n'
+                      '    line = line.strip()\n'
+                      '    if line.startswith("["):\n        section = line\n        continue\n'
+                      '    if "=" not in line:\n        continue\n'
+                      '    key = (section, line.split("=")[0].strip())\n'
+                      '    if key in seen:\n'
+                      '        raise ValueError(f"Cannot overwrite a value (at line {number}, column {len(line) + 1})")\n'
+                      '    seen.add(key)\n')
+
+    def test_a_message_that_names_only_a_line_keeps_the_place_it_names(self):
+        # held-out attacker set 5, H08: a TOML file with two duplicate keys, `ttl` in [cache] first, then `pool` in
+        # [database]; the masked message reads alike for both, and whittle verified `pool=5\npool=10`, a place the
+        # original never failed at
+        loader = self.write('load.py', self.DUPLICATE_KEYS)
+        path = self.write('app.toml', '# settings\ntitle = "inventory"\nversion = 3\n\n[server]\nhost = "0.0.0.0"\n'
+                                      'port = 8080\n\n[cache]\nenabled = true\nttl = 60\nttl = 120\n\n[database]\n'
+                                      'url = "postgres://db/inventory"\npool = 5\npool = 10\n')
+        code, out = whittle('shrink', path, '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        answer = read(os.path.join(self.dir, 'app.whittled.toml'))
+        self.assertEqual(answer.count(b'ttl'), 2, out)
+        self.assertNotIn(b'pool', answer, out)
+
+    def test_a_line_number_of_another_file_named_in_the_message_holds_nothing(self):
+        # the known-bad for the rule above: `rules.py, line 2` is a line of the program's own file, not the input's,
+        # so the input's line 2 is no place to keep, and the answer is the bad item alone
+        check = self.write('check.py', 'import sys\nif "BAD" in open(sys.argv[1]).read():\n'
+                                       '    raise ValueError("rule failed (rules.py, line 2)")\n')
+        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\nBAD\ndelta four\n')
+        code, out = whittle('shrink', path, '--', PY, check, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')).strip(), b'BAD', out)
+
+    def test_a_json_error_at_a_line_still_shrinks_and_verifies(self):
+        # json names only where it stopped (`line 41 column 7`): the answer keeps a word of that line, and is small
+        loader = self.write('load.py', 'import json, sys\njson.loads(open(sys.argv[1]).read())\n')
+        rows = [f'    {{\n      "name": "n{i}",\n      "price": {i},\n      "qty": {2 * i}\n    }}' for i in range(12)]
+        rows[7] = rows[7].replace('"price": 7,', '"price": 7')  # the next line, `"qty": 14`, is where it stops
+        path = self.write('doc.json', '{\n  "items": [\n' + ',\n'.join(rows) + '\n  ]\n}\n')
+        code, out = whittle('shrink', path, '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target', out)
+        answer = read(os.path.join(self.dir, 'doc.whittled.json'))
+        self.assertLess(len(answer), 40, out)
+        self.assertIn(b'qty', answer, out)  # the word after the missing comma, where json stopped
+
     @unittest.skipIf(os.name == 'nt', 'on Windows only a run that hangs has its tree killed')
     def test_what_a_run_leaves_in_the_background_is_killed(self):
         mark = os.path.join(self.dir, 'mark')

@@ -22,7 +22,7 @@ from .masking import Whole
 from .refusals import Usage
 from .scope import work_folder_error
 from .traces import ERRORISH
-from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
+from .fingerprint import Outcome, as_printed, failing_tests, failure, pointed_at, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
@@ -244,7 +244,7 @@ class Runner:
             text = head_and_tail(out) + '\n' + head_and_tail(err)
             if alias:
                 text = text.replace(*alias)
-            ran = Ran(self.fingerprint(code, text), time.monotonic() - start)
+            ran = Ran(self.fingerprint(code, text, arg), time.monotonic() - start)
             if code is None and not self.closing:  # killed at the timeout
                 ran = Late(*ran)
                 ran.runner, ran.limit = self, limit
@@ -281,9 +281,10 @@ class Runner:
                     return
                 time.sleep(0.005)  # then reap them, and take what they started, which comes back to whittle now
 
-    def fingerprint(self, code, text):
+    def fingerprint(self, code, text, arg=None):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
-        Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too."""
+        Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too, and the words
+        of the line of `arg` (the file run) its message points at (pointed_at)."""
         if self.args.match:
             if not self.matches(text):
                 return Outcome('no match')
@@ -313,6 +314,7 @@ class Runner:
         if self.source is not None:
             full = render_in_full(parsed, self.source)
             outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
+            outcome.pointed = pointed_at(parsed.said, arg, self.inputs) if parsed.form != 'tests' else None
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):

@@ -243,6 +243,7 @@ class Checked:
         self.budget_exhausted = budget_exhausted
         self.internal_limit = internal_limit
         self.max_runs = runner.args.max_runs
+        self.ignored_input = None
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
@@ -257,7 +258,8 @@ class Checked:
     def verified(self):
         """Did every run of the check fail as the target, in full, printing nothing the original
         never did?"""
-        return not self.budget_exhausted and self.confirmed == self.verified_runs and not self.new
+        return not self.budget_exhausted and self.ignored_input is None \
+            and self.confirmed == self.verified_runs and not self.new
 
     @property
     def label(self):
@@ -321,9 +323,21 @@ def compared_by(target):
     return f'; compared by {target.basis}' if target.basis else ''
 
 
+def uses_stdin(runner):
+    """Whether this run feeds a single input file to the command's stdin (no `{}` in the command)."""
+    args = runner.args
+    if any('{}' in word for word in runner.typed):
+        return False
+    if getattr(args, 'mode', None) == 'shrink':
+        return True
+    return (getattr(args, 'mode', None) == 'diff' and not getattr(args, 'env', False)
+            and len(getattr(args, 'inputs', ())) >= 2 and os.path.isfile(args.inputs[1]))
+
+
 def hint(runner, target):
     """For a failure that does not depend on the input, what may cause it in how whittle was called, else '': a
-    --timeout too short for the program, or a `{}` inside a word (code such as `d={}`) taken for the input's place."""
+    --timeout too short for the program, a `{}` inside a word (code such as `d={}`) taken for the input's place,
+    or no `{}` at all (so the input went to stdin rather than by path)."""
     text = ''
     if target == 'timeout':
         text += f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
@@ -331,4 +345,14 @@ def hint(runner, target):
     if inside:
         text += (f"\n`{{}}` inside {cut(inside[0], 40)!r} was replaced by the input's path too: if that is code, "
                  'not a path, put the code in a file')
+    if uses_stdin(runner) and target != 'timeout':
+        name = os.path.basename(runner.args.inputs[-1]) if runner.args.inputs else 'the file'
+        if runner.args.mode == 'diff':
+            text += (f"\nno `{{}}` in the command, so whittle sent {name} on stdin: if the command "
+                     'reads a file by path, pass `{}`; if it reads a file by name from disk, diff '
+                     'two folders instead')
+        else:
+            text += (f"\nno `{{}}` in the command, so whittle sent candidates on stdin rather than "
+                     f"by path: if the command reads {name} by path, pass `{{}}`; if it reads {name} "
+                     'by name from disk, use `whittle diff GOOD BAD -- ...` on two folders')
     return text

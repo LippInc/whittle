@@ -12,7 +12,8 @@ from .places import Original, Watch, names_work_folder, shown
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
-from .checking import Checked, Outcomes, compared_by, hint, search_and_check, trust, with_lines
+from .checking import (Checked, Outcomes, compared_by, hint, search_and_check, trust, uses_stdin,
+                       with_lines)
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
@@ -86,6 +87,8 @@ def diff(args, runner):
 
     runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
     runner.inputs = changes.scope
+    if uses_stdin(runner):
+        print("no `{}` in the command, so whittle sends the input on stdin")
     changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
     work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])

@@ -14,7 +14,7 @@ from .places import Original, Siblings, Watch, names_work_folder, same_length, s
 from .runner import decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
-from .checking import Outcomes, compared_by, hint, search_and_check, trust
+from .checking import Outcomes, compared_by, hint, search_and_check, trust, uses_stdin
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -312,6 +312,8 @@ def shrink(args, runner):
 
     runner.source = Source(decoded(original))
     runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
+    if uses_stdin(runner):
+        print("no `{}` in the command, so whittle sends the input on stdin")
     first = [runner.run(path)]  # the original where it is: the target is what the command does
     wrote = watch.first_run()
     if wrote:
@@ -341,9 +343,16 @@ def shrink(args, runner):
     checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
                                lambda data: f'{len(data):,} bytes')  # strict from the start: --match, a timeout
     data = checked.answer
+    if (not data and original and checked.verified and not place.taken
+            and target != 'timeout' and has_room(runner, 1)):
+        checked.ignored_input = reads_original(here, place, target, saved)
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
+    if checked.ignored_input is not None and not saved.replaced:
+        with contextlib.suppress(OSError):
+            saved.path.unlink()
+        saved.discarded = True
     # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
     # hold what the size line names
     if checked.interrupted or checked.budget_exhausted:
@@ -355,12 +364,30 @@ def shrink(args, runner):
     if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
-        print('---\n' + printable(data.decode('utf-8', 'replace')))
+        if checked.ignored_input is None:
+            print('---\n' + printable(data.decode('utf-8', 'replace')))
     if saved.error:
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
     return 0 if checked.verified and not saved.error else 1
+
+
+def reads_original(here, place, target, saved):
+    """An empty answer verified without running in place: check once with the original file itself
+    emptied on disk. If the failure changes, the command ignored the candidate (stdin or `{}`) and
+    read the original from disk instead; return that outcome so the 0-byte answer is not called
+    verified."""
+    try:
+        place.take()
+    except OSError:
+        return None
+    place.write(b'')
+    probe = here(str(saved.path), saved.alias).outcome
+    if same_in_full(target, probe) \
+            and (target.lines is None or not target.lines.new([probe.text or ''])):
+        return None
+    return probe
 
 
 def runs_as_here(runner, target, copied, side, name, place, siblings):
@@ -444,6 +471,18 @@ def verdict(checked, runner):
         return ('NOT verified: the stricter search stopped before it could shrink the input\n'
                 f'the earlier search found {prev_what}, which was set aside because '
                 f'it {prev_reason}')
+    if checked.ignored_input is not None:
+        name = os.path.basename(runner.args.inputs[0])
+        if uses_stdin(runner):
+            return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "
+                    f"but emptying {name} on disk changed the failure ({checked.ignored_input})\n"
+                    f"the command reads {name} from disk instead of stdin: if it takes a file "
+                    f"path, pass `{{}}`; if it reads {name} by name, use `whittle diff GOOD BAD "
+                    '-- ...` on two folders')
+        return (f"NOT verified: the command ignored the candidate passed for `{{}}` and read "
+                f"{name} from disk instead (emptying {name} changed the failure to: "
+                f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "
+                'name, or use `whittle diff GOOD BAD -- ...` on two folders')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
     if checked.new:
@@ -498,6 +537,7 @@ class AnswerFile:
         self.kept_name = False  # saved under the original's name, in its own folder
         self.alias = None  # as STEM_whittled.EXT: (that stem, the original's), as its output reads
         self.error = None  # why the answer could not be saved, if it could not
+        self.discarded = False  # bogus 0-byte file removed because the command read the original from disk
         if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
             raise SystemExit(f'whittle: the answer goes to {self.path}, which is a folder or read-only, or a pipe or a '
                              'device; move it out of the way')  # not after it: a pipe no one reads (mkfifo) hung
@@ -580,6 +620,6 @@ class AnswerFile:
 
     def where(self):
         """Where the answer went, for the report."""
-        if self.error:
+        if self.error or self.discarded:
             return '; not saved'
         return f"; saved to {self.path}{' (kept original name)' if self.kept_name else ''}{self.replaced}"

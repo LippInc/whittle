@@ -132,6 +132,8 @@ def shrink(args, runner):
     string_commas = not keep_commas and bool(DANGLING.search(original))
     saved = AnswerFile(path)
     place = Original(path)
+    place.whole = original  # at the end FILE holds these bytes again, or whittle says where they are
+    mode = os.stat(path).st_mode
     siblings = Siblings(path)
     beside = []  # set once the candidates run as siblings of the original
     placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
@@ -312,11 +314,25 @@ def shrink(args, runner):
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
               f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
               'what the runs before it left, as yours do')
+    try:
+        if place.first_ran(original, mode):
+            runner.fewer_jobs(1)
+            print(f'the command changes {name} itself when it runs, so whittle gives each run of the '
+                  f'original its original bytes (kept in {shown(place.backup)} until whittle puts '
+                  'them back at the end)')
+    except OSError as error:
+        raise SystemExit(f'whittle: the command changed {path} when it ran, and whittle cannot keep '
+                         f'its original bytes beside it to give each run the same input '
+                         f'({error.strerror or error}: {error.filename})')
 
     def original_here(_):
         with contextlib.suppress(IndexError):
             return first.pop()
-        return here(path)
+        place.before_run()
+        try:
+            return here(path)
+        finally:
+            place.after_run()
     target = trust(runner, args, path, original_here, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{compared_by(target)})')
     work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
@@ -424,8 +440,10 @@ def watched(runner, path, place, saved, siblings):
     def own(candidate):
         answer = os.path.abspath(saved.stem)
         mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
-                answer + '.whittled.d'}
-        if place.taken or place.changed:  # changed: said once, by place
+                answer + '.whittled.d', *place.kept, *place.saved}
+        if place.first is not None:
+            mine.add(place.first[0])
+        if place.taken or place.changed or place.handled:  # said by place
             mine.add(place.path)
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)
@@ -534,13 +552,20 @@ class AnswerFile:
     def run(self, runner, here, data):
         """The saved answer's outcomes in --runs runs, run as the user will run it: where it is
         saved, beside the original (in its own folder once it keeps the original's name), from the
-        start folder (`here`). Each run sees what the runs before it left, as the user's repeated
-        runs do, a rewrite of the answer too (a formatter); after the last the file holds `data`."""
-        ended = [outcome for outcome, _ in
-                 runner.repeat(lambda _: here(str(self.path), self.alias), self.path)]
-        with contextlib.suppress(OSError):
-            if self.path.read_bytes() != data:
-                write_file(self.path, data)
+        start folder (`here`). Each run sees what the runs before it left in the folder, as the
+        user's repeated runs do, but the answer itself as saved: a command that deletes or rewrites
+        what it reads (a formatter) gets it again, as each run of the original does; after the last
+        the file holds `data`."""
+        def as_saved():
+            with contextlib.suppress(OSError):
+                if not self.path.is_file() or self.path.read_bytes() != data:
+                    write_file(self.path, data)
+
+        def one(_):  # (a command that changes what it reads runs one at a time: see first_ran)
+            as_saved()
+            return here(str(self.path), self.alias)
+        ended = [outcome for outcome, _ in runner.repeat(one, self.path)]
+        as_saved()
         return ended
 
     def move_to_sibling_name(self, data, as_long=False):

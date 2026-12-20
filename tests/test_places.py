@@ -249,7 +249,8 @@ class PlacesTest(CliTest):
                          'the backup is the original')
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')  # any next start
         self.assertEqual(code, 0, out)
-        self.assertIn('job.py holding a candidate: it is back as it was', out)
+        self.assertIn('job.py holding a candidate or what its command wrote there: it is back as '
+                      'it was', out)
         self.assertNotIn('whittle-killed', out)
         self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
 

@@ -456,6 +456,129 @@ class ReviewTest(Project):
         self.assertIn('GOOD: pass', out)
 
 
+# a command that changes what it reads: counts its runs in WT_COUNTER as it starts, reads the
+# file, then deletes it (HOW=delete) or writes other bytes over it (HOW=rewrite), sleeps SLOW s,
+# and fails when what it read holds BUG
+CHANGES = ('import os, sys, time\nctr = os.environ.get("WT_COUNTER")\nif ctr:\n'
+           '    with open(ctr, "a") as f:\n        f.write("x")\n'
+           'p = sys.argv[1]\ndata = open(p, "rb").read()\n'
+           'if os.environ.get("HOW") == "delete":\n    os.remove(p)\n'
+           'else:\n    open(p, "wb").write(b"REWRITTEN BY THE COMMAND\\n")\n'
+           'time.sleep(float(os.environ.get("SLOW", "0")))\n'
+           'if b"BUG" in data:\n    raise ValueError("bug in what it read")\n')
+# a formatter: strips trailing blanks from the file it is given, writes it back, then checks it
+FORMATTER = ('import sys\np = sys.argv[1]\ndata = open(p).read()\n'
+             'open(p, "w").write("\\n".join(l.rstrip() for l in data.splitlines()) + "\\n")\n'
+             'if "BUG" in data:\n    raise ValueError("bug")\n')
+
+
+class SelfChangingTest(Project):
+    """A command that deletes or rewrites the file it reads: every run of the original sees the
+    original bytes, the input holds them again at the end, and an edit of yours is never lost."""
+    wait_until = ReviewTest.wait_until
+
+    def lines(self, n, bug_at, blank=''):
+        return ''.join(f'row {i}{blank}{" BUG" if i == bug_at else ""}\n' for i in range(n))
+
+    def shrinks_and_puts_back(self, script, how=''):
+        self.write('cmd.py', script)
+        original = self.lines(12, 7, blank='   ').encode()
+        self.write('in.txt', original)
+        before = snapshot(self.dir)
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'cmd.py', '{}',
+                                  env=dict(self.env, HOW=how))
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertNotIn('more than one way', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
+        self.assertEqual(snapshot(self.dir, {'in.whittled.txt'}), before, out)  # nothing else left
+        self.assertIn(b'BUG', read(os.path.join(self.dir, 'in.whittled.txt')))
+        return out
+
+    def test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back(self):
+        out = self.shrinks_and_puts_back(CHANGES, 'delete')
+        self.assertIn('the command changes in.txt itself when it runs', out)
+
+    def test_a_command_that_rewrites_its_input_finds_the_bug_and_the_input_comes_back(self):
+        self.shrinks_and_puts_back(CHANGES, 'rewrite')
+
+    def test_a_formatter_finds_its_bug_and_the_input_comes_back_unformatted(self):
+        self.shrinks_and_puts_back(FORMATTER)
+
+    def test_a_diff_whose_command_deletes_what_it_reads_leaves_good_and_bad_as_they_were(self):
+        self.write('cmd.py', CHANGES)
+        self.write('good.txt', self.lines(5, -1))
+        self.write('bad.txt', self.lines(5, 2))
+        before = snapshot(self.dir)
+        code, out = self.run_here('diff', 'good.txt', 'bad.txt', '--', PY, 'cmd.py', '{}',
+                                  env=dict(self.env, HOW='delete'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('so reverting just these ends this failure', out)
+        self.assertEqual(snapshot(self.dir), before, out)
+
+    def test_your_edit_while_a_command_that_rewrites_its_input_runs_is_never_lost(self):
+        self.write('cmd.py', CHANGES)
+        original = self.lines(6, 4).encode()
+        self.write('in.txt', original)
+        counter = os.path.join(self.temp, 'count')
+        proc, log = self.start('shrink', 'in.txt', '--', PY, 'cmd.py', '{}',
+                               env=dict(self.env, WT_COUNTER=counter, SLOW='1.5'))
+        self.wait_until(proc, lambda: os.path.exists(counter) and os.path.getsize(counter) >= 3)
+        time.sleep(0.5)  # the third run has rewritten the file and sleeps
+        mine = b'MY EDIT, row 4 BUG fixed\n'
+        self.write('in.txt', mine)
+        out = self.finish(proc, log)
+        held = {name: read(os.path.join(self.dir, name)) for name in os.listdir(self.dir)
+                if name.startswith('in.txt')}
+        self.assertIn(mine, held.values(), out)  # kept: in the input, or beside it and named
+        where = next(name for name, data in held.items() if data == mine)
+        if where != 'in.txt':
+            self.assertIn(where, out)
+        self.assertIn(original, held.values(), out)  # and the original too
+        where = next(name for name, data in held.items() if data == original)
+        if where != 'in.txt':
+            self.assertIn(where, out)
+
+    def test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept(self):
+        # whittle cannot tell at once whether the first run or you changed the input: the second
+        # run, which leaves it, tells
+        self.write('slow.py', SLOW)
+        original = self.lines(6, 3).encode()
+        self.write('in.txt', original)
+        counter = os.path.join(self.temp, 'count')
+        proc, log = self.start('shrink', 'in.txt', '--', PY, 'slow.py', '{}',
+                               env=dict(self.env, WT_COUNTER=counter, SLOW='1.5'))
+        self.wait_until(proc, lambda: os.path.exists(counter))
+        time.sleep(0.5)
+        mine = original + b'my own last line\n'
+        self.write('in.txt', mine)
+        self.assertEqual(os.path.getsize(counter), 1, 'the edit came during the first run')
+        out = self.finish(proc, log)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), mine, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt.whittle-original')), original, out)
+        self.assertIn('in.txt.whittle-original', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-backup')), out)
+
+    def test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start(self):
+        self.write('cmd.py', CHANGES)
+        original = self.lines(10, 4).encode()
+        self.write('in.txt', original)
+        counter = os.path.join(self.temp, 'count')
+        proc, log = self.start('shrink', 'in.txt', '--', PY, 'cmd.py', '{}',
+                               env=dict(self.env, WT_COUNTER=counter, SLOW='1'))
+        self.wait_until(proc, lambda: os.path.exists(counter) and os.path.getsize(counter) >= 3)
+        time.sleep(0.3)  # the third run has rewritten the input and sleeps
+        proc.kill()  # TerminateProcess on Windows, SIGKILL elsewhere: no clean-up runs
+        self.finish(proc, log)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt.whittle-backup')), original)
+        code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')  # any next start
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
+        self.assertIn('it is back as it was', out)
+        self.assertNotIn('whittle-killed', out)  # what the run left there was the run's
+        self.assertEqual(sorted(name for name in os.listdir(self.dir) if name.startswith('in')),
+                         ['in.txt'], out)
+
+
 @unittest.skipUnless(os.name == 'nt' and shutil.which('conhost.exe'), 'a Windows console window')
 class ConsoleWindowTest(Project):
     """whittle in its own console window, candidates written in the original's place; the window
@@ -506,7 +629,8 @@ class ConsoleWindowTest(Project):
         before, backup, said = self.in_console('kill')
         self.assertTrue(os.path.exists(backup), said)  # the known-bad: no code ran
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')  # any next start
-        self.assertIn('job.py holding a candidate: it is back as it was', out)
+        self.assertIn('job.py holding a candidate or what its command wrote there: it is back as '
+                      'it was', out)
         self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before, out)
 
 

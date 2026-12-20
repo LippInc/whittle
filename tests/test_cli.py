@@ -2633,7 +2633,10 @@ class MixedOutputCliTest(CliTest):
             'pytest_path_sim.py',
             'import os, sys\n'
             'p = sys.argv[1]\n'
-            'rel = os.path.relpath(p)\n'
+            'try:\n'
+            '    rel = os.path.relpath(p)\n'
+            'except ValueError:  # another drive (CI: the checkout on D:, the temp folder on C:)\n'
+            '    rel = os.path.abspath(p)\n'
             'src = open(p, encoding="utf-8").read()\n'
             'fails = []\n'
             'if "BUG_A" in src:\n'

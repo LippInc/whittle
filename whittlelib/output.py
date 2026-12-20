@@ -38,6 +38,14 @@ EX_FRAME = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+([A
 EX_FRAME_LOC = re.compile(r'^\s+(?:\([^)\n]+\)\s+)?([^\s:()]+\.[A-Za-z]\w*):(\d+):\s+([A-Z][\w.]*/\d+|\(file\))', re.M)
 RUBY_FRAME_LOC = re.compile(r'^\s*(?:from )?([^\s:\n][^:\n]*):(\d+):in [`\']([^\'\n]+)\'', re.M)
 GO_FRAME_LOC = re.compile(r'^\t([^\s:\n][^:\n]*\.go):(\d+)', re.M)
+# Go's crash: `panic: <message>` (` [recovered]`, and the panics raised while it ran on `\tpanic: ` lines under it) or
+# the runtime's `fatal error: <message>`, then a blank line and its goroutines, `goroutine 1 [running]:` first
+GO_PANIC = re.compile(r'^(?:panic|fatal error): \S', re.M)
+GOROUTINE = re.compile(r'^goroutine \d+ \[[^\]\n]*\]:[ \t]*$', re.M)
+# a frame under it: `main.parseRow({0x1524fed4770?, ...})` over `\t/src/main.go:23 +0xa5`
+GO_FRAME = re.compile(r'^(\S[^\n]*)\n\t([^\n]+?\.go):(\d+)(?: \+0x[0-9a-f]+)?[ \t]*$', re.M)
+# Go's own frames, above the program's: the runtime's (`panic({...})`, `runtime.gopanic`), the test runner's
+GO_RUNTIME = re.compile(r'^(?:panic\(|runtime\.|testing\.)|[/\\]src[/\\](?:runtime|testing)[/\\]')
 # a named thread or not, with its id or not, a drive or not
 RUST_PANIC_LOC = re.compile(r"^thread '[^']+'(?:\s+\(\d+\))? panicked at "
                             r"((?:[A-Za-z]:)?[^\s:\n][^:\n]*):(\d+)(?::\d+)?:", re.M)
@@ -210,6 +218,29 @@ WORK_ERR_LINE = re.compile(
 )
 
 
+# one folder of a path in front of a name, as an output prints it unquoted: no blank, quote, bracket or colon in it.
+# It ends in ONE separator, so a run of them (`tests//x.py`, a `////` banner) is read one way only: with `[\\/]+` here,
+# repeated, 40 slashes took 2^40 steps (driver's review of fix/alike)
+FOLDER_PART = r'[^\s"\'`<>|()\[\]{}:,;=*?\\/]*[\\/]'
+# a pytest report line whose test id has an empty file part (`FAILED ::test_a - KeyError`, `::test_a FAILED`): pytest
+# writes it so for a test file on another drive than the folder it runs in (a project on D:, the copy in C:\...\Temp)
+EMPTY_FILE_PART = re.compile(r'^(\s*(?:FAILED|ERROR|PASSED|SKIPPED|XFAIL|XPASS)\s+)(?=::[^\s:])'
+                             r'|^()(?=::[^\s:]\S*\s+(?:PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b)', re.M)
+WHITTLED = re.compile(r'[._]whittled', re.I)  # the saved answer's name (`x.whittled.py`, `x_whittled.py`)
+
+
+def folders_up(folder):
+    """A folder and each folder above it, nearest first: a test runner names a file from its root, which may be above
+    the folder it runs in (pytest's rootdir, where its pyproject.toml is)."""
+    out = []
+    while True:
+        out.append(folder)
+        up = os.path.dirname(folder)
+        if up == folder:
+            return out
+        folder = up
+
+
 def _match_case(sample, replacement):
     """Apply `sample`'s letter case (lower / upper / as-is) to `replacement`."""
     if sample.islower():
@@ -241,6 +272,8 @@ class InputScope:
         self.relative_is_input = relative_is_input
         self.kept_dirs = set()
         self.ancestors = set()
+        self.bases = folders_up(os.path.abspath(os.getcwd()))  # where a relative path in an output may start
+        self.leads = {}  # (a folder as printed, a name) -> does it lead to the input? (see leads_to_input)
         self._add_ancestors(os.getcwd())
         for p in paths:
             if p:
@@ -264,6 +297,7 @@ class InputScope:
             if '.whittled' in parent.lower():
                 self.kept_dirs.add(parent)
             self._add_ancestors(path)
+            self.leads = {}
             self._build_normalizers()
 
     def _build_normalizers(self):
@@ -347,6 +381,61 @@ class InputScope:
             right = r'(?![\w.-]|[\\/])' if is_stem else r'(?![\w.-])'
             self._saved_subs.append((re.compile(rf'(?<![\w-]){re.escape(pat)}{right}', re.I),
                                      repl))
+        # 4. The folder in front of the input's own name, where that folder leads to the input: the original runs
+        # where it is (`File "C:\proj\stats.py"`, `tests\test_x.py:13:`, `tests/test_x.py::test_a`), a copy runs in
+        # the work folder, whose path the steps above took out (`File "stats.py"`); one failure, read one way. A
+        # folder that leads elsewhere stays (`pkg_b/test_x.py` is another file of the same name). First the input's
+        # own folders as they are (a blank in them too: `C:\Users\Jo Smith\...`), then any other spelling, relative
+        # to where whittle runs or a folder above it, checked against the input's paths (leads_to_input).
+        flags = re.I if os.name == 'nt' else 0
+        names = '|'.join(re.escape(n) for n in sorted(set(self.raw_names), key=len, reverse=True))
+        start = r'(?<![^\s"\'`(\[<>=,;])'
+        own = []
+        for path in sorted(self.paths, key=len, reverse=True):
+            parts = [re.escape(p) for p in re.split(r'[\\/]+', os.path.dirname(path)) if p]
+            if parts:
+                lead = r'[/\\]+' if path.startswith(('/', '\\')) else ''
+                own.append(lead + r'[/\\]+'.join(parts))
+        self._own_folder_re = re.compile(
+            rf'{start}(?:file:/*(?=[/\\]|[A-Za-z]:))?(?:{"|".join(own)})[/\\]+(?=(?:{names})(?![\w.-]))',
+            flags) if own and names else None
+        self._folder_re = re.compile(
+            rf'{start}((?:file:)?(?:[A-Za-z]:)?(?:{FOLDER_PART})+)({names})(?![\w.-])', flags) if names else None
+        # a pytest test id whose file part pytest wrote with `::` for each folder (GitHub's Windows runner:
+        # `::::Users::runneradmin::...::whittle-x::3380::test_x.py::test_a`): its last segment that is the input's
+        # name ends the file part
+        self._id_re = re.compile(rf'{start}((?:[^\s"\'():]*::)+)({names})(?=::[^\s:])', flags) if names else None
+        # the one name a single input has (not a tree, nor two files of other names), for pytest's empty file part
+        bare = {os.path.normcase(n) for n in self.raw_names if not WHITTLED.search(n)}
+        self.only_name = None if self.relative_is_input or len(bare) != 1 else next(
+            n for n in self.raw_names if not WHITTLED.search(n))
+
+    def leads_to_input(self, folder, name):
+        """Does `folder` as an output printed it (`tests/`, `..\\proj\\`, `C:/proj/`, `file:///srv/app/`), with
+        `name` after it, name the input, or whittle's work folder (which holds only copies of it)?"""
+        key = (folder, name)
+        found = self.leads.get(key)
+        if found is None:
+            parts = [p for p in re.split(r'[\\/]+', folder) if p]
+            scheme = re.match(r'file:/*', folder)
+            if scheme:
+                rest = folder[scheme.end():]
+                folder = rest if re.match(r'[A-Za-z]:', rest) else '/' + rest
+            whole = folder + name
+            tries = [whole] if os.path.isabs(whole) or ABSOLUTE.match(whole) else \
+                [os.path.join(base, whole) for base in self.bases]
+            found = bool(self.root_name) and any(p.lower() == self.root_name.lower() for p in parts) \
+                or any(os.path.normcase(os.path.abspath(t)) in self.paths for t in tries)
+            if len(self.leads) >= 4096:
+                self.leads.clear()
+            self.leads[key] = found
+        return found
+
+    def _input_folder(self, match):
+        return match[2] if self.leads_to_input(match[1], match[2]) else match[0]
+
+    def _input_test_id(self, match):
+        return match[2] if self.leads_to_input(match[1].replace('::', '/'), match[2]) else match[0]
 
     def normalize(self, text):
         """Rewrite whittle's own work/run folder paths to the input's place and saved answer
@@ -362,6 +451,15 @@ class InputScope:
             text = self._dot_re.sub('', text)
         for pattern, repl in self._saved_subs:
             text = pattern.sub(lambda m, r=repl: _match_case(m.group(0), r), text)
+        if self._own_folder_re is not None:
+            text = self._own_folder_re.sub('', text)
+        if self._folder_re is not None:
+            text = self._folder_re.sub(self._input_folder, text)
+        if '::' in text:
+            if self._id_re is not None:
+                text = self._id_re.sub(self._input_test_id, text)
+            if self.only_name:
+                text = EMPTY_FILE_PART.sub(lambda m: (m[1] or '') + self.only_name, text)
         return text
 
     def is_input(self, file_path):
@@ -552,8 +650,40 @@ def pytest_e_block(lines):
     return e_blocks[-1] if e_blocks else []
 
 
+def go_panic(text, inputs=None):
+    """Go's crash as a Failure: its `panic: ` (or `fatal error: `) message and the lines of it up to the blank one over
+    its goroutines (` [recovered]` and each `\\tpanic: ` raised while it ran), and the innermost frame of the first
+    goroutine that is the program's (not Go's runtime nor its test runner), with its place when that is not the input.
+    None when the output holds no such crash. Read by its frame line alone, `index out of range [12] with length 10`
+    and a nil dereference on one line were one failure (c36)."""
+    for head in GO_PANIC.finditer(text):
+        stack = GOROUTINE.search(text, head.start())
+        if not stack:
+            return None
+        said = []
+        for line in text[head.start():stack.start()].split('\n')[:8]:
+            if not line.strip():
+                break
+            said.append(line.strip())
+        frames = []
+        end = text.find('\n\n', stack.end())  # where the next goroutine begins
+        for frame in GO_FRAME.finditer(text, stack.end() + 1, len(text) if end < 0 else end):
+            func, path, number = frame.groups()
+            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):
+                continue
+            func = re.sub(r'\(.*\)$', '', func.strip())
+            frames = [f'{func} ({base_of(path)}:{number})' if inputs is not None and not inputs.is_input(path)
+                      else func]
+            break
+        return Failure(said, [], frames, sorted(set(FAILED_TEST.findall(text))), 'exception')
+    return None
+
+
 def single_failure(text, inputs=None):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
+    go = go_panic(text, inputs)
+    if go:
+        return go
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
     # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`

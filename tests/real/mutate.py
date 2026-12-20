@@ -114,7 +114,7 @@ MUTANTS = [
     ('quoted words letters only', "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: \\w[\\w.-]*)*')", "KEPT_QUOTE = re.compile(r'[A-Za-z_]+(?: [A-Za-z_]+)*')", 'test_mask'),  # re-pointed 2026-12-19 r2-gemini
     # held-out tester 6 (batches E and F, 2026-12-19)
     ('compiler diagnostic dropped', '        diag = DIAGNOSTIC.match(line)', '        diag = None', 'test_compiler_diagnostic_takes_the_first_error_without_location'),
-    ('escapes masked as paths', "[\\w.-]+\\\\(?!{ESCAPE})|/|\\\\(?!{ESCAPE})){PATH_CHAR}+'", "[\\w.-]+\\\\|/|\\\\){PATH_CHAR}+'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini
+    ('escapes masked as paths', r"[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'", r"[\w.-]+\\|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\)'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed 2026-12-20 alike-fix (c05: an arity is no path)
     ('--match keeps CRLF', "(self.args.match, text.replace('\\r\\n', '\\n'))", '(self.args.match, text)', 'test_match_handles_crlf_and_multiline_anchors'),
     ('no match says passes', "    if outcomes == {'no match'}:", '    if False:', 'test_match_anchors_work_with_crlf_and_no_match_says_so'),
     ('hidden answer not overwritten', "        f = open(path, 'r+b')", '        raise', 'test_write_file_overwrites_hidden_and_truncates'),
@@ -347,6 +347,19 @@ MUTANTS = [
     ("the linker's first error not the target (7)", "        link = LINK_ERROR.search(line) or MSVC_LINK.match(line)\n        if link:", "        link = None\n        if link:", 'test_a_linkers_first_error_is_the_target_not_the_drivers_last_line'),
     ("a driver's line alone a strong target (7)", "kind = 'summary' if drivers_only else 'line' if (telling or located)", "kind = 'line' if (telling or located)", 'test_a_drivers_line_alone_is_a_weak_target'),
     ("gcc's where-line over a warning compared (7)", "            if GCC_CONTEXT.match(line) and heads_a_warning(raw_lines, idx):", "            if False:", 'test_gccs_where_line_over_a_warning_is_no_new_line_but_over_an_error_it_is'),
+    # alike fix 2026-12-20 (strict-c/alike-fix-brief.md): the input's folder never makes a copy's run fail otherwise
+    ("the input's folder kept in a test id (alike)", "        return match[2] if self.leads_to_input(match[1], match[2]) else match[0]", "        return match[0]", 'test_a_test_id_that_names_the_input_reads_as_the_inputs_name'),
+    ("any folder read as the input's (alike)", "            found = bool(self.root_name) and", "            found = True or bool(self.root_name) and", 'test_a_test_in_another_file_keeps_its_folder'),
+    ("pytest's empty file part left empty (alike)", "            if self.only_name:\n", "            if False:\n", 'test_an_empty_file_part_is_the_input_only_for_one_input_file'),
+    ("the input's own folders not read (alike)", "            text = self._own_folder_re.sub('', text)", "            pass", 'test_lines_read_the_inputs_folder_as_nothing'),
+    # fresh attacker 2026-12-20 (strict-c/attack-fresh-report.md): one per fix
+    ("Go's panic not read (c36)", "    go = go_panic(text, inputs)\n", "    go = None\n", 'test_two_crashes_on_one_line_are_two_failures'),
+    ("Go's runtime frame taken (c36)", "            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):", "            if False:", 'test_a_go_panic_is_read_by_its_message_and_frame'),
+    ('printed maps left in their order (c33)', '    text = sorted_maps(text)\n', '', 'test_a_map_printed_in_another_order_is_the_same_failure'),
+    ('map items sorted without their values (c33)', "'{' + ', '.join(sorted(sorted_maps(item) for item in items)) + '}'", "'{' + ', '.join(sorted(item.split(':')[0] for item in items)) + '}'", 'test_a_map_whose_values_differ_still_differs'),
+    ('a quoted , ends a map item (c33)', "            i = quoted.end() if quoted else i + 1\n            continue\n", "            i += 1\n            continue\n", 'test_a_map_whose_values_differ_still_differs'),
+    ("an arity read as a path (c05)", r"|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),
+    ("an arity's number masked (c05)", r"|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')", r")|\d+')", 'test_a_function_named_by_its_arity_keeps_it'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

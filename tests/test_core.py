@@ -2791,6 +2791,11 @@ class MixedOutputTest(unittest.TestCase):
             sigs = {signature(text, scope) for text in spellings}
             self.assertEqual(len(sigs), 1, sigs)
             self.assertNotIn(root, next(iter(sigs)))
+            # a stack frame in another file of a run folder (pytest's conftest.py), spelled relatively: the run
+            # folder is the input's place there too, so the frame keeps its file and line as if run beside it
+            in_run = f'File "..\\..\\..\\..\\{root}\\777\\conftest.py", line 3, in pytest_pytest\n'
+            self.assertEqual(signature(in_run, scope),
+                             signature('File "conftest.py", line 3, in pytest_pytest\n', scope))
             # dotted module path form
             dot1 = f'ERROR: {root}.16988.test_invoice (unittest.loader._FailedTest)\n' \
                    + '-' * 70 + '\nModuleNotFoundError: No module named \'pytest\'\n'

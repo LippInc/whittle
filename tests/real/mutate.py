@@ -409,6 +409,8 @@ MUTANTS = [
     ('diff counts every question', "return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))", "return runner.count_slip(outcome, alike(target, outcome))", 'test_diff_counts_a_candidate_it_asks_about_again_once'),
     # pair pass after 1-minimal (tests/test_pair_pass.py)
     ('no pair pass after 1-minimal', '    while 2 < len(units) <= pair_limit:', '    while False:', 'test_coupled_rename_and_import_are_removed_and_verified'),
+    # a hard kill mid-write leaves an empty input place (tests/test_places.py)
+    ('an empty file left by a kill kept as an edit', '    if held and not same and digest(held) not in written:', '    if held is not None and not same and digest(held) not in written:', 'test_an_empty_file_left_by_a_kill_mid_write_is_not_kept'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

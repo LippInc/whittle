@@ -296,6 +296,19 @@ class PlacesTest(CliTest):
         self.assertNotIn('kept', said)
         self.assertEqual(read(path).decode(), JOB)
 
+    def test_an_empty_file_left_by_a_kill_mid_write_is_not_kept(self):
+        # write_file opens the input's place with 'wb' (emptied at once) and fills it at close: a kill in between
+        # (seen once on a Windows CI runner) leaves an empty file that is neither candidate the session noted
+        path = os.path.abspath(self.write('job.py', ''))
+        self.write('job.py' + places.BACKUP, JOB)
+        noted = [places.digest(b'candidate 1'), places.digest(b'candidate 2')]
+        said = places.restore(path, path + places.BACKUP, noted)
+        self.assertIn('is back as it was', said)
+        self.assertNotIn('kept', said)
+        self.assertEqual(read(path).decode(), JOB)
+        self.assertFalse(os.path.exists(path + '.whittle-killed'))
+        self.assertFalse(os.path.exists(path + places.BACKUP))
+
     def test_a_target_naming_a_whittle_work_folder_is_refused(self):
         # tester: with two whittles at once pytest walked the other's vanished folder;
         # `FileNotFoundError ... whittle-xxxx` became the target and once an EMPTY answer was

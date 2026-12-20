@@ -150,6 +150,13 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
    the new set, else chunks halve to single units (1-minimal).
 4. **Check, strictly** (`checking.py`). `verified`: every check run failed as the target, by fingerprint and *whole* error (2,000 characters; paths, ids, numbers masked, input copies matching the original's); and every printed line is one the original printed (source copies, warnings, passing tests, progress, explain footers, bracket layout aside), with no new `file:line` outside the input and the first error kept. Else whittle shows it and searches again; if `--max-runs` expires there, it explains what was set aside instead of returning the input as verified. Still different or flaky: NOT verified, exit 1. If BAD minus a diff's answer fails another way, whittle prints how and prefers a clean revert.
+5. **Where it runs** (`places.py`). The original and the saved answer run where they are, from the start folder;
+   candidates run as copies, else beside the original (`app.py` -> `aw1.py`), else in its place (the original kept as
+   `FILE.whittle-backup`, put back at the end, on Ctrl-C, SIGHUP or a closed console window, else at the next start).
+   The answer is `FILE.whittled.EXT`, or `STEM_whittled.EXT` beside the original when a tool cannot import the first.
+   Nothing is reset between runs: each sees what earlier runs left, as yours do; whittle removes only its own files
+   (candidates, backup, its candidates' bytecode), leaves and names what your command made, and puts back a file there
+   before that the runs rewrote, unless it changed otherwise since.
 
 | Mode | Units, coarse to fine | A candidate is |
 |---|---|---|
@@ -246,7 +253,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | a run leaving read-only files (git repo), or making GOOD's files or folders read-only | next run gets writable files; work folders go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back`, `test_folders_a_run_made_read_only_or_unreadable_still_go`, `test_a_run_that_locks_its_own_folder_gets_a_new_one`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search`, `test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back` |
 | a script named relative to start folder, in a folder diff | hint: command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | candidate on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
-| an input needing neighbours (import, `conftest.py`) or a command writing its folder | run in place, files put back | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back` |
+| an input needing neighbours (import, `conftest.py`) or a command writing its folder | run in place; leftovers seen by the next run, named, never removed; rewritten files put back unless edited since | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_closing_the_console_window_puts_the_original_back` |
 | **The search itself** (generated cases) | | |
 | any failure on up to 10 units | 1-minimal: brute force agrees | `test_answer_is_one_minimal_by_brute_force` |
 | same search, one run at a time | runs exactly what textbook ddmin runs | `test_runs_exactly_what_a_sequential_ddmin_runs` |
@@ -261,15 +268,17 @@ Each bad input below ends in one sentence, no traceback:
 ```
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.3 s, exit 1]
+[0.5 s, exit 1]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
-whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> | exit 1: TimeoutError: upstream slow in <module> | pass
+the command writes into the folder it runs in (counter.txt), so whittle runs it one at a time; each run sees what the runs before it left, as yours do
+whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> (flaky.py:10) | exit 1: TimeoutError: upstream slow in <module> (flaky.py:12) | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-[0.3 s, exit 1]
+whittle: your command made: counter.txt; left as its runs left them
+[0.8 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 git says: fatal: Not a valid object name v0.1
-[0.2 s, exit 1]
+[0.6 s, exit 1]
 ```
 <!-- end bad -->
 
@@ -293,6 +302,7 @@ $ python3 tests/real/hostile_survey.py
 - Links: files copied; folder/junction links skipped; git links and submodules skipped.
 - First and last 64 KB per stream plus error lines between. Empty folders skipped; scripts run by interpreter (`sh run.sh`).
 - On Windows same-size rewrites keeping old mtime go unseen. Inputs needing neighbours, or commands writing their folder, may run one at a time; git revisions read the current repo root.
+- Only the top of the start and input folders is watched. An edit you make to a file while runs keep rewriting it the same way may be put back. A command whose leftovers decide its next run is judged as its runs leave the folder. A hard kill (`taskkill /F`, `SIGKILL`) leaves the backup for the next start.
 - Each indent level is a round; unshrinkable inputs cost about four runs per token (`--max-runs` caps it; `shrink` needs 2x `--runs`, `diff` 5x; `-j` affects partial stops; second search can double runs).
 - macOS lacks subreaper (detached daemons outlive runs); `SIGKILL` leaves a work folder.
 - `KEY=VALUE` breaks multiline values (use `env -0`). `{}` substitutes inside words too. The line check is one-way.

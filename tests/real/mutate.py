@@ -407,6 +407,7 @@ MUTANTS = [
     ('the revert search skips the cache', "lambda chosen: alike_fin(target, outcome_of(chosen))", "lambda chosen: alike_fin(target, attempt(chosen).outcome)", 'test_a_revert_that_is_searched_for_runs_no_candidate_it_ran_before'),
     ('a remembered candidate counted again', "                if key is None or key not in self.slip_seen:", "                if True:", 'test_a_remembered_candidate_asked_about_again_is_counted_once'),
     ('diff counts every question', "return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))", "return runner.count_slip(outcome, alike(target, outcome))", 'test_diff_counts_a_candidate_it_asks_about_again_once'),
+    ('weak-basis guard disabled', "    if not target.basis:\n        return ''\n    empty = answer == b''", "    if True:\n        return ''\n    empty = answer == b''", 'test_plain_sentence_inner_error_lost_is_not_verified'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

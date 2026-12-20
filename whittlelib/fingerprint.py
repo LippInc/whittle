@@ -111,7 +111,7 @@ class Lines:
         self.names = names and re.compile('|'.join(
             rf'(?<![\w.-]){re.escape(name)}(?![\w.-]' + ('' if name in names else r'|[\\/]') + ')'
             for name in sorted(names | stems, key=len, reverse=True)), re.I)
-        self.texts, self.others, self.seen, self.first = list(texts), [], None, None
+        self.texts, self.others, self.seen, self.first, self.every, self.raw = list(texts), [], None, None, [], {}
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
         self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
 
@@ -129,6 +129,7 @@ class Lines:
         text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
         if self.inputs is not None:
             text = self.inputs.normalize(text)
+        as_printed_lines = text.split('\n') if keep else None
         if self.names:
             text = self.names.sub('<input>', text)
         out, places, marks_input, warned = [], set(), False, False
@@ -175,6 +176,8 @@ class Lines:
                     marks_input = True
                     continue
             key = self.key(plain, keep)
+            if keep and key:
+                self.raw.setdefault(compact(key), ' '.join(as_printed_lines[idx].split()))
             marks_input = '<in>' in key
             for path, number in PLACE.findall(plain):
                 if not self.inputs.is_input(path):
@@ -201,6 +204,7 @@ class Lines:
         with self.learning:
             if self.seen is not None:
                 return
+            self.raw = {}
             runs = [self.lines(text, True) for text in self.texts]
             seen = {compact(key): plain for lines, _ in runs for plain, key in lines if key}
             for lines, _ in (self.lines(text, True) for text in self.others):
@@ -219,6 +223,14 @@ class Lines:
                     canons[ck].add(key)
             self.anagrams = {bag for bag, ks in bags.items() if len(ks) >= 2 and len(bag) >= 3}
             self.canon_seen = {ck for ck, ks in canons.items() if len(ks) >= 2}
+            all_keys = [{compact(key) for _, key in lines if key} for lines, _ in runs]
+            common = set.intersection(*all_keys) if all_keys else set()
+            self.every, seen_every = [], set()
+            for plain, key in (runs[0][0] if runs else []):
+                ck = compact(key)
+                if key and ck in common and ck not in seen_every:
+                    self.every.append((ck, self.raw.get(ck, plain)))
+                    seen_every.add(ck)
             firsts = [first_error(lines) for lines, _ in runs]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
@@ -258,6 +270,19 @@ class Lines:
                 other = self.other_numbers(text or '')
                 if other:
                     return other
+        return ''
+
+    def lost(self, texts):
+        """For a weak basis: the last line printed by every run of the original that is gone from
+        any output in `texts` (after the same masking as `new`), or '' when all stay."""
+        if self.seen is None:
+            self.learn()
+        for text in texts:
+            lines, _ = self.lines(text or '')
+            keys = {compact(key) for _, key in lines if key}
+            gone = [plain for ck, plain in self.every if ck not in keys]
+            if gone:
+                return gone[-1]
         return ''
 
     def other_numbers(self, text):

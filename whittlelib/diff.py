@@ -195,6 +195,8 @@ def verdict(checked, reverted, reverted_runs=()):
             return ('so reverting just these ends this failure, though BAD - these fails '
                     f'another way: {" | ".join(other)}')
         return 'so reverting just these ends this failure'
+    if checked.weak:
+        return checked.weak
     if checked.new:
         return f'it fails as the target, but it {checked.new}'
     if checked.other is not None:

@@ -342,6 +342,52 @@ class WeakBasisTest(unittest.TestCase):
         self.assertRefused(code3, out3, 'exit code and summary line only',
                            lost='item ok: ok_1', empty=False)
 
+    def test_lost_line_with_regex_metacharacters_is_escaped_and_strong_targets_untouched(self):
+        # 1. A lost line with regex metacharacters (`[E1]`, `(150%)`, `+`) must be escaped in
+        #    the suggested `--match` command so re-running it works without a regex error.
+        self.write('meta.py', (
+            'import sys\n'
+            'text = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if not text.strip():\n'
+            '    print("check failed")\n'
+            '    sys.exit(1)\n'
+            'if "fee=150" in text:\n'
+            '    print("rule [E1]: fee (150%) + tax")\n'
+            '    print("check failed")\n'
+            '    sys.exit(1)\n'
+        ))
+        self.write('fees.cfg', ''.join(f'row={i}\n' for i in range(8)) + 'fee=150\n')
+        code, out = whittle('shrink', 'fees.cfg', '--runs', '2', '-j', '2',
+                            '--', PY, 'meta.py', '{}', cwd=self.dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('rule [E1]: fee (150%) + tax', out)
+        cmd = extract_rerun(out)
+        self.assertIsNotNone(cmd, out)
+        argv = shlex.split(cmd, posix=(os.name != 'nt'))[1:]
+        if os.name == 'nt':
+            argv = [a[1:-1] if len(a) >= 2 and a[0] == a[-1] == '"' else a for a in argv]
+        code2, out2 = whittle(*argv, cwd=self.dir)
+        self.assertEqual(code2, 0, out2)
+        self.assertIn('verified: fails as the target in 2/2 runs', out2)
+        self.assertEqual(read(os.path.join(self.dir, 'fees.whittled.cfg')).strip(), b'fee=150', out2)
+
+        # 2. A strong target that prints fewer lines when shrunk is NEVER refused by the weak-basis guard.
+        self.write('strong.py', (
+            'import sys\n'
+            'text = open(sys.argv[1], encoding="utf-8").read()\n'
+            'if "extra" in text:\n'
+            '    print("optional preamble")\n'
+            'if "BOOM" in text:\n'
+            '    raise ValueError("real strong failure")\n'
+        ))
+        self.write('strong.txt', 'extra\nrow1\nBOOM\nrow2\n')
+        code3, out3 = whittle('shrink', 'strong.txt', '--runs', '2', '-j', '2',
+                              '--', PY, 'strong.py', '{}', cwd=self.dir)
+        self.assertEqual(code3, 0, out3)
+        self.assertIn('verified: fails as the target in 2/2 runs', out3)
+        self.assertEqual(read(os.path.join(self.dir, 'strong.whittled.txt')).strip(), b'BOOM', out3)
+
 
 if __name__ == '__main__':
     unittest.main()

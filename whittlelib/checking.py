@@ -2,6 +2,7 @@
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -244,12 +245,17 @@ class Checked:
         if not budget_exhausted and self.confirmed == self.verified_runs \
                 and target.lines is not None:
             self.new = target.lines.new([outcome.text for outcome in ended])
+        self.weak = ''
+        if not budget_exhausted and not self.interrupted and self.confirmed == self.verified_runs \
+                and not self.new:
+            self.weak = weak_refusal(answer, ended, target, runner)
 
     @property
     def verified(self):
         """Did every run of the check fail as the target, in full, printing nothing the original
-        never did?"""
-        return not self.budget_exhausted and self.confirmed == self.verified_runs and not self.new
+        never did, and passing the weak-basis guard?"""
+        return (not self.budget_exhausted and self.confirmed == self.verified_runs
+                and not self.new and not self.weak)
 
     @property
     def label(self):
@@ -311,6 +317,66 @@ def steady(runner, attempt, candidate, target):
 def compared_by(target):
     """For the `target:` line: what was compared, when whittle read no specific error message, else ''."""
     return f'; compared by {target.basis}' if target.basis else ''
+
+
+REGEX_META = re.compile(r'([\\^$.|?*+()\[\]{}])')
+
+
+def match_pattern(line):
+    """A --match regex that pins `line` literally, turning `<input>` back into a wildcard."""
+    parts = line[:200].split('<input>')
+    return '.*'.join(REGEX_META.sub(r'\\\1', part) for part in parts)
+
+
+def quote_arg(word):
+    """Quote one argument so a shell takes it as a single word."""
+    if os.name == 'nt':
+        quoted = subprocess.list2cmdline([word])
+        if quoted.startswith('"') and quoted.endswith('"'):
+            return quoted
+        return '"' + re.sub(r'(\\+)$', r'\1\1', quoted) + '"'
+    quoted = shlex.quote(word)
+    return quoted if quoted.startswith("'") else f"'{quoted}'"
+
+
+def rerun_with_match(runner, pattern):
+    """The command to run whittle again with `--match <pattern>`."""
+    args = runner.args
+    head = ['whittle', args.mode, *args.inputs]
+    if getattr(args, 'env', False):
+        head.append('--env')
+    if args.runs != 3:
+        head.extend(['--runs', str(args.runs)])
+    if args.timeout is not None:
+        head.extend(['--timeout', f'{args.timeout:g}'])
+    if args.max_runs:
+        head.extend(['--max-runs', str(args.max_runs)])
+    join = subprocess.list2cmdline if os.name == 'nt' else shlex.join
+    return f'{join(head)} --match {quote_arg(pattern)} -- {join(runner.typed)}'
+
+
+def weak_refusal(answer, ended, target, runner):
+    """On a weak basis only (`target.basis`), refuse verification when the answer is empty or lost
+    a line the original printed; returns the refusal text, or '' when verification may stand."""
+    if not target.basis:
+        return ''
+    empty = answer == b''
+    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else ''
+    if not empty and not lost:
+        return ''
+    if lost:
+        why = ('the answer is empty and lost a line the original printed'
+               if empty else 'the answer lost a line the original printed')
+        cmd = rerun_with_match(runner, match_pattern(lost))
+        return (f'compared by {target.basis}; {why}:\n'
+                f'  original: {cut(lost, 200)}\n'
+                f'run again with `--match` to pin it:\n'
+                f'  {cmd}')
+    cmd = rerun_with_match(runner, '<pattern>')
+    return (f'compared by {target.basis}; the answer is empty, so whittle cannot tell if the failure still depends '
+            f'on the input\n'
+            f'if the command can print the failure, run again with `--match`:\n'
+            f'  {cmd}')
 
 
 def hint(runner, target):

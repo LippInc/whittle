@@ -433,6 +433,8 @@ def verdict(checked, runner):
                 f'it {prev_reason}\nraise --max-runs to finish the stricter search')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
+    if checked.weak:
+        return f'NOT verified: {checked.weak}'
     if checked.new:
         return (f'NOT verified: the answer fails as the target in {runs}/{runs} runs, but it '
                 f'{checked.new}')

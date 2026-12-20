@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
 from whittlelib.fingerprint import Lines, remains_of, strict, whole_alike  # noqa: E402
 from whittlelib.masking import INPUT_WORD, Source, mask  # noqa: E402
-from whittlelib.output import InputScope  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
 
 
 class MaskingWordsUnitTest(unittest.TestCase):

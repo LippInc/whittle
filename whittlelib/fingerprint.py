@@ -702,7 +702,7 @@ def kept_tests(target, outcome, full=False):
     (how, (first, each)), (its_how, (_, kept)) = target.tests, outcome.tests
 
     def alike(test, answers):
-        return test[0] == answers[0] and (not full or whole_alike(test[1], answers[1], exact=target.exact_echoes))
+        return test[0] == answers[0] and (not full or whole_alike(test[1], answers[1], exact=getattr(target, 'exact_echoes', False)))
     return how == its_how and any(alike(first, test) for test in kept) \
         and all(any(alike(test, answers) for test in each) for answers in kept)
 

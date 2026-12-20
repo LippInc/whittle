@@ -574,7 +574,8 @@ MUTANTS = [
     ('an answer not verified named whittled', "self.unverified = pathlib.Path(f'{self.stem}.unverified{ext}')", "self.unverified = pathlib.Path(f'{self.stem}.whittled{ext}')", 'test_an_answer_that_is_not_verified_is_1_and_named_unverified'),
     ('a checkpoint under the verified name', "write_file(self.initial_unverified, data)", "write_file(self.path, data)", 'test_ctrl_c_puts_the_original_back'),
     # about input items the answer dropped is no lost line and no pin (tests/test_ws.py)
-    ('generic last line read as telling', '               and not (names_no_cause(lines[i]) and not detailed(lines, i))]', '               and True]', 'test_generic_last_lines_are_weak'),
+    ('generic last line read as telling', '               and not (names_no_cause(lines[i]) and not detailed(lines, i))]', '               and True]',
+     'test_a_task_failed_line_under_makes_error_line_stays_off_the_target'),  # re-pointed 2026-12-21: the form stays weak either way; only which line is the target changes (see the test)
     ('detail under a generic line ignored', 'and not (names_no_cause(lines[i]) and not detailed(lines, i))]', 'and not names_no_cause(lines[i])]', 'test_short_specific_lines_are_not_weak'),
     ('a line that goes on read as generic', "if CAUSE_MARK.search(line) or line.rstrip().endswith(':'):", 'if CAUSE_MARK.search(line):', 'test_short_specific_lines_are_not_weak'),
     ('every short line weak', '        and all(word in FAIL_WORDS or word in GENERIC_WORDS for word in words)', '        and True', 'test_short_specific_lines_are_not_weak'),

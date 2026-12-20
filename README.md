@@ -165,12 +165,14 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    aside and does not call the input verified. An answer that still differs, or is flaky, is NOT verified (exit 1).
    If BAD minus a diff's answer fails another way, whittle prints how and prefers a clean revert.
 5. **Where it runs** (`places.py`). The original and the saved answer run where they are, from the start folder;
-   candidates run as copies, else beside the original (`app.py` -> `aw1.py`), else in its place (the original kept as
+   candidates run as copies, else beside the original (`app.py` -> `aw1.py`). If both fail otherwise, whittle stops
+   before the search, unless `--in-place` lets candidates go in the original's place (the original kept as
    `FILE.whittle-backup`, put back at the end, on Ctrl-C, SIGHUP or a closed console window, else at the next start).
    The answer is `FILE.whittled.EXT`, or `STEM_whittled.EXT` beside the original when a tool cannot import the first.
-   Nothing is reset between runs: each sees what earlier runs left, as yours do; whittle removes only its own files
-   (candidates, backup, its candidates' bytecode), leaves and names what your command made, and puts back a file there
-   before that the runs rewrote, unless it changed otherwise since.
+   Nothing is reset between runs: each sees what earlier runs left, as yours do. whittle removes only its own files
+   (candidates, backup, its candidates' bytecode) and writes back only the input: a command that changes or deletes
+   it gets the original bytes before each run (an odd leftover kept as `FILE.whittle-left`), and an input that may
+   hold your edit is left as it is, the original beside it. Files the runs made or rewrote stay as left, and are named.
 
 ## Decisions
 
@@ -248,8 +250,12 @@ a child left in the background (`setsid`, `start /b`) | killed after each run (m
 a run that deletes, rewrites (in the same clock tick too), replaces or adds files | the next run gets GOOD's files; links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back`
 a run leaving read-only files or folders | writable again for the next run; work folders go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back`, `test_folders_a_run_made_read_only_or_unreadable_still_go`, `test_a_run_that_locks_its_own_folder_gets_a_new_one`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search`, `test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back`
 a relative script path in a folder diff | a hint: the command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint`
-a command with no `{}` | the candidate on stdin | `test_stdin_is_fed_when_there_is_no_placeholder`
-an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs in place (see How it works) | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_closing_the_console_window_puts_the_original_back`
+a command with no `{}` | the candidate on stdin; if an empty input fails the same way: stopped, as the program may read the file by its name (`--in-place` writes candidates there) | `test_stdin_is_fed_when_there_is_no_placeholder`, `test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk`, `test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name`
+an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs beside the input, or one at a time; in its place only with `--in-place`, else stopped before the search | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_without_in_place_whittle_stops_before_writing_in_the_input_s_place`, `test_with_in_place_candidates_go_in_the_input_s_place_and_it_comes_back`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_closing_the_console_window_puts_the_original_back`
+files the runs make or rewrite; your edit to one | left as the runs left them, and named; your edit kept | `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_a_file_the_runs_rewrote_or_made_is_left_as_they_left_it_and_named`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_another_whittles_candidates_are_never_written_back`
+a command that deletes or rewrites its own input (a formatter) | the bug found; the input back byte for byte, or, if it may hold your edit, left with the original beside it | `test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back`, `test_a_formatter_finds_its_bug_and_the_input_comes_back_unformatted`, `test_a_diff_whose_command_deletes_what_it_reads_leaves_good_and_bad_as_they_were`, `test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept`, `test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start`
+a tool's own cache (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`) | runs stay side by side; pytest's counts when the command reads it (`--lf`, `--ff`, `--nf`, `--sw`) | `test_a_tools_own_cache_folders_leave_the_runs_side_by_side`, `test_pytests_cache_still_counts_when_the_command_reads_it`
+a test file its runner finds by name (`calc.test.js`) | the answer keeps the ending (`calc_whittled.test.js`) | `test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for`, `test_a_test_file_s_answer_gets_a_name_its_tool_runs`, `test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input`
 **The search itself** (generated cases) | |
 any failure on up to 10 units; a token that can go only once a long word shrinks | no one unit can go, as brute force finds; in `shrink`, no one token, and no one byte of a long run | `test_answer_is_one_minimal_by_brute_force`, `test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too`
 one run at a time | before the pair step, exactly the runs of textbook ddmin | `test_runs_exactly_what_a_sequential_ddmin_runs`
@@ -308,7 +314,7 @@ $ python3 tests/real/hostile_survey.py
 - Copies for `diff` skip folder links, junctions, submodules and empty folders, and lose file permissions: run scripts as `sh run.sh`.
 - On Windows, a rewrite that keeps a file's size and modification time goes unnoticed.
 - Only the top level of the start and input folders is watched for files runs leave or rewrite.
-- Your edit to a file that runs keep rewriting the same way may be put back.
+- A command that changes its own input runs one at a time.
 - Where nothing can go, a search costs about four runs per token, and the pair step up to `45` more; `--max-runs`
   caps it.
 - Where `--max-runs` stops depends on `-j`; a second search can double the runs.

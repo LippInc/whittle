@@ -568,8 +568,8 @@ def numbers_said(parsed, source):
     if form == 'tests':
         return {name: numbers_said(sub, source).get('', []) for name, sub in said if sub}
     statements = ([[diagnostic(said)[1]]] if form == 'diagnostic' else [said] * bool(said)) + list(causes)
-    text = ' '.join(mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000, numbers=True)
-                    for statement in statements)
+    messages = [' '.join(line.strip() for line in statement if line.strip()) for statement in statements]
+    text = ' '.join(mask(message, source, 2000, numbers=True) for message in messages)
     return {'': NUMERAL.findall(WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', text)))}
 
 

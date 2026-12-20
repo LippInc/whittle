@@ -85,7 +85,7 @@ CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under 
 SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?::\d+)?\s*$')
 # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, cargo, perl -c, `failed to ...`)
 WRAPPER = re.compile(
-    r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
+    r'^\s*(?:(?:\S*[\\/])?(?:mingw32-)?g?make(?:\.exe)?(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
     r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error:?\s+)?Command failed|FAILURE: Build failed'
     r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
     r"|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit|process didn't exit successfully"
@@ -120,11 +120,11 @@ LOGGED_EXCEPTION = re.compile(
 WARNING_LINE = re.compile(r'\w*Warning:|\b(?:warning|WARNING):')
 RUST_PANIC_END = re.compile(
     r"^\s*(?:note: run with `RUST_BACKTRACE=|error:\s+process didn't exit successfully\b"
-    r'|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error))',
+    r'|(?:\S*[\\/])?(?:mingw32-)?g?make(?:\.exe)?(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error))',
     re.I,
 )
 DRIVER_TRAILER = re.compile(
-    r"^\s*(?:error:\s+process didn't exit successfully\b|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)"
+    r"^\s*(?:error:\s+process didn't exit successfully\b|(?:\S*[\\/])?(?:mingw32-)?g?make(?:\.exe)?(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)"
     r'|(?:error:?\s+)?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)',
     re.I,
 )

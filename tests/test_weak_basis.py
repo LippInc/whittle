@@ -113,6 +113,20 @@ def make_project(folder):
     return ['shrink', 'rates.cfg', '--', 'make', 'check', f'PY={PY}', 'INPUT={}']
 
 
+def windows_make_project(folder):
+    """make_project's output as GNU make prints it on Windows (`make.EXE: ***`), from a stand-in that needs no make."""
+    make_project(folder)
+    write(folder, 'winmake.py', (
+        'import subprocess, sys\n'
+        'code = subprocess.call([sys.executable, "check.py", sys.argv[1]])\n'
+        'if code:\n'
+        '    sys.stdout.flush()\n'
+        '    sys.stderr.write("make.EXE: *** [Makefile:2: check] Error %d\\n" % code)\n'
+        '    sys.exit(2)\n'
+    ))
+    return ['shrink', 'rates.cfg', '--', PY, 'winmake.py', '{}']
+
+
 BASH_WRAPPER = (
     '#!/usr/bin/env bash\n'
     '"$1" check.py "$2"\n'
@@ -374,6 +388,12 @@ class WeakBasisTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('make'), 'make is required')
     def test_a_make_target_hiding_a_plain_error_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(make_project, '--runs', '2', '-j', '2', '--timeout', '60')
+        self.assertRefused(code, out, 'exit code and summary line only', lost=['rule broken: rate above ceiling'],
+                           empty=True)
+        self.assertEqual(read(os.path.join(folder, 'rates.whittled.cfg')), b'')
+
+    def test_windows_make_exe_driver_line_is_weak_too(self):
+        code, out, folder = self.run_project(windows_make_project, '--runs', '2', '-j', '2', '--timeout', '60')
         self.assertRefused(code, out, 'exit code and summary line only', lost=['rule broken: rate above ceiling'],
                            empty=True)
         self.assertEqual(read(os.path.join(folder, 'rates.whittled.cfg')), b'')

@@ -73,10 +73,12 @@ PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow'
                          r'|segmentation|undefined|not in scope|denied|no such', re.I)
 INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')
-# a number that says where in the input (`line 21`, `column 5 (char 4)`, `row 1847`) or how long a run took (`0.2 s`):
-# it moves with the input or the clock, so an answer may say another one (see Lines.other_numbers)
+# a number that says where in the input (`line 21`, `column 5 (char 4)`, `row 1847`, an item of a list read from it:
+# `rows[1].tax`) or how long a run took (`0.2 s`): it moves with the input or the clock, so an answer may
+# say another one (see Lines.other_numbers). A subscript after a blank is a value (`index out of range [12]`, c36)
 WHERE_OR_WHEN = re.compile(r'\b(?:line|column|col|row|offset|position|pos|char|character|byte)s?\s*[:#]?\s*\d+'
-                           r'(?:\s*[,:-]\s*\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|[µu]s|ns|min|minutes?)\b', re.I)
+                           r'(?:\s*[,:-]\s*\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|[µu]s|ns|min|minutes?)\b'
+                           r'|(?<=[\w\]])\[\d+\]', re.I)
 NUMERAL = re.compile(r'\d+(?:\.\d+)?')
 
 

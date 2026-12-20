@@ -288,7 +288,8 @@ class HonestStopsTest(CliTest):
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified:', out)
         self.assertNotIn('\nverified:', out)
-        self.assertIn('emptying helper.py on disk changed the failure', out)
+        self.assertIn('putting the answer in place of helper.py on disk changed the failure', out)
+        self.assertNotIn('emptying', out)
         self.assertIn('reads helper.py from disk', out)
         self.assertIn('; not saved', out)
         self.assertEqual(read(os.path.join(c1_dir, 'helper.py')), helper_src.encode())
@@ -503,6 +504,222 @@ class HonestStopsTest(CliTest):
         self.assertIn('1 of the 1 run went past', checking.late_runs(['timeout'], fake))
         self.assertEqual(places.said([os.path.join(self.dir, 'one.txt')]),
                          f'1 file: {places.shown(os.path.join(self.dir, "one.txt"))}')
+
+    @staticmethod
+    def _win_lock(path, share):
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        k.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        ]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+        handle = k.CreateFileW(path, 0x80000000, share, None, 3, 0x80, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise OSError(ctypes.get_last_error(), 'CreateFileW failed', path)
+        return lambda: k.CloseHandle(handle)
+
+    def test_disk_probe_cannot_move_original_aside_is_not_verified(self):
+        # PRE-HIGH-1: when the disk check is needed but place.take() raises OSError (e.g. original
+        # held open without share-delete on Windows, or unwritable folder on POSIX), whittle must
+        # NOT print `verified`, must explain why in plain words, and must exit 1.
+        helper_src = (
+            'def compute_ratio(a, b):\n'
+            '    return a / b\n'
+            'def run_calc():\n'
+            '    return compute_ratio(10, 0)\n'
+        )
+        helper_path = self.write('lo/helper.py', helper_src)
+        self.write('lo/main.py', 'import helper\nprint(helper.run_calc())\n')
+        lo_dir = os.path.join(self.dir, 'lo')
+        release = None
+        if os.name == 'nt':
+            release = self._win_lock(helper_path, 1)  # FILE_SHARE_READ only (no share-delete)
+        else:
+            os.chmod(lo_dir, 0o555)
+        try:
+            code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py',
+                                cwd=lo_dir)
+        finally:
+            if release is not None:
+                release()
+            elif os.name != 'nt':
+                os.chmod(lo_dir, 0o755)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('could not check whether the command also reads helper.py from disk', out)
+        self.assertIn('could not move helper.py aside', out)
+        self.assertNotIn('\nverified:', out)
+        self.assertNotIn('does not depend on the input', out)
+        self.assertEqual(read(helper_path), helper_src.encode())
+
+    def test_stdin_answer_working_on_disk_too_is_verified(self):
+        # NEW-MED-1: for a non-empty stdin answer, the disk probe writes the ANSWER (not b'') in
+        # the original's place on disk, so both (a) a command reading stdin + file where the answer
+        # itself reproduces on disk, and (b) an unshrunk original under tight --max-runs, verify.
+        # (a) Reads stdin AND helper.py; answer `BAD` reproduces when put in helper.py's place.
+        self.write('fb/helper.py', 'one\nBAD\nthree\n')
+        self.write(
+            'fb/main.py',
+            'import sys\n'
+            's = sys.stdin.read()\n'
+            'cfg = open("helper.py", encoding="utf-8").read()\n'
+            'if "BAD" in s and "BAD" in cfg:\n'
+            '    raise ValueError("bad record")\n',
+        )
+        fb_dir = os.path.join(self.dir, 'fb')
+        code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py', cwd=fb_dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        self.assertNotIn('NOT verified', out)
+        self.assertEqual(read(os.path.join(fb_dir, 'helper.whittled.py')), b'BAD')
+        self.assertEqual(read(os.path.join(fb_dir, 'helper.py')), b'one\nBAD\nthree\n')
+
+        # (b) Unshrunk original under --max-runs 8 (c1 shape): 33 bytes -> 33 bytes must verify.
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        self.write('c1m8/helper.py', helper_src)
+        self.write(
+            'c1m8/main.py',
+            'import sys\n'
+            's = sys.stdin.read()\n'
+            'if "run" in s:\n'
+            '    import helper\n'
+            '    helper.run_calc()\n',
+        )
+        c1m8_dir = os.path.join(self.dir, 'c1m8')
+        code, out = whittle('shrink', 'helper.py', '--max-runs', '8', '--', PY, 'main.py',
+                            cwd=c1m8_dir)
+        self.assertEqual(code, 0, out)
+        self.assertIn('33 bytes -> 33 bytes (100 %)', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertNotIn('NOT verified', out)
+        self.assertEqual(read(os.path.join(c1m8_dir, 'helper.whittled.py')), helper_src.encode())
+
+    def test_flaky_disk_probe_does_not_blame_disk(self):
+        # NEW-MED-2: a flaky pass on the disk-probe run must NOT blame the disk.
+        # (a) Passes on exactly its 13th call (the probe run), then fails on call 14.
+        counter_a = os.path.join(self.dir, 'fl_a_count.txt')
+        self.write('fl_a/data.txt', 'one\nBAD\nthree\n')
+        self.write(
+            'fl_a/main.py',
+            'import os, sys\n'
+            f'c = {counter_a!r}\n'
+            'n = int(open(c).read()) + 1 if os.path.exists(c) else 1\n'
+            'open(c, "w").write(str(n))\n'
+            's = sys.stdin.read()\n'
+            'if "BAD" in s and n != 13:\n'
+            '    raise ValueError("bad record")\n',
+        )
+        fl_a_dir = os.path.join(self.dir, 'fl_a')
+        code, out = whittle('shrink', 'data.txt', '-j', '1', '--', PY, 'main.py', cwd=fl_a_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('flaky', out)
+        self.assertNotIn('reads data.txt from disk', out)
+        self.assertNotIn('putting the answer in place', out)
+        self.assertNotIn('emptying', out)
+        self.assertEqual(read(os.path.join(fl_a_dir, 'data.whittled.txt')), b'BAD')
+        self.assertEqual(read(os.path.join(fl_a_dir, 'data.txt')), b'one\nBAD\nthree\n')
+
+        # (b) Passes from call 13 onward (both probe retries AND putting original back pass):
+        # confirms putting the original back does not reproduce the target, so still flaky, not disk.
+        counter_b = os.path.join(self.dir, 'fl_b_count.txt')
+        self.write('fl_b/data.txt', 'one\nBAD\nthree\n')
+        self.write(
+            'fl_b/main.py',
+            'import os, sys\n'
+            f'c = {counter_b!r}\n'
+            'n = int(open(c).read()) + 1 if os.path.exists(c) else 1\n'
+            'open(c, "w").write(str(n))\n'
+            's = sys.stdin.read()\n'
+            'if "BAD" in s and n < 13:\n'
+            '    raise ValueError("bad record")\n',
+        )
+        fl_b_dir = os.path.join(self.dir, 'fl_b')
+        code, out = whittle('shrink', 'data.txt', '-j', '1', '--', PY, 'main.py', cwd=fl_b_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('flaky', out)
+        self.assertNotIn('reads data.txt from disk', out)
+        self.assertNotIn('putting the answer in place', out)
+        self.assertNotIn('emptying', out)
+
+    def test_unwritable_answer_disk_probe_message_matches_action(self):
+        # LOW-1: the message must say "emptying" only when it emptied (0-byte answer), and
+        # "putting the answer in place" when it wrote a non-empty answer — including on the
+        # fallback path where the answer file cannot be written.
+        # (a) Non-empty stdin answer with unwritable answer file (Windows lock) / normal (POSIX).
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        self.write('lc1/helper.py', helper_src)
+        self.write(
+            'lc1/main.py',
+            'import sys\n'
+            's = sys.stdin.read()\n'
+            'if "run" in s:\n'
+            '    import helper\n'
+            '    helper.run_calc()\n',
+        )
+        lc1_dir = os.path.join(self.dir, 'lc1')
+        release = None
+        if os.name == 'nt':
+            locked = self.write('lc1/helper.whittled.py', 'old answer\n')
+            release = self._win_lock(locked, 0)  # exclusive lock -> saved.error set
+        try:
+            code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py',
+                                cwd=lc1_dir)
+        finally:
+            if release is not None:
+                release()
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('putting the answer in place of helper.py on disk changed the failure', out)
+        self.assertNotIn('emptying', out)
+
+        # (b) Empty stdin answer with unwritable answer file (Windows lock) / normal (POSIX).
+        self.write('lt24/helper.py', helper_src)
+        self.write('lt24/main.py', 'import helper\nprint(helper.run_calc())\n')
+        lt24_dir = os.path.join(self.dir, 'lt24')
+        release = None
+        if os.name == 'nt':
+            locked = self.write('lt24/helper.whittled.py', 'old answer\n')
+            release = self._win_lock(locked, 0)
+        try:
+            code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py',
+                                cwd=lt24_dir)
+        finally:
+            if release is not None:
+                release()
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('emptying helper.py on disk changed the failure', out)
+        self.assertNotIn('putting the answer in place', out)
+
+        # (c) On Windows, locked answer file on fb.sh must still verify (matching unlocked fb.sh).
+        if os.name == 'nt':
+            self.write('lfb/helper.py', 'one\nBAD\nthree\n')
+            self.write(
+                'lfb/main.py',
+                'import sys\n'
+                's = sys.stdin.read()\n'
+                'cfg = open("helper.py", encoding="utf-8").read()\n'
+                'if "BAD" in s and "BAD" in cfg:\n'
+                '    raise ValueError("bad record")\n',
+            )
+            lfb_dir = os.path.join(self.dir, 'lfb')
+            locked = self.write('lfb/helper.whittled.py', 'old answer\n')
+            release = self._win_lock(locked, 0)
+            try:
+                code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py',
+                                    cwd=lfb_dir)
+            finally:
+                release()
+            self.assertEqual(code, 1, out)  # exit 1 only because helper.whittled.py could not be saved
+            self.assertIn('; not saved', out)
+            self.assertIn('verified: fails as the target in 2/2 runs', out)
+            self.assertNotIn('NOT verified', out)
 
 
 if __name__ == '__main__':

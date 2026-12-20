@@ -159,8 +159,8 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    (all lines, 120 characters), cause and innermost frame (program lines kept; input lines masked); else a compiler's
    first error (coded or plain `error:`) and notes. Paths, numbers (not exit statuses), ids, quoted values (not keys,
    short names or missing keys of any length), addresses and times are masked. Weak fallbacks (exit code, summary or
-   last line only) say so on `target:` and `verified:`, and refuse verification (pointing to `--match`) when the
-   answer is empty or loses a line the original printed.
+   last line only; a hang, by its timeout only) say so on `target:` and `verified:`, and refuse verification
+   (pointing to `--match`) when the answer is empty or loses a line the original printed.
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
    the new set, else chunks halve to single units. Rounds go from coarse to fine; in `shrink` the last two repeat
@@ -239,7 +239,7 @@ compilers and linters (clang, gcc, mypy, rustc, cargo, javac, tsc, csc, MSBuild,
 test runners (unittest, pytest, node, *cargo*, jest, *vitest*, *mocha*, go, rspec, *dotnet*, JUnit, Maven, *Gradle*, PHPUnit) | every failing test and its failure; an answer needs only the first | `test_test_runners_name_every_failing_test_and_its_failure`, `test_test_runner_shrink_keeps_the_first_failing_test_and_its_error`, `test_one_failing_test_is_the_target_and_the_others_may_go`
 exceptions of any name in Python, JavaScript, Java, *C#*, *PHP*, *Elixir*; *aggregates* (`ExceptionGroup`, `AggregateError`); *a thread's error*; Rust panics; valgrind; *deep recursion* | the exception and its message (not a log line or later output), each inner error, the panic's place, memcheck's error, the recursing frame | `test_an_exception_of_any_name_keeps_its_message`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_every_inner_error_of_an_aggregate_counts`, `test_a_threads_error_printed_before_the_programs_own_counts`, `test_a_rust_panic_keeps_its_program_place_in_every_form`, `test_valgrinds_error_is_read_under_its_prefix`, `test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut`
 **Hostile commands** | |
-a command that hangs | the timeout kills its process tree; with no `--timeout`, a line after `10` s says whittle waits | `test_timeout_is_a_failure_and_kills_the_whole_tree`, `test_kill_tree_falls_back_when_tree_kill_fails`, `test_a_run_with_no_timeout_says_it_is_waiting`
+a command that hangs | the timeout kills its process tree; with no `--timeout`, a line after `10` s says whittle waits; a hang as the target is a weak one: `verified (by timeout only)`, an empty answer NOT verified | `test_timeout_is_a_failure_and_kills_the_whole_tree`, `test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified`, `test_kill_tree_falls_back_when_tree_kill_fails`, `test_a_run_with_no_timeout_says_it_is_waiting`
 Ctrl-C, SIGTERM or SIGHUP while a run hangs | stops at once, Windows too: runs killed, folders gone, exit 130 or the signal's code | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c`
 a run that deletes, rewrites (in the same clock tick too), replaces or adds files | the next run gets GOOD's files; links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back`
 a command with no `{}` | the candidate on stdin; if an empty input fails the same way: stopped, as the program may read the file by its name (`--in-place` writes candidates there) | `test_stdin_is_fed_when_there_is_no_placeholder`, `test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk`, `test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name`
@@ -321,6 +321,8 @@ $ python3 tests/real/hostile_survey.py
 - An environment dump of `KEY=VALUE` lines cannot hold a value over several lines; use `env -0`.
 - `{}` is replaced inside words too, so a command cannot receive a literal `{}`.
 - An answer may print fewer lines than the original if it keeps the first error; on a weak fallback (exit code, summary or last line only), a lost line or an empty answer is NOT verified.
+- A hang is compared by the timeout alone: an answer that hangs for another reason is `verified (by timeout only)`;
+  `--match` on what the command prints just before the real hang pins it.
 - Held-out tries still end wrong but called verified in these cases: a test's own expected value cut short (a Perl
   `is()`, a doctest: like the Jest line above); a missing file's path taken for any path (node's ENOENT; `--match`
   pins it); and `cargo check --message-format json`, whose error whittle reads from the closing "For more

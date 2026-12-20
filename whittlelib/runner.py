@@ -287,8 +287,10 @@ class Runner:
             if not self.matches(text):
                 return Outcome('no match')
             return self.with_text(Outcome('output matches'), text)  # kept: Lines, as for a failure whittle read
-        if code is None:
-            return Outcome('timeout')
+        if code is None:  # any hang reads as this one: a weak basis, said on `target:` and `verified:`
+            outcome = Outcome('timeout')
+            outcome.basis = 'timeout only'
+            return outcome
         if code == 0:
             return self.with_text(Outcome('pass'), text)
         if self.args.any_failure:

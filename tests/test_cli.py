@@ -579,6 +579,23 @@ class ShrinkTest(CliTest):
         self.assertEqual(len(children), 2)
         self.assertFalse(any(alive(pid) for pid in children), 'a grandchild outlived the timeout')
 
+    def test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified(self):
+        # a parser's endless loop was shrunk to one byte that hangs for another reason (a wait for a header that
+        # never comes), printed as a plain `verified`, exit 0; any hang reads as the target's
+        hang = self.write('hang.py', 'import sys, time\nd = open(sys.argv[1]).read()\n'
+                                     'if sys.argv[2] == "empty" and not d or not d.startswith("x") and d:\n'
+                                     '    time.sleep(60)  # waits for a header: another hang\n'
+                                     'if "LOOP" in d:\n    time.sleep(60)  # the real bug\n')
+        for how, said, exit_code in (('other', 'verified (by timeout only): fails as the target', 0),
+                                     ('empty', 'NOT verified: the answer fails as the target in 3/3 runs, but it is '
+                                               'empty: every run hung', 1)):
+            with self.subTest(how=how):
+                path = self.write(f'in-{how}.txt', 'x LOOP y\n')
+                code, out = whittle('shrink', path, '--timeout', '3', '-j', '4', '--', PY, hang, '{}', how)
+                self.assertIn('compared by timeout only', out)
+                self.assertIn(said, out)
+                self.assertEqual(code, exit_code, out)
+
     @unittest.skipIf(os.name == 'nt', 'on Windows only a run that hangs has its tree killed')
     def test_what_a_run_leaves_in_the_background_is_killed(self):
         mark = os.path.join(self.dir, 'mark')

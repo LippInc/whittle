@@ -388,6 +388,12 @@ def weak_refusal(answer, ended, target, runner):
     if not lost:
         if answer != b'':
             return ''
+        if target == 'timeout':
+            return ('is empty: every run hung, and whittle compared the runs by that alone, so an empty input that '
+                    'hangs for another reason (a read that waits for more) looks the same\n'
+                    'run again with `--match` naming what the command prints just before the real hang (unbuffered, '
+                    'as `python -u` prints):\n'
+                    f'  {rerun_with_match(runner, "what it prints before it hangs")}' + hint(runner, target))
         return (f'is empty: whittle compared the runs by {target.basis}, and the command printed nothing else, so '
                 f'an empty input that fails for another reason looks the same\n'
                 'run again with `--match` naming what the real failure prints, or with `--any-failure` to count every '

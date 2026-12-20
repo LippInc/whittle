@@ -289,7 +289,7 @@ MUTANTS = [
     ('a drive masks the panic place', 'r"((?:[A-Za-z]:)?[^\\s:\\n][^:\\n]*):(\\d+)(?::\\d+)?:", re.M)', 'r"([^\\s:\\n][^:\\n]*):(\\d+)(?::\\d+)?:", re.M)', 'test_a_rust_panic_keeps_its_program_place_in_every_form'),
     ('an aggregate read by its last error', '    said, causes = (aggregate(lines) or chain[0]), chain[1:]', '    said, causes = chain[0], chain[1:]', 'test_every_inner_error_of_an_aggregate_counts'),
     ('a header without its message skipped', '        if header and notes(lines[i + 1:], inputs):  # first error, message under header', '        if False:  # first error, message under header', 'test_a_compiler_error_with_its_message_under_its_header_is_the_first'),
-    ("a thread's error left out", '    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]', '    return chains[-1]', 'test_a_threads_error_printed_before_the_programs_own_counts'),
+    ("a thread's error left out", '    return (chains[-1] or [[]]) + [chain[0] for chain in sorted(threads, key=thread_order)]', '    return chains[-1] or [[]]', 'test_a_threads_error_printed_before_the_programs_own_counts'),
     ("a driver's line taken for the error", '    real = [i for i in quiet_telling if not WRAPPER.search(lines[i])]', '    real = quiet_telling', 'test_a_drivers_line_over_the_error_is_not_the_error'),
     ('the last error over a driver line', '        real = sorted(real + perl)[:1]', '        real = real[-1:]', 'test_a_drivers_line_over_the_error_is_not_the_error'),
     ('the middle of a long output dropped', '    middle = error_lines_in(file.read(min(size - 2 * KEEP, MIDDLE)))', "    middle = ''", 'test_an_error_line_in_the_middle_of_a_long_output_is_read'),
@@ -627,6 +627,8 @@ MUTANTS = [
     ('empty traceback is a cause', "    chains = [[block for block in chain if block] for chain in chains]", "    chains = chains", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
     ('threads in print order', "    return mask('\\n'.join(chain[0])), chain[0]", "    return 0", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
     ("thread lines printed first not counted", "            announced += bool(THREAD_DIED.match(lines[i]))", "            announced += 0", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
+    ('a hang is a full target', "            outcome.basis = 'timeout only'", "            outcome.basis = None", 'test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified'),
+    ('an empty hang told as a failure', "        if target == 'timeout':", "        if False:", 'test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

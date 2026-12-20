@@ -2365,7 +2365,9 @@ class EveryLineTest(CliTest):
                             'sys.argv = sys.argv[1:]\n'
                             'runpy.run_path(sys.argv[0], run_name="__main__")\n' % log)
         path = self.write('job.cfg', self.CONFIG)
-        code, out = whittle('shrink', path, '-j', '4', '--', PY, logged, fixture('shards.py'), '{}')
+        # --timeout: under load a run past the timeout whittle sets itself is not remembered and may run again
+        # later (Runner.again), which is not what this test is about
+        code, out = whittle('shrink', path, '-j', '4', '--timeout', '60', '--', PY, logged, fixture('shards.py'), '{}')
         self.assertIn('so whittle searches again from the start, comparing every line too', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         with open(path, 'rb') as f:
@@ -2374,8 +2376,6 @@ class EveryLineTest(CliTest):
             answer = f.read().hex()
         runs = collections.Counter(read(log).decode().split())
         again = {data: n for data, n in runs.items() if n > 1 and data not in (original, answer)}
-        if 'the machine is slower than when whittle timed your command' in out:  # a busy machine: a run past
-            again = {data: n for data, n in again.items() if n > 2}  # the timeout ran once more, on purpose
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 
 

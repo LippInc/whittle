@@ -350,6 +350,20 @@ PARSER_TEST = ('import os, sys\n'
                'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))\n'
                'from parser import parse_lines\n'
                'assert parse_lines("home = http://x.org/?a=1\\n")["home"] == "http://x.org/?a=1"\n')
+# a stand-in for `go test`: runs only files named *_test.EXT (any other: "no test files", exit 0)
+GOTEST = ('import os, re, sys\npath = sys.argv[1]\nname = os.path.basename(path)\n'
+          'if not re.fullmatch(r".+_test\\.[A-Za-z]+", name):\n'
+          '    print("?   " + name + " [no test files]"); sys.exit(0)\n'
+          'if b"BUG" in open(path, "rb").read():\n    print("--- FAIL: TestStore"); sys.exit(1)\n'
+          'print("ok")\n')
+STORE = ''.join(f'// line {i}\n' for i in range(12)) + '// BUG\n' + '// end\n'
+# a build into out/ (as `javac -d out`), then a run of everything built there (as JUnit's
+# --scan-classpath): an empty source builds nothing, and what an earlier run built fails still
+BUILD = ('import os, sys\ndata = open(sys.argv[1], "rb").read()\nos.makedirs("out", exist_ok=True)\n'
+         'if data.strip():\n    open(os.path.join("out", "Calc.class"), "wb").write(data)\n'
+         'for name in sorted(os.listdir("out")):\n'
+         '    if b"BUG" in open(os.path.join("out", name), "rb").read():\n'
+         '        print("CalcTest: AssertionFailedError"); sys.exit(1)\n')
 
 
 class InPlaceOptInTest(CliTest):
@@ -439,6 +453,43 @@ class InPlaceOptInTest(CliTest):
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertIn('an empty input fails the same way, so this failure does not depend on the '
                       'input', out)
+
+    # item 6 (lead's c11, JUnit): an empty answer "verified" only by what an earlier run built
+    def test_an_empty_answer_that_fails_only_beside_what_runs_left_is_not_verified(self):
+        self.write('build.py', BUILD)
+        self.write('Calc.java', 'class Calc {\n  int f() { return 1; } // BUG\n}\n')
+        code, out = self.run_here('shrink', 'Calc.java', '--', PY, 'build.py', '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('-> 0 bytes', out)
+        self.assertIn('NOT verified: an empty input fails the same way, but only beside what '
+                      f'earlier runs left in the folder (out{os.sep})', out)
+        self.assertNotIn('does not depend on the input', out)
+
+    # item 7 (lead's c34, `go test`): the answer saved under a name the tool never runs
+    def test_a_test_file_s_answer_gets_a_name_its_tool_runs(self):
+        self.write('gotest.py', GOTEST)
+        self.write('store_test.go', STORE)
+        code, out = self.run_here('shrink', 'store_test.go', '--', PY, 'gotest.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to store_whittled_test.go', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'BUG', read(os.path.join(self.dir, 'store_whittled_test.go')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'store_test.whittled')))
+
+    def test_an_answer_its_tool_never_runs_under_its_name_is_not_called_flaky(self):
+        self.write('gotest.py', GOTEST)
+        self.write('store_test.go', STORE)
+        # every other name the answer could take is in the way (the user's own files)
+        for name in ('store_whittled_test.go', 'stowd_test.go'):
+            os.makedirs(os.path.join(self.dir, name))
+        self.write('store_test.whittled', 'mine\n')
+        self.write('store_test.whittled.d', 'mine too\n')
+        before = snapshot(self.dir)
+        code, out = self.run_here('shrink', 'store_test.go', '--', PY, 'gotest.py', '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('the tool may not run a file of the name it is saved under', out)
+        self.assertNotIn('so the failure is flaky', out)
+        self.assertEqual(snapshot(self.dir), before)
 
 
 if __name__ == '__main__':

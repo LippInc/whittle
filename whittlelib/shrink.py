@@ -280,16 +280,22 @@ def shrink(args, runner):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
             # then one as long as the original's (a runner cuts long report lines to fit)
+            # (or any test file whose runner reads only `*_test.EXT`, as `go test` does)
+            test_stem = os.path.splitext(name)[0].endswith('_test')
             for as_long in (False, True):
-                if beside and saved.move_to_sibling_name(data, as_long):
+                if (beside or test_stem) and saved.move_to_sibling_name(data, as_long):
                     ended = saved.run(runner, here, data)
                     if sum(same_in_full(target, outcome) for outcome in ended) == args.runs \
                             or not has_room(runner, args.runs):
-                        return ended, True
-            if not saved.move_to_original_name(data):
-                return ended, True
-            runner.inputs.add_path(saved.path)
-            return saved.run(runner, here, data), True
+                        break
+            else:
+                if saved.move_to_original_name(data):
+                    runner.inputs.add_path(saved.path)
+                    ended = saved.run(runner, here, data)
+            # run as the search ran it, it fails as the target: if saved it does not, its name may
+            # be why (a tool that runs only files named as it expects)
+            saved.misnamed = sum(same_in_full(target, outcome) for outcome in ended) < args.runs
+            return ended, True
         if not strict and same(target, probe) \
                 and not all(same(target, outcome) for outcome in ended) \
                 and has_room(runner, args.runs - 1):
@@ -340,9 +346,14 @@ def shrink(args, runner):
     # hold what the size line names
     if checked.interrupted or checked.budget_exhausted:
         saved.save(data)
+    # an empty answer of a command that writes its folder may fail only beside what its runs left
+    left = watch.changes() if not data and checked.verified and watch.writes else []
+    if left:
+        left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
+        checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
-    if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
+          f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner, saved)}')
+    if not data and checked.verified and not left:  # an answer of nothing reads like a bug otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
         print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
@@ -350,7 +361,7 @@ def shrink(args, runner):
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
-    return 0 if checked.verified and not saved.error and not place.changed else 1
+    return 0 if checked.verified and not saved.error and not place.changed and not left else 1
 
 
 def runs_as_here(runner, target, copy, side, name, place, siblings):
@@ -423,7 +434,7 @@ def watched(runner, path, place, saved, siblings):
     return watch
 
 
-def verdict(checked, runner):
+def verdict(checked, runner, saved):
     """The line that says whether the answer is verified, and if not, why not."""
     runs = runner.args.runs
     if checked.interrupted:
@@ -433,6 +444,10 @@ def verdict(checked, runner):
         return (f'NOT verified: runs ran out during the stricter search before it could shrink '
                 f'the input\nthe earlier search found {prev_what}, which was set aside because '
                 f'it {prev_reason}\nraise --max-runs to finish the stricter search')
+    if getattr(checked, 'left', ''):
+        return (f'NOT verified: an empty input fails the same way, but only beside what earlier '
+                f'runs left in the folder ({checked.left}); remove that and run whittle again to '
+                'tell whether the failure depends on the input')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
     if checked.new:
@@ -441,6 +456,10 @@ def verdict(checked, runner):
     if checked.other is not None:
         return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
                 f'{checked.how_it_differs()}')
+    if saved.misnamed:
+        return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} runs '
+                'as saved, though it does run as the search ran its candidates: the tool may not '
+                'run a file of the name it is saved under (not a flaky failure)')
     return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} runs, so the failure is flaky '
             '(`whittle check` shows how often) or depends on something outside the input'
             + checked.late)
@@ -486,6 +505,7 @@ class AnswerFile:
         self.replaced = ''  # said when a file was there before
         self.kept_name = False  # saved under the original's name, in its own folder
         self.alias = None  # as STEM_whittled.EXT: (that stem, the original's), as its output reads
+        self.misnamed = False  # it fails as the target run as a candidate, not under its name
         self.error = None  # why the answer could not be saved, if it could not
         if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
             raise SystemExit(f'whittle: the answer goes to {self.path}, which is a folder or read-only, or a pipe or a '

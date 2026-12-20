@@ -71,16 +71,20 @@ SUMMARY = re.compile(
     r'|^\s*(?:build|tests?|check|run|command|suite)\s+failed\b(?:\s+in\b|\s+with\b|\s*$)',
     re.I,
 )  # a count of errors (`1 error generated.`, `Found 2 errors`) or runner summary (`error: test failed`), not a place (`21:1  error  eval ...`)
+# a compiler's or linter's error line (gcc, clang, mypy, javac, tsc, csc/MSBuild, rustc/cargo, ESLint) in one of five
+# forms, each with its kind in a group of its own: `x.c:3:5: error` (colon), `x.ts:3:5 - error TS2322` (dash),
+# `x.cs(25,3): error CS0103` (paren), `error[E0308]` with no place (bare), ESLint's `  21:1  error` (eslint). The
+# `message` after it ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
 DIAGNOSTIC = re.compile(
     r'^(?:\s*(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+'
-    r'((?:fatal )?error(?:\[[\w-]+\])?)'
-    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(error(?:\s+[\w-]+)?)'
-    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+((?:fatal )?error(?:\s+[\w-]+)?)'
-    r'|((?:fatal )?error(?:\[[\w-]+\])?)):'
-    r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
+    r'(?P<colon>(?:fatal )?error(?:\[[\w-]+\])?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(?P<dash>error(?:\s+[\w-]+)?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+(?P<paren>(?:fatal )?error(?:\s+[\w-]+)?)'
+    r'|(?P<bare>(?:fatal )?error(?:\[[\w-]+\])?)):'
+    r'|\s+\d+:\d+\s+(?P<eslint>error))\s+(?P<message>\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy, javac, tsc, csc/MSBuild, rustc/cargo, ESLint diagnostics
-#    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+)
+DIAGNOSTIC_KINDS = ('colon', 'dash', 'paren', 'bare', 'eslint')  # the groups that hold the kind: one has it
 # ghc's `x.hs:18:27: error:` with its message on the indented lines under it
 HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:'
                     r'\s+((?:fatal )?error):\s*$')
@@ -590,9 +594,12 @@ def single_failure(text, inputs=None):
         return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        if diag and not SUMMARY.search(line) and not (diag[4] and '[' not in diag[4] and WRAPPER.search(line)):
-            kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
-            return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:], inputs),
+        # a bare `error:` on a driver's own line (`error: Command failed`, `error: failed to ...`) is not the error;
+        # one with a code (rustc's `error[E0599]: ...`) always is
+        if diag and not SUMMARY.search(line) \
+                and not (diag['bare'] and '[' not in diag['bare'] and WRAPPER.search(line)):
+            kind = next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
+            return Failure([f'{kind}: {diag["message"]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
         header = HEADER.match(line)
         if header and notes(lines[i + 1:], inputs):  # first error, message under header
@@ -603,20 +610,20 @@ def single_failure(text, inputs=None):
             body = block_body(lines[i + 1:], allow_blank=True, limit=4)
             head = f'{banner[1].strip()}: ' + ' '.join(body) if body else banner[1].strip()
             return Failure([head], [], [], [], 'diagnostic')
-        wp = WEBPACK_ERR.match(line)
-        if wp:
+        webpack = WEBPACK_ERR.match(line)
+        if webpack:
             body = block_body(lines[i + 1:], allow_blank=False, limit=3)
-            head = 'ERROR: ' + ' '.join(body) if body else f'ERROR in {wp[1].strip()}'
+            head = 'ERROR: ' + ' '.join(body) if body else f'ERROR in {webpack[1].strip()}'
             return Failure([head], [], [], [], 'diagnostic')
-        esb = ESBUILD_ERR.match(line)
-        if esb:
-            return Failure([f'ERROR: {esb[1]}'] + notes(lines[i + 1:], inputs),
+        esbuild = ESBUILD_ERR.match(line)
+        if esbuild:
+            return Failure([f'ERROR: {esbuild[1]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
-        cm = CMAKE_ERR.match(line)
-        if cm:
+        cmake = CMAKE_ERR.match(line)
+        if cmake:
             body = block_body(lines[i + 1:], allow_blank=True, limit=4)
-            head_msg = ([cm[1].strip()] if cm[1].strip() else []) + body
-            return Failure(['CMake Error: ' + ' '.join(head_msg) if head_msg else 'CMake Error'],
+            message = ([cmake[1].strip()] if cmake[1].strip() else []) + body
+            return Failure(['CMake Error: ' + ' '.join(message) if message else 'CMake Error'],
                            [], [], [], 'diagnostic')
         link = LINK_ERROR.search(line) or MSVC_LINK.match(line)
         if link:
@@ -624,13 +631,13 @@ def single_failure(text, inputs=None):
                            [], [], [], 'diagnostic')
         if APPLE_UNDEFINED.match(line) and i + 1 < len(lines) and APPLE_SYMBOL.match(lines[i + 1]):
             return Failure([f'error: undefined symbol {APPLE_SYMBOL.match(lines[i + 1])[1]}'], [], [], [], 'diagnostic')
-        te = TOOL_ERROR.match(line)
-        if te and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
-            return Failure([f'{te[1]}: {te[2]}'] + notes(lines[i + 1:], inputs),
+        tool = TOOL_ERROR.match(line)
+        if tool and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
+            return Failure([f'{tool[1]}: {tool[2]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
-        ld = LINT_DIAG.match(line)
-        if ld and not SUMMARY.search(line):
-            return Failure([f'{ld[1]}: {ld[2]}'], [], [], [], 'diagnostic')
+        lint = LINT_DIAG.match(line)
+        if lint and not SUMMARY.search(line):
+            return Failure([f'{lint[1]}: {lint[2]}'], [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
 

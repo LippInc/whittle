@@ -1334,6 +1334,45 @@ class ToolOutputTest(unittest.TestCase):
         alone = 'Traceback (most recent call last):\n  File "x.py", line 1, in f\nKeyError: 1\n' * 2  # no hook
         self.assertEqual(signature(alone), 'KeyError: N in f')
 
+    def test_threads_that_die_together_read_as_one_failure_in_any_print_order(self):
+        # two worker threads raising at once (a Barrier) print their tracebacks mixed: whittle stopped in an
+        # IndexError, exit 70, on every run (2, 4 and 16 threads); a cut-off or empty traceback did too
+        hook, head = 'Exception in thread Thread-{} (w):', 'Traceback (most recent call last):'
+        frames = ['  File "C:\\py\\Lib\\threading.py", line 1043, in _bootstrap_inner', '    self.run()',
+                  '  File "C:\\x\\race.py", line 6, in inner', '    if k: return inner(k - 1)',
+                  '  [Previous line repeated 17 more times]', '  File "C:\\x\\race.py", line 7, in inner',
+                  '    raise E(n)']
+        a, b = "KeyError: 'worker 1 failed'", 'ValueError: worker 0 failed'
+        main = ['main: workers failed', '']
+        shapes = {
+            'one after another': [hook.format(2), hook.format(1), head] + frames + [a, head] + frames + [b],
+            'frames mixed, exceptions together': [hook.format(2), hook.format(1), head, head]
+                + [line for pair in zip(frames, frames) for line in pair] + [a, b],
+            'frames under no header': [hook.format(2), hook.format(1), head, head] + frames[:5] + frames + [a]
+                + frames[5:] + [b],
+            'headers between frames': [hook.format(2), head, frames[0], hook.format(1), head] + frames[1:] + [a]
+                + frames + [b],
+        }
+        signatures = set()
+        for shape, lines in shapes.items():
+            for first, second in ((a, b), (b, a)):  # either thread may die first
+                text = '\n'.join(lines + main).replace(a, '\0').replace(b, second).replace('\0', first)
+                with self.subTest(shape=shape, first=first):
+                    said = signature(text)
+                    self.assertIn('KeyError', said)
+                    self.assertIn('ValueError', said)
+                    self.assertNotIn('File', said)
+                    self.assertNotIn('Previous line', said)
+                    signatures.add(said)
+        self.assertEqual(len(signatures), 1, signatures)  # one failure, however the race printed it
+        # cut out of a long output (the middle kept as `...`), or no exception under the header at all
+        cut = '\n'.join([hook.format(1), head, frames[0], '', '...', 'ValueError: x', '...', head, frames[2],
+                         'RuntimeError: main failed', ''])
+        self.assertEqual(signature(cut), 'RuntimeError: main failed in inner')
+        empty = (head + '\n\nDuring handling of the above exception, another exception occurred:\n' + head + '\n7')
+        signature(empty)
+        strict(empty, '7')
+
     def test_a_drivers_line_over_the_error_is_not_the_error(self):
         # perl -c's `had compilation errors`, make's `*** [..] Error 1` and a cmd.exe script's own
         # `ERROR: Failed to ...` were taken for the error

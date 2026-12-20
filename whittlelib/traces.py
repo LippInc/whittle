@@ -73,6 +73,8 @@ STACK_END = re.compile(r'\s*--- End of [^\n]*?---\s*$')
 # closing) is not the failure, nor one of its causes
 MAIN_THREAD = re.compile(r'^Exception in thread "main" ')
 PY_FRAME_LINE = re.compile(r'^\s*File "[^"\n]*", line \d+(?:, in \S+)?\s*$')  # a Python frame alone on its line
+# a line of a Python traceback's frames that no message has: a frame, or the count of a recursion's repeats
+PY_FRAMES_LINE = re.compile(r'^\s+(?:File "[^"\n]*", line \d+(?:, in \S+)?|\[Previous line repeated \d+ more times?\])\s*$')
 # a frame alone on its line, stricter than FRAME_LINE (which also takes a Go test's own `cart_test.go:12: Total = N`):
 # `at f (x.js:3)`, `at A.b(A.java:4)`, `at x.rs:30`, C#'s `at P.M(String s) in C:\p\P.cs:line 12`, Ruby's `from x.rb:3:in
 # 'f'`, Elixir's `(elixir 1.15) lib/x.ex:8: Mod.f/1`. Never a message (frame_only())
@@ -82,6 +84,8 @@ CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's a
 TRACEBACK = 'Traceback (most recent call last):'
 # a thread's or a task's traceback, printed before the program's own: its error is part of the failure (a worker's
 # KeyError under `RuntimeError: N workers failed`)
+# Python's own line over a thread's traceback; threads that die together print theirs first, then the tracebacks
+THREAD_DIED = re.compile(r'Exception (?:ignored )?in thread .*:\s*$')
 THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread .*'
                          r'|Task exception was never retrieved|future: <Task .*)$')
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
@@ -518,22 +522,47 @@ def python_chain(lines):
     message's, in any wording, up to the next traceback, a test runner's rule or heading (`-----`, `==== short test
     summary info ====`) or FAILED line, or MESSAGE_TAIL characters. Taken only when indented or under a colon, two bugs
     that differ below the blank line read as one (a shrink answered 0 bytes failing with another reason, "verified");
-    taking in too much can only make whittle stricter."""
-    chains, linked, i, hooked = [], False, 0, []
+    taking in too much can only make whittle stricter.
+
+    Threads that die at the same moment print at the same moment: all their `Exception in thread` lines first (each
+    traceback after them is a thread's), then their tracebacks one after another or mixed (two headers, then one
+    thread's frames and exception, then the other's frames under no header). A traceback whose frames are cut short
+    by another thread's line or header waits, and takes the next frames printed under no header, or the next exception
+    right under another's (their frames were printed mixed); while one waits, a frame line or an exception at the
+    margin ends a message. They die in an order a race decides, so their errors are put in a fixed order. A traceback
+    with no exception under it (cut out of a long output) is no cause: an empty one ended whittle in an IndexError
+    (exit 70)."""
+    chains, linked, i, hooked, waiting, ended, announced = [], False, 0, [], [], -1, 0
+
+    def next_frames(at):  # frames printed under no header: the traceback that waits for them goes on there
+        return bool(waiting) and bool(PY_FRAMES_LINE.match(lines[at]))
+
+    def next_said(at):  # an exception at the margin, while a traceback waits for its own
+        return bool(waiting) and not lines[at][:1].isspace() and bool(
+            NAMED.match(lines[at]) or re.fullmatch(NAME, lines[at].strip()))
+
     while i < len(lines):
-        if lines[i].rstrip() != TRACEBACK:
+        if lines[i].rstrip() == TRACEBACK:
+            above = [line for line in lines[max(0, i - 3):i] if line.strip()][-2:]
+            hook = any(THREAD_HOOK.match(line) for line in above) or bool(waiting or announced)  # one of those threads
+            announced = max(0, announced - 1)
+            i += 1
+        elif next_frames(i) or i == ended and next_said(i):
+            hook = waiting.pop(0)
+        else:
             linked = linked or bool(CHAINED.match(lines[i]))
+            announced += bool(THREAD_DIED.match(lines[i]))
             i += 1
             continue
-        above = [line for line in lines[max(0, i - 3):i] if line.strip()][-2:]
-        hook = any(THREAD_HOOK.match(line) for line in above)
-        i += 1
         while i < len(lines) and lines[i][:1].isspace():  # frames, the source lines under them, ^^^ markers
             i += 1
+        if i < len(lines) and (lines[i].rstrip() == TRACEBACK or THREAD_HOOK.match(lines[i])):
+            waiting.append(hook)  # another thread's header came before this one's exception
+            continue
         start = i
         while i < len(lines):
             if lines[i].strip():
-                if lines[i].rstrip() == TRACEBACK:
+                if lines[i].rstrip() == TRACEBACK or i > start and (next_frames(i) or next_said(i)):
                     break
                 if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
                                       or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
@@ -541,12 +570,14 @@ def python_chain(lines):
                 i += 1
             elif i > start:  # a blank line inside the message: the rest is the message's, up to what ends it
                 size = 0
-                while i < len(lines) and size <= MESSAGE_TAIL and not (lines[i].strip() and after_message(lines[i])):
+                while i < len(lines) and size <= MESSAGE_TAIL and not (
+                        lines[i].strip() and (after_message(lines[i]) or next_frames(i))):
                     size += len(lines[i])
                     i += 1
                 break
             else:
                 break
+        ended = i
         block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]
         if linked and chains:
             chains[-1].insert(0, block)
@@ -556,8 +587,19 @@ def python_chain(lines):
         linked = False
     if not chains:
         return []
-    # a thread's error is a cause
-    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]
+    chains = [[block for block in chain if block] for chain in chains]
+    threads = [chain for chain, hook in zip(chains[:-1], hooked) if hook and chain]
+    if hooked[-1] and chains[-1] and threads:  # only threads died: the first of them in that order is the failure
+        threads = sorted(threads + [chains[-1]], key=thread_order)
+        return threads[0] + [chain[0] for chain in threads[1:]]
+    # a thread's error is a cause (the program's own statement, cut out of a long output, is empty)
+    return (chains[-1] or [[]]) + [chain[0] for chain in sorted(threads, key=thread_order)]
+
+
+def thread_order(chain):
+    """Where a thread's error goes among those of threads that died with it: by what it says, masked (a worker's
+    number or a time in it does not move it), then as printed."""
+    return mask('\n'.join(chain[0])), chain[0]
 
 
 def after_message(line):

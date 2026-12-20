@@ -705,6 +705,8 @@ def failure(text, inputs=None):
 def named(statement):
     """A statement's exception name and its whole message: [`pkg.Err [E1]: a`, `  b`] -> ('Err [E1]', 'a b'). With no
     `Name: ` in its first line (a bare `KeyError`, Ruby's `x.rb:3:in 'f': msg (Err)`) the name is None."""
+    if not statement:  # nothing was said (an exception cut out of a long output)
+        return None, ''
     first = NAMED.search(statement[0])
     rest = statement[0][first.end():] if first else statement[0]
     return first and (first[1] or first[2]), ' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())

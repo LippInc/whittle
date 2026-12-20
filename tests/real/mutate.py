@@ -622,6 +622,11 @@ MUTANTS = [
     ("another user's session file acted on", "        return os.fstat(f.fileno()).st_uid == os.geteuid()", "        return True", 'test_another_user_s_session_file_is_left_alone', 'posix'),
     # fresh reader of 340d5ef..d437f2d (2026-12-20 night): one per fix
     ('a reader gone early raises', "        if not (isinstance(error, BrokenPipeError) or os.name == 'nt' and error.errno == errno.EINVAL):", "        if True:", 'test_a_reader_that_leaves_early_is_no_traceback'),
+    ('threads printing at once: no wait', "        if i < len(lines) and (lines[i].rstrip() == TRACEBACK or THREAD_HOOK.match(lines[i])):", "        if False:", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
+    ('mixed frames: next exception not taken', "        elif next_frames(i) or i == ended and next_said(i):", "        elif next_frames(i):", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
+    ('empty traceback is a cause', "    chains = [[block for block in chain if block] for chain in chains]", "    chains = chains", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
+    ('threads in print order', "    return mask('\\n'.join(chain[0])), chain[0]", "    return 0", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
+    ("thread lines printed first not counted", "            announced += bool(THREAD_DIED.match(lines[i]))", "            announced += 0", 'test_threads_that_die_together_read_as_one_failure_in_any_print_order'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

@@ -1,0 +1,531 @@
+"""Lane A tests (attack-fresh3 Breaks 1, 2, 3, and 7 parts 1-2):
+- a launcher's or driver's own exception (`Error: Command failed`, `subprocess.CalledProcessError`,
+  Ruby/Java/execa equivalents) is never the target while the child's own failure is in the output;
+- a runtime's message line directly above its stack header (GHC `CallStack`, Lua `stack traceback`,
+  Julia `Stacktrace`, generic `Backtrace`) is the message, not a frame line below it;
+- cargo's `error: process didn't exit successfully:` trailer does not shadow a Rust panic or child error;
+- Unicode box-drawing gutters (`│`, `╵`, `┃`, `║`, `·`) are read as source echo/markers like ASCII `|`;
+- `bun test` failure blocks (`(fail) suite > test` after their body) are read as a test suite.
+
+Run from the repository root:   python -m unittest tests.test_error_lines_more -v
+"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from whittlelib.fingerprint import Lines, as_printed, failing_tests, failure, kept_tests, signature, strict  # noqa: E402
+from whittlelib.masking import Source  # noqa: E402
+from whittlelib.output import InputScope, notes  # noqa: E402
+from whittlelib.suites import test_failures  # noqa: E402
+
+
+# Real captured output from `npx esbuild bad.ts --bundle --outfile=out.js` (T02_esbuild_syntax)
+ESBUILD_SYNTAX_NPX = (
+    'X [ERROR] Unexpected ";"\n\n'
+    '    bad.ts:41:41:\n'
+    '      41 \u2502   const adjusted: number = (base + fee * ;\n'
+    '         \u2575                                          ^\n\n'
+    '1 error\n'
+    'node:child_process:964\n'
+    '    throw err;\n'
+    '    ^\n\n'
+    'Error: Command failed: C:\\proj\\node_modules\\@esbuild\\win32-x64\\esbuild.exe bad.ts --bundle --outfile=out.js\n'
+    '    at genericNodeError (node:internal/errors:985:15)\n'
+    '    at wrappedFn (node:internal/errors:539:14)\n'
+    '    at checkExecSyncError (node:child_process:925:11)\n'
+    '    at Object.execFileSync (node:child_process:961:15)\n'
+    '    at Object.<anonymous> (C:\\proj\\node_modules\\esbuild\\bin\\esbuild:222:28)\n'
+    '    at Module._compile (node:internal/modules/cjs/loader:1812:14) {\n'
+    '  status: 1,\n'
+    '  signal: null,\n'
+    '  output: [ null, null, null ],\n'
+    '  pid: 194572,\n'
+    '  stdout: null,\n'
+    '  stderr: null\n'
+    '}\n\n'
+    'Node.js v24.14.0\n'
+)
+
+# Real captured output from `npx esbuild src/entry.ts --bundle --outfile=out.js` (T03_esbuild_bundle)
+ESBUILD_BUNDLE_NPX = (
+    'X [ERROR] Could not resolve "./missing_gateway"\n\n'
+    '    src/entry.ts:2:28:\n'
+    "      2 \u2502 import { sendInvoice } from './missing_gateway';\n"
+    '        \u2575                             ~~~~~~~~~~~~~~~~~~~\n\n'
+    '1 error\n'
+    'node:child_process:964\n'
+    '    throw err;\n'
+    '    ^\n\n'
+    'Error: Command failed: C:\\proj\\node_modules\\@esbuild\\win32-x64\\esbuild.exe src/entry.ts --bundle --outfile=out.js\n'
+    '    at genericNodeError (node:internal/errors:985:15)\n'
+    '    at Object.execFileSync (node:child_process:961:15) {\n'
+    '  status: 1,\n'
+    '  pid: 180304\n'
+    '}\n\n'
+    'Node.js v24.14.0\n'
+)
+
+# Real captured output from `runghc Main.hs` (T12_ghc_runtime, stdout + '\n' + stderr as Runner joins them)
+GHC_RUNTIME = (
+    'Final balance: \n'
+    'Main.hs: negative balance for account A42\n'
+    'CallStack (from HasCallStack):\n'
+    '  error, called at Main.hs:9:13 in main:Main\n'
+)
+
+# Real captured output from `cargo run` (T14_cargo_panic)
+CARGO_PANIC_T14 = (
+    '   Compiling demo_app v0.1.0 (C:\\proj\\demo)\n'
+    '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.80s\n'
+    '     Running `target\\debug\\demo_app.exe`\n'
+    'Summary\n\n'
+    "thread 'main' (227592) panicked at src\\ledger.rs:3:9:\n"
+    'cannot split order across zero buckets\n'
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+    "error: process didn't exit successfully: `target\\debug\\demo_app.exe` (exit code: 101)\n"
+)
+
+# Real captured output from `cargo run -- orders.txt` (T27b_cargo_two_panics_default)
+CARGO_PANIC_T27B = (
+    '    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s\n'
+    '     Running `target\\debug\\two_panics.exe orders.txt`\n\n'
+    "thread 'main' (233988) panicked at src\\main.rs:17:13:\n"
+    'unsupported currency ZZZ\n'
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+    "error: process didn't exit successfully: `target\\debug\\two_panics.exe orders.txt` (exit code: 101)\n"
+)
+
+# Real captured output from `bun test calc.test.ts` (T07_bun_test)
+BUN_SINGLE_FAIL = (
+    'bun test v1.3.11 (af24e281)\n\n'
+    'calc.test.ts:\n'
+    "27 |   test('parses decimal rate', () => {\n"
+    "28 |     expect(parseRate('0.25')).toBe(0.25);\n"
+    '29 |   });\n'
+    '30 | \n'
+    "31 |   test('parses percentage rate', () => {\n"
+    "32 |     expect(parseRate('12%')).toBe(0.12);\n"
+    '                                  ^\n'
+    'error: expect(received).toBe(expected)\n\n'
+    'Expected: 0.12\n'
+    'Received: 12\n\n'
+    '      at <anonymous> (C:\\proj\\calc.test.ts:32:30)\n'
+    '(fail) billing utils > parses percentage rate\n\n'
+    ' 5 pass\n'
+    ' 1 fail\n'
+    ' 6 expect() calls\n'
+    'Ran 6 tests across 1 file. [330.00ms]\n'
+)
+
+# Real captured output from `bun test` with 3 distinct failing tests, durations, passing and skipped tests
+BUN_MULTI_FAIL = (
+    'bun test v1.3.11 (af24e281)\n\n'
+    'probe.test.ts:\n'
+    "1 | import { describe, test, expect } from 'bun:test';\n"
+    '2 | \n'
+    "3 | test('top level fails', () => {\n"
+    '4 |   expect(1 + 1).toBe(3);\n'
+    '                    ^\n'
+    'error: expect(received).toBe(expected)\n\n'
+    'Expected: 3\n'
+    'Received: 2\n\n'
+    '      at <anonymous> (C:\\proj\\probe.test.ts:4:17)\n'
+    '(fail) top level fails\n'
+    ' 5 | });\n'
+    ' 6 | \n'
+    " 7 | describe('outer', () => {\n"
+    " 8 |   describe('inner', () => {\n"
+    " 9 |     test('throws error', () => {\n"
+    "10 |       throw new TypeError('bad currency ZZZ');\n"
+    '                                                 ^\n'
+    'TypeError: bad currency ZZZ\n'
+    '      at <anonymous> (C:\\proj\\probe.test.ts:10:45)\n'
+    '(fail) outer > inner > throws error\n'
+    '12 |     test(\'deep equal fails\', () => {\n'
+    '13 |       expect({ a: 1 }).toEqual({ a: 2 });\n'
+    '                            ^\n'
+    'error: expect(received).toEqual(expected)\n\n'
+    '  {\n'
+    '-   "a": 2,\n'
+    '+   "a": 1,\n'
+    '  }\n\n'
+    '- Expected  - 1\n'
+    '+ Received  + 1\n\n'
+    '      at <anonymous> (C:\\proj\\probe.test.ts:13:24)\n'
+    '(fail) outer > inner > deep equal fails [16.00ms]\n\n'
+    ' 1 pass\n'
+    ' 1 skip\n'
+    ' 3 fail\n'
+    ' 3 expect() calls\n'
+    'Ran 5 tests across 1 file. [367.00ms]\n'
+)
+
+
+class LauncherExceptionTest(unittest.TestCase):
+    def setUp(self):
+        self.scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test01'), names=['bad.ts', 'entry.ts'])
+
+    def test_node_launcher_exception_does_not_hide_esbuild_diagnostic(self):
+        parsed = failure(ESBUILD_SYNTAX_NPX, self.scope)
+        sig = signature(ESBUILD_SYNTAX_NPX, self.scope)
+        self.assertEqual(parsed.form, 'diagnostic')
+        self.assertIn('Unexpected', sig)
+        self.assertNotIn('Command failed', sig)
+        self.assertNotIn('genericNodeError', sig)
+
+        bundle_sig = signature(ESBUILD_BUNDLE_NPX, self.scope)
+        self.assertIn('Could not resolve', bundle_sig)
+        self.assertNotIn('Command failed', bundle_sig)
+        self.assertIn('./missing_gateway', as_printed(failure(ESBUILD_BUNDLE_NPX, self.scope)))
+
+    def test_python_ruby_java_and_execa_launchers_do_not_hide_child_failures(self):
+        # Python subprocess.CalledProcessError over a gcc diagnostic
+        py_gcc = (
+            "foo.c:3:5: error: expected ';' before '}' token\n"
+            'Traceback (most recent call last):\n'
+            '  File "build.py", line 12, in <module>\n'
+            '    subprocess.run(["gcc", "foo.c"], check=True)\n'
+            '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+            '    raise CalledProcessError(retcode, process.args)\n'
+            "subprocess.CalledProcessError: Command '['gcc', 'foo.c']' returned non-zero exit status 1.\n"
+        )
+        self.assertEqual(signature(py_gcc), 'error: expected <str> before <str> token')
+
+        # Python CalledProcessError over a Python child's own traceback
+        py_child = (
+            'Traceback (most recent call last):\n'
+            '  File "child.py", line 4, in parse\n'
+            '    raise ValueError("invalid rate")\n'
+            'ValueError: invalid rate\n'
+            'Traceback (most recent call last):\n'
+            '  File "runner.py", line 8, in <module>\n'
+            '    subprocess.check_call(["python", "child.py"])\n'
+            "subprocess.CalledProcessError: Command '['python', 'child.py']' returned non-zero exit status 1.\n"
+        )
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test02'), names=['data.csv'])
+        self.assertEqual(signature(py_child, scope), 'ValueError: invalid rate in parse (child.py:4)')
+
+        # Python CalledProcessError over a Node child's stack trace
+        py_node = (
+            'TypeError: unsupported currency: ZZZ\n'
+            '    at checkCurrency (app.js:9:11)\n'
+            'Traceback (most recent call last):\n'
+            '  File "run.py", line 5, in <module>\n'
+            '    subprocess.run(["node", "app.js"], check=True)\n'
+            "subprocess.CalledProcessError: Command '['node', 'app.js']' returned non-zero exit status 1.\n"
+        )
+        self.assertEqual(signature(py_node, scope), 'TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)')
+
+        # Node execa / child_process wrapper over a Node child's exception
+        node_node = (
+            'TypeError: unsupported currency: ZZZ\n'
+            '    at checkCurrency (app.js:9:11)\n'
+            'ExecaError: Command failed with exit code 1: node app.js\n'
+            '    at getFinalError (node_modules/execa/lib/return/final-error.js:6:9)\n'
+        )
+        self.assertEqual(signature(node_node, scope), 'TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)')
+
+        # Ruby Rake sh wrapper over tsc diagnostic (with scope so RUBY_FRAME_LOC runs in extract_frames)
+        rake_tsc = (
+            "src/service.ts(6,9): error TS2322: Type 'string' is not assignable to type 'number'.\n"
+            'rake aborted!\n'
+            'RuntimeError: Command failed with status (2): [tsc --noEmit]\n'
+            '  /app/Rakefile:4:in `block in <top (required)>\'\n'
+        )
+        self.assertEqual(signature(rake_tsc, scope), "error TS2322: Type 'string' is not assignable to type 'number'.")
+
+        # Java/Gradle ExecException over javac diagnostic
+        gradle_javac = (
+            'Pricing.java:4: error: incompatible types: String cannot be converted to int\n'
+            "org.gradle.process.internal.ExecException: Process 'command javac' finished with non-zero exit value 1\n"
+            '\tat org.gradle.process.internal.DefaultExecHandle$ExecResultImpl.assertNormalExitValue(DefaultExecHandle.java:417)\n'
+        )
+        self.assertEqual(signature(gradle_javac), 'error: incompatible types: String cannot be converted to int')
+
+        # Unframed CalledProcessError after a compiler diagnostic
+        unframed = (
+            'main.c:9:3: error: undeclared identifier\n'
+            "subprocess.CalledProcessError: Command '['cc', 'main.c']' returned non-zero exit status 1.\n"
+        )
+        self.assertEqual(signature(unframed), 'error: undeclared identifier')
+
+    def test_launcher_exception_stays_when_child_printed_no_failure(self):
+        # Child prints a non-error banner and exits 99 -> CalledProcessError keeps its exit status
+        bare_child = (
+            'INTERNAL COMPILER ICE!\n'
+            'Traceback (most recent call last):\n'
+            '  File "run_tool.py", line 7, in <module>\n'
+            '    subprocess.run(["tool.py"], check=True)\n'
+            "subprocess.CalledProcessError: Command '['tool.py']' returned non-zero exit status 99.\n"
+        )
+        self.assertIn('returned non-zero exit status 99.', signature(bare_child))
+
+        # A real application exception whose message contains 'failed to' is never peeled
+        app_err = (
+            'foo.c:1:1: error: earlier note\n'
+            'Traceback (most recent call last):\n'
+            '  File "app.py", line 5, in load\n'
+            '    raise ValueError("failed to parse JSON")\n'
+            'ValueError: failed to parse JSON\n'
+        )
+        self.assertIn('ValueError: failed to parse JSON', signature(app_err))
+
+
+class StackHeaderTest(unittest.TestCase):
+    def setUp(self):
+        self.hs_scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test03'), names=['Main.hs'])
+        self.data_scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test03'), names=['orders.csv'])
+
+    def test_ghc_callstack_takes_the_message_above_the_header(self):
+        sig = signature(GHC_RUNTIME, self.hs_scope)
+        self.assertIn('negative balance for account', sig)
+        self.assertNotIn('called at', sig)
+        self.assertNotIn('Final balance', sig)
+        self.assertFalse(sig.startswith('hs:'), sig)
+
+        # Different message on the same CallStack line is a different failure
+        short_msg = GHC_RUNTIME.replace('negative balance for account A42', 'A')
+        self.assertNotEqual(sig, signature(short_msg, self.hs_scope))
+
+        # Moving line numbers in the input Main.hs stays the same failure
+        moved = GHC_RUNTIME.replace('Main.hs:9:13', 'Main.hs:2:7')
+        self.assertEqual(sig, signature(moved, self.hs_scope))
+
+        # When Main.hs is the fixed program (not the input), its file:line is kept
+        prog_sig = signature(GHC_RUNTIME, self.data_scope)
+        self.assertIn('(Main.hs:9)', prog_sig)
+        self.assertNotEqual(prog_sig, signature(moved, self.data_scope))
+
+        # Multi-line GHC error keeps both lines
+        multi = (
+            'Final balance: \n'
+            'Main.hs: negative balance\n'
+            'account A42\n'
+            'CallStack (from HasCallStack):\n'
+            '  error, called at Main.hs:9:13 in main:Main\n'
+        )
+        multi_sig = signature(multi, self.hs_scope)
+        self.assertIn('negative balance', multi_sig)
+        self.assertIn('account', multi_sig)
+        self.assertNotIn('Final balance', multi_sig)
+
+        # GHC base library frames are skipped in favour of user frame
+        head_err = (
+            '<interactive>: Prelude.head: empty list\n'
+            'CallStack (from HasCallStack):\n'
+            '  error, called at libraries/base/GHC/List.hs:1646:3 in base:GHC.List\n'
+            '  head, called at src/Ledger.hs:14:5 in main:Ledger\n'
+        )
+        head_sig = signature(head_err, self.data_scope)
+        self.assertIn('head: empty list', head_sig)
+        self.assertIn('head (Ledger.hs:14)', head_sig)
+
+    def test_other_runtimes_with_stack_headers_take_the_message_above(self):
+        # Lua: message above `stack traceback:` (not `[C]: in function 'error'`)
+        lua = (
+            'lua: app.lua:12: negative balance for account A42\n'
+            'stack traceback:\n'
+            "\t[C]: in function 'error'\n"
+            "\tapp.lua:12: in function 'debit'\n"
+            '\tapp.lua:25: in main chunk\n'
+        )
+        lua_sig = signature(lua, self.data_scope)
+        self.assertIn('negative balance for account', lua_sig)
+        self.assertIn('debit (app.lua:12)', lua_sig)
+        self.assertNotIn("function 'error'", lua_sig)
+        self.assertNotEqual(lua_sig, signature(lua.replace('negative balance for account A42', 'overflow'), self.data_scope))
+
+        # Julia: message above `Stacktrace:` (not `[1] error(s::String)`)
+        julia = (
+            'ERROR: negative balance for account A42\n'
+            'Stacktrace:\n'
+            ' [1] error(s::String)\n'
+            '   @ Base ./error.jl:35\n'
+        )
+        julia_sig = signature(julia, self.data_scope)
+        self.assertIn('negative balance for account', julia_sig)
+        self.assertNotIn('error(s::String)', julia_sig)
+
+        # Generic runtime Backtrace: header without an Exception/Error name
+        generic = (
+            'Loaded 10 records\n'
+            'budget underflow for account A42\n'
+            'Backtrace:\n'
+            '  0: abort_on_error\n'
+        )
+        gen_sig = signature(generic, self.data_scope)
+        self.assertIn('budget underflow for account', gen_sig)
+        self.assertNotIn('abort_on_error', gen_sig)
+        self.assertNotIn('Loaded 10 records', gen_sig)
+
+        # C# `Stack Trace:` with `at` frames still keeps its `at` frame via stacked_chain/extract_frames
+        csharp_st = (
+            'Unhandled exception. System.InvalidOperationException: Batch cannot contain empty SKU\n'
+            'Stack Trace:\n'
+            '   at Demo.Validator.CheckSku(String sku) in C:\\proj\\Validator.cs:line 12\n'
+        )
+        self.assertIn('in Demo.Validator.CheckSku', signature(csharp_st, self.data_scope))
+
+
+class CargoPanicTest(unittest.TestCase):
+    def setUp(self):
+        self.scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test04'), names=['orders.txt'])
+
+    def test_cargo_driver_trailer_does_not_shadow_rust_panic(self):
+        t14 = signature(CARGO_PANIC_T14, self.scope)
+        self.assertIn('cannot split order across zero buckets', t14)
+        self.assertIn('at ledger.rs:3', t14)
+        self.assertNotIn("process didn't exit successfully", t14)
+
+        t27b = signature(CARGO_PANIC_T27B, self.scope)
+        self.assertIn('unsupported currency ZZZ', t27b)
+        self.assertIn('at main.rs:17', t27b)
+        self.assertNotIn("process didn't exit successfully", t27b)
+
+        empty_panic = CARGO_PANIC_T27B.replace('src\\main.rs:17:13', 'src\\main.rs:6:9').replace(
+            'unsupported currency ZZZ', 'empty batch is not allowed'
+        )
+        self.assertNotEqual(t27b, signature(empty_panic, self.scope))
+
+        # An earlier error-ish log line before the panic still does not beat the Rust panic
+        noisy = 'Checking error handlers...\n' + CARGO_PANIC_T27B
+        self.assertEqual(signature(noisy, self.scope), t27b)
+
+    def test_cargo_driver_trailer_does_not_shadow_non_panic_error_and_alone_is_weak(self):
+        # Non-panic binary failure followed by cargo's trailer
+        non_panic = (
+            '     Running `target\\debug\\app.exe`\n'
+            'config error: missing currency field\n'
+            "error: process didn't exit successfully: `target\\debug\\app.exe` (exit code: 1)\n"
+        )
+        sig = signature(non_panic, self.scope)
+        self.assertIn('config error: missing currency field', sig)
+        self.assertNotIn("process didn't exit successfully", sig)
+
+        # A colon-ended error line does not swallow cargo's trailer right underneath it
+        colon = (
+            'fatal: bad ledger entry:\n'
+            '  missing currency\n'
+            "error: process didn't exit successfully: `target\\debug\\app.exe` (exit code: 1)\n"
+        )
+        self.assertNotIn("process didn't exit successfully", signature(colon, self.scope))
+        self.assertIn('missing currency', signature(colon, self.scope))
+
+        # Alone, cargo's trailer is a weak summary target
+        alone = "error: process didn't exit successfully: `target\\debug\\app.exe` (exit code: 101)\n"
+        self.assertEqual(failure(alone).form, 'summary')
+
+
+class UnicodeGutterTest(unittest.TestCase):
+    def test_unicode_box_drawing_gutter_is_skipped_like_ascii(self):
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test05'), names=['entry.ts'])
+        orig = (
+            'X [ERROR] Could not resolve "./missing_gateway"\n\n'
+            '    src/entry.ts:2:28:\n'
+            "      2 \u2502 import { sendInvoice } from './missing_gateway';\n"
+            '        \u2575                             ~~~~~~~~~~~~~~~~~~~\n\n'
+            '1 error\n'
+        )
+        shrunk = (
+            'X [ERROR] Could not resolve "./missing_gateway"\n\n'
+            '    src/entry.ts:1:24:\n'
+            "      1 \u2502 import{sendInvoice}from'./missing_gateway'\n"
+            '        \u2575                        ~~~\n\n'
+            '1 error\n'
+        )
+        lines = Lines([orig], Source("import { sendInvoice } from './missing_gateway';\n"), scope)
+        self.assertEqual(lines.new([shrunk]), '')
+
+        # Miette/oxc/biome Unicode gutters: source echo and bare markers skipped, labels kept
+        miette_lines = [
+            '  2 \u2502 let x = bad;',
+            '    \u00b7         \u2500\u252c\u2500',
+            '    \u00b7          \u2570\u2500\u2500 expected int',
+        ]
+        self.assertEqual(notes(miette_lines), ['expected int'])
+        miette_orig = 'error: type mismatch\n' + '\n'.join(miette_lines) + '\n'
+        miette_shrunk = (
+            'error: type mismatch\n'
+            '  1 \u2502 x=bad\n'
+            '    \u00b7   \u2500\u252c\u2500\n'
+            '    \u00b7    \u2570\u2500\u2500 expected int\n'
+        )
+        m_lines = Lines([miette_orig], Source('let x = bad;\n'), scope)
+        self.assertEqual(m_lines.new([miette_shrunk]), '')
+        # Changing the label after the Unicode gutter IS detected as a new line
+        self.assertNotEqual(m_lines.new([miette_shrunk.replace('expected int', 'expected bool')]), '')
+
+
+class BunTestSuiteTest(unittest.TestCase):
+    def setUp(self):
+        self.scope = InputScope(
+            os.path.join(tempfile.gettempdir(), 'whittle-a3test06'),
+            paths=['C:\\proj\\calc.test.ts', 'C:\\proj\\probe.test.ts'],
+            names=['calc.test.ts', 'probe.test.ts'],
+        )
+
+    def test_bun_test_reader_names_each_failing_test_and_its_error(self):
+        parsed = failure(BUN_SINGLE_FAIL, self.scope)
+        self.assertEqual(parsed.form, 'tests')
+        self.assertEqual([name for name, _ in parsed.said], ['billing utils > parses percentage rate'])
+        sig = signature(BUN_SINGLE_FAIL, self.scope)
+        self.assertIn('billing utils > parses percentage rate:', sig)
+        self.assertIn('expect(received).toBe(expected)', sig)
+        self.assertIn('Expected: 0.12', strict(BUN_SINGLE_FAIL, '', self.scope))
+        self.assertIn('Received: 12', strict(BUN_SINGLE_FAIL, '', self.scope))
+
+        # Shrinking or dropping the test name changes the failure
+        unnamed = BUN_SINGLE_FAIL.replace('(fail) billing utils > parses percentage rate', '(fail)')
+        renamed = BUN_SINGLE_FAIL.replace('(fail) billing utils > parses percentage rate', '(fail) utils > rate')
+        self.assertNotEqual(sig, signature(unnamed, self.scope))
+        self.assertNotEqual(sig, signature(renamed, self.scope))
+
+    def test_bun_test_multi_failures_durations_and_kept_tests(self):
+        blocks = test_failures(BUN_MULTI_FAIL.split('\n'))
+        self.assertEqual([name for name, _ in blocks], [
+            'top level fails',
+            'outer > inner > throws error',
+            'outer > inner > deep equal fails',
+        ])
+        parsed = failure(BUN_MULTI_FAIL, self.scope)
+        self.assertEqual(parsed.form, 'tests')
+        sig = signature(BUN_MULTI_FAIL, self.scope)
+        self.assertIn('top level fails:', sig)
+        self.assertIn('outer > inner > throws error: TypeError: bad currency ZZZ', sig)
+        self.assertIn('outer > inner > deep equal fails:', sig)
+        self.assertNotIn('16.00ms', sig)
+
+        # Changing duration (including microseconds) keeps the same signature
+        faster = BUN_MULTI_FAIL.replace('[16.00ms]', '[420.00\u00b5s]')
+        self.assertEqual(sig, signature(faster, self.scope))
+
+        # Keeping only the first failing test matches via kept_tests; keeping only the second does not
+        only_first = (
+            'bun test v1.3.11 (af24e281)\n\n'
+            'probe.test.ts:\n'
+            'error: expect(received).toBe(expected)\n\n'
+            'Expected: 3\n'
+            'Received: 2\n\n'
+            '      at <anonymous> (C:\\proj\\probe.test.ts:1:10)\n'
+            '(fail) top level fails\n\n'
+            ' 0 pass\n 1 fail\nRan 1 test across 1 file. [12.00ms]\n'
+        )
+        only_second = (
+            'bun test v1.3.11 (af24e281)\n\n'
+            'probe.test.ts:\n'
+            'TypeError: bad currency ZZZ\n'
+            '      at <anonymous> (C:\\proj\\probe.test.ts:1:10)\n'
+            '(fail) outer > inner > throws error\n\n'
+            ' 0 pass\n 1 fail\nRan 1 test across 1 file. [12.00ms]\n'
+        )
+        t_all = type('O', (), {'tests': ('exit 1', failing_tests(parsed, Source('')))})()
+        t_first = type('O', (), {'tests': ('exit 1', failing_tests(failure(only_first, self.scope), Source('')))})()
+        t_second = type('O', (), {'tests': ('exit 1', failing_tests(failure(only_second, self.scope), Source('')))})()
+        self.assertTrue(kept_tests(t_all, t_first, full=True))
+        self.assertFalse(kept_tests(t_all, t_second, full=True))
+
+
+if __name__ == '__main__':
+    unittest.main()

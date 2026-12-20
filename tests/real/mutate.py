@@ -114,7 +114,7 @@ MUTANTS = [
     ('quoted words letters only', "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: \\w[\\w.-]*)*')", "KEPT_QUOTE = re.compile(r'[A-Za-z_]+(?: [A-Za-z_]+)*')", 'test_mask'),  # re-pointed 2026-12-19 r2-gemini
     # held-out tester 6 (batches E and F, 2026-12-19)
     ('compiler diagnostic dropped', '        diag = DIAGNOSTIC.match(line)', '        diag = None', 'test_compiler_diagnostic_takes_the_first_error_without_location'),
-    ('escapes masked as paths', "[\\w.-]+\\\\(?!{ESCAPE})|/|\\\\(?!{ESCAPE})){PATH_CHAR}+'", "[\\w.-]+\\\\|/|\\\\){PATH_CHAR}+'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini
+    ('escapes masked as paths', r"[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'", r"[\w.-]+\\|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\)'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed 2026-12-20 alike-fix (c05: an arity is no path)
     ('--match keeps CRLF', "(self.args.match, text.replace('\\r\\n', '\\n'))", '(self.args.match, text)', 'test_match_handles_crlf_and_multiline_anchors'),
     ('no match says passes', "    if outcomes == {'no match'}:", '    if False:', 'test_match_anchors_work_with_crlf_and_no_match_says_so'),
     ('hidden answer not overwritten', "        f = open(path, 'r+b')", '        raise', 'test_write_file_overwrites_hidden_and_truncates'),

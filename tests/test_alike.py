@@ -13,6 +13,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import time  # process_time: load elsewhere cannot fail a speed check
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -148,6 +149,19 @@ class InputFolderTest(unittest.TestCase):
                          'FAILED tests/test_other.py::test_a')
         for hostile in ['FAILED te\0sts/test_x.py::test_a', 'File "C:\\a\0b\\test_x.py", line 3', 'x/' * 5000 + 'test_x.py']:
             self.assertEqual(self.scope.normalize(hostile), hostile)  # a NUL in a path, a long one: no crash, kept
+
+    def test_a_run_of_slashes_is_read_in_bounded_time(self):
+        # driver's review: FOLDER_PART ending in `[\\/]+`, repeated, read n slashes in 2^n steps (24: 1.4 s; a 40-slash
+        # comment banner quoted in a compiler error never ended)
+        scope = InputScope(tempfile.gettempdir(), paths=[os.path.abspath('stats.py')], names=['stats.py'])
+        for text in [' ' + '/' * 40 + ' x', ' ' + '/' * 40 + 'stats.pyc', ' ' + '\\' * 40 + 'stats.pyc',
+                     ' file:' + '/' * 40 + 'stats.pyc', 'FAILED ' + '::' * 40 + 'stats.pyc::t']:
+            start = time.process_time()
+            scope.normalize(text)
+            self.assertLess(time.process_time() - start, 1, text)
+        here = InputScope(tempfile.gettempdir(), paths=[os.path.abspath(os.path.join('tests', 'stats.py'))],
+                          names=['stats.py'])
+        self.assertEqual(here.normalize('FAILED tests//stats.py::t'), 'FAILED stats.py::t')  # a double slash still leads
 
     def test_other_runners_test_names_read_the_input_by_its_name(self):
         here = os.path.join(os.getcwd(), 'tests', 'sum.test.ts')

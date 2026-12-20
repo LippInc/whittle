@@ -218,8 +218,10 @@ WORK_ERR_LINE = re.compile(
 )
 
 
-# one folder of a path in front of a name, as an output prints it unquoted: no blank, quote, bracket or colon in it
-FOLDER_PART = r'[^\s"\'`<>|()\[\]{}:,;=*?\\/]*[\\/]+'
+# one folder of a path in front of a name, as an output prints it unquoted: no blank, quote, bracket or colon in it.
+# It ends in ONE separator, so a run of them (`tests//x.py`, a `////` banner) is read one way only: with `[\\/]+` here,
+# repeated, 40 slashes took 2^40 steps (driver's review of fix/alike)
+FOLDER_PART = r'[^\s"\'`<>|()\[\]{}:,;=*?\\/]*[\\/]'
 # a pytest report line whose test id has an empty file part (`FAILED ::test_a - KeyError`, `::test_a FAILED`): pytest
 # writes it so for a test file on another drive than the folder it runs in (a project on D:, the copy in C:\...\Temp)
 EMPTY_FILE_PART = re.compile(r'^(\s*(?:FAILED|ERROR|PASSED|SKIPPED|XFAIL|XPASS)\s+)(?=::[^\s:])'
@@ -398,7 +400,7 @@ class InputScope:
             rf'{start}(?:file:/*(?=[/\\]|[A-Za-z]:))?(?:{"|".join(own)})[/\\]+(?=(?:{names})(?![\w.-]))',
             flags) if own and names else None
         self._folder_re = re.compile(
-            rf'{start}((?:file:/*)?(?:[A-Za-z]:)?(?:{FOLDER_PART})+)({names})(?![\w.-])', flags) if names else None
+            rf'{start}((?:file:)?(?:[A-Za-z]:)?(?:{FOLDER_PART})+)({names})(?![\w.-])', flags) if names else None
         # a pytest test id whose file part pytest wrote with `::` for each folder (GitHub's Windows runner:
         # `::::Users::runneradmin::...::whittle-x::3380::test_x.py::test_a`): its last segment that is the input's
         # name ends the file part

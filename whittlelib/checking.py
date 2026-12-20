@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import threading
 
-from .text import cut
+from .text import cut, plural
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
 from .runner import PATIENCE, Late
@@ -34,20 +34,24 @@ def trust(runner, args, what, attempt, candidate):
             'another whittle runs), so whittle will not search for it'
         )
     outcomes = {outcome for outcome, _ in results}
+    runs_said = '1 run' if args.runs == 1 else f'all {args.runs} runs'
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
-        raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
-                         f'{args.runs} runs, so there is nothing to find' + flaky_hint(runner, args))
+        raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in '
+                         f'{runs_said}, so there is nothing to find' + flaky_hint(runner, args))
     if outcomes == {'pass'}:
-        raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find'
+        raise SystemExit(f'whittle: {what} passes in {runs_said}, so there is nothing to find'
                          + flaky_hint(runner, args))
     target = None
     if len(outcomes) > 1:
-        pat = (volatile_pattern(sorted(outcomes))
-               if not ({'pass', 'timeout', 'no match'} & outcomes) else None)
+        always_failed = not ({'pass', 'timeout', 'no match'} & outcomes)
+        pat = volatile_pattern(sorted(outcomes)) if always_failed else None
         if pat is None:
+            advice = 'see `whittle check` for how often each happens'
+            if always_failed and not args.match and not args.any_failure:
+                advice += ', or use --match or --any-failure'
             raise SystemExit(
                 f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
-                'see `whittle check` for how often each happens, or use --match or --any-failure'
+                f'{advice}'
             )
         target = results[0][0]
         if pat[0] == 'unordered':
@@ -210,7 +214,8 @@ def search_lined(runner, attempt, original, target, checked, what):
     target.lines.add([outcome.text for outcome in again if outcome.text is not None])
     checked.new = target.lines.new([outcome.text for outcome in checked.ended])
     if checked.new:
-        print(f'{what} fail as the target, but the answer {checked.new}\n'
+        verb = 'fails' if what == '1 byte' else 'fail'
+        print(f'{what} {verb} as the target, but the answer {checked.new}\n'
               'so whittle searches again from the start, comparing every line too'
               + ', and the numbers of the error' * target.lines.numbered)
     return bool(checked.new)
@@ -223,7 +228,7 @@ def late_runs(ended, runner):
     late = sum(outcome == 'timeout' for outcome in ended)
     if not late or runner.args.timeout is not None or runner.timeout is None:
         return ''
-    return (f"\n{late} of the {len(ended)} runs went past the {runner.timeout:.3g} s timeout whittle set (3x the "
+    return (f"\n{late} of the {plural(len(ended), 'run')} went past the {runner.timeout:.3g} s timeout whittle set (3x the "
             f"original's slowest run, plus 1 s), and past {runner.timeout * PATIENCE:.3g} s when run again: if the "
             'program can be that slow, give --timeout SECONDS')
 
@@ -244,6 +249,7 @@ class Checked:
         self.internal_limit = internal_limit
         self.max_runs = runner.args.max_runs
         self.ignored_input = None
+        self.disk_checked = False
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
@@ -283,13 +289,14 @@ def search_again(runner, attempt, original, target, ended, what):
     cap = search_cap(runner)  # the original's runs again and one search run must fit under it
     if other is None or runner.stopped or (cap is not None and runner.run_count + runner.args.runs + 1 > cap):
         return None
+    verb = 'fails' if what == '1 byte' else 'fail'
     if steady(runner, attempt, original, target):
-        print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'
+        print(f'{what} {verb} as the target by its fingerprint, but with another whole error:\n'
               f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         return other
     other = fails_otherwise(target, ended)
     if other is not None:
-        print(f'{what} fail as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
+        print(f'{what} {verb} as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
               'so whittle searches again from the start, comparing fingerprints exactly')
     return other
 
@@ -334,23 +341,27 @@ def uses_stdin(runner):
             and len(getattr(args, 'inputs', ())) >= 2 and os.path.isfile(args.inputs[1]))
 
 
-def hint(runner, target):
+def hint(runner, target, disk_checked=False):
     """For a failure that does not depend on the input, what may cause it in how whittle was called, else '': a
     --timeout too short for the program, a `{}` inside a word (code such as `d={}`) taken for the input's place,
-    or no `{}` at all (so the input went to stdin rather than by path)."""
+    or no `{}` at all (so the input went to stdin rather than by path). When `disk_checked` is True, the disk
+    probe already proved emptying the original on disk changes nothing, so the disk-read advice is omitted."""
     text = ''
-    if target == 'timeout':
+    if target == 'timeout' and runner.args.timeout is not None:
         text += f'\nevery run went past --timeout {runner.timeout:g} s: if the program does not hang, raise --timeout'
     inside = [word for word in runner.cmd if '{}' in word and word != '{}']
     if inside:
         text += (f"\n`{{}}` inside {cut(inside[0], 40)!r} was replaced by the input's path too: if that is code, "
                  'not a path, put the code in a file')
-    if uses_stdin(runner) and target != 'timeout':
+    if uses_stdin(runner):
         name = os.path.basename(runner.args.inputs[-1]) if runner.args.inputs else 'the file'
         if runner.args.mode == 'diff':
             text += (f"\nno `{{}}` in the command, so whittle sent {name} on stdin: if the command "
                      'reads a file by path, pass `{}`; if it reads a file by name from disk, diff '
                      'two folders instead')
+        elif disk_checked:
+            text += (f"\nno `{{}}` in the command, so whittle sent candidates on stdin rather than "
+                     f"by path: if the command reads {name} by path, pass `{{}}`")
         else:
             text += (f"\nno `{{}}` in the command, so whittle sent candidates on stdin rather than "
                      f"by path: if the command reads {name} by path, pass `{{}}`; if it reads {name} "

@@ -18,6 +18,7 @@ import threading
 import time
 
 from .files import delete, write_file
+from .text import plural
 
 
 # one file per whittle that writes near the user's files: what to put back if it is killed
@@ -746,4 +747,4 @@ class Watch:
 def said(paths):
     """Some paths for a message: how many, and the first three."""
     paths = sorted(shown(path) for path in paths)
-    return f'{len(paths):,} file(s): ' + ', '.join(paths[:3]) + ', ...' * (len(paths) > 3)
+    return f'{plural(len(paths), "file")}: ' + ', '.join(paths[:3]) + ', ...' * (len(paths) > 3)

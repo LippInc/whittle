@@ -6,6 +6,7 @@ import pathlib
 import re
 import sys
 
+from .text import noun, plural
 from .masking import Source
 from .output import InputScope
 from .fingerprint import same, same_in_full
@@ -327,7 +328,7 @@ def shrink(args, runner):
             return first.pop()
         return here(path)
     target = trust(runner, args, path, original_here, original)
-    print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{compared_by(target)})')
+    print(f'target: {target}  (the same in {args.runs}/{args.runs} {noun(args.runs, "run")}{compared_by(target)})')
     if target.lines is not None:  # an answer must say the original's numbers too (a diff's may not: c31)
         target.lines.numbered = True
     work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
@@ -341,28 +342,30 @@ def shrink(args, runner):
         beside.append(True)
     saved.look_before_writing()
     checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
-                               lambda data: f'{len(data):,} bytes')  # strict from the start: --match, a timeout
+                               lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
     data = checked.answer
-    if (not data and original and checked.verified and not place.taken
-            and target != 'timeout' and has_room(runner, 1)):
-        checked.ignored_input = reads_original(here, place, target, saved)
+    in_place = place.taken
+    if (original and checked.verified and not in_place
+            and (not data or uses_stdin(runner)) and has_room(runner, 1)):
+        run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
+        checked.disk_checked, checked.ignored_input = reads_original(run_answer, place, target)
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
-    if checked.ignored_input is not None and not saved.replaced:
-        with contextlib.suppress(OSError):
-            saved.path.unlink()
-        saved.discarded = True
+    if checked.ignored_input is not None:
+        saved.discard()
     # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
     # hold what the size line names
     if checked.interrupted or checked.budget_exhausted:
         saved.save(data)
-    print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
+    print(f'{plural(len(original), "byte")} -> {plural(len(data), "byte")} '
+          f'({100 * len(data) / max(1, len(original)):.3g} %) in '
+          f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner)}')
     if runner.slipped:
         print(runner.slip_line())
     if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
-        print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
+        print('an empty input fails the same way, so this failure does not depend on the input'
+              + hint(runner, target, disk_checked=checked.disk_checked or in_place))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
         if checked.ignored_input is None:
             print('---\n' + printable(data.decode('utf-8', 'replace')))
@@ -373,21 +376,23 @@ def shrink(args, runner):
     return 0 if checked.verified and not saved.error else 1
 
 
-def reads_original(here, place, target, saved):
-    """An empty answer verified without running in place: check once with the original file itself
-    emptied on disk. If the failure changes, the command ignored the candidate (stdin or `{}`) and
-    read the original from disk instead; return that outcome so the 0-byte answer is not called
-    verified."""
+def reads_original(run_answer, place, target):
+    """A verified answer checked without running in place (every verified stdin answer, or an empty
+    verified `{}` answer): run the answer once with the original file emptied on disk. Cost: one
+    extra run per verified stdin answer (and per empty verified `{}` answer). Returns
+    `(probed, changed)`: `probed` is True when the disk check ran; `changed` is the probe's
+    outcome when emptying the original changed the failure (so the command read the original from
+    disk and the answer is NOT verified), else None."""
     try:
         place.take()
     except OSError:
-        return None
+        return False, None
     place.write(b'')
-    probe = here(str(saved.path), saved.alias).outcome
+    probe = run_answer().outcome
     if same_in_full(target, probe) \
             and (target.lines is None or not target.lines.new([probe.text or ''])):
-        return None
-    return probe
+        return True, None
+    return True, probe
 
 
 def runs_as_here(runner, target, copied, side, name, place, siblings):
@@ -456,13 +461,18 @@ def verdict(checked, runner):
     if checked.budget_exhausted:
         prev_what, prev_reason = checked.budget_exhausted
         if checked.internal_limit is not None:
+            advice = ('if the input cannot shrink without changing those lines or numbers, wrap the '
+                      'command to check only the error you want')
+            if not runner.args.any_failure:
+                if runner.args.match:
+                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
+                else:
+                    advice += ' (or use --any-failure if any non-zero exit counts)'
             return (f"NOT verified: the stricter search hit whittle's internal "
                     f'{checked.internal_limit}-run cap before it could shrink the input\n'
                     f'the earlier search found {prev_what}, which was set aside because '
                     f'it {prev_reason}\n'
-                    'if the input cannot shrink without changing those lines or numbers, wrap the '
-                    'command to check only the error you want (or use --any-failure if any '
-                    'non-zero exit counts)')
+                    f'{advice}')
         if checked.max_runs:
             return (f'NOT verified: --max-runs {checked.max_runs} ran out during the stricter '
                     f'search before it could shrink the input\n'
@@ -474,25 +484,27 @@ def verdict(checked, runner):
     if checked.ignored_input is not None:
         name = os.path.basename(runner.args.inputs[0])
         if uses_stdin(runner):
+            how = (f'the command reads {name} from disk too, so the answer reproduces only with '
+                   f'{name} unchanged on disk'
+                   if checked.answer else f'the command reads {name} from disk instead of stdin')
             return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "
                     f"but emptying {name} on disk changed the failure ({checked.ignored_input})\n"
-                    f"the command reads {name} from disk instead of stdin: if it takes a file "
-                    f"path, pass `{{}}`; if it reads {name} by name, use `whittle diff GOOD BAD "
-                    '-- ...` on two folders')
+                    f"{how}: if it takes a file path, pass `{{}}`; if it reads {name} by name, "
+                    'use `whittle diff GOOD BAD -- ...` on two folders')
         return (f"NOT verified: the command ignored the candidate passed for `{{}}` and read "
                 f"{name} from disk instead (emptying {name} changed the failure to: "
                 f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "
                 'name, or use `whittle diff GOOD BAD -- ...` on two folders')
     if checked.verified:
-        return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
+        return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} {noun(runs, "run")}'
     if checked.new:
-        return (f'NOT verified: the answer fails as the target in {runs}/{runs} runs, but it '
+        return (f'NOT verified: the answer fails as the target in {runs}/{runs} {noun(runs, "run")}, but it '
                 f'{checked.new}')
     if checked.other is not None:
-        return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
-                f'{checked.how_it_differs()}')
-    return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} runs, so the failure is flaky '
-            '(`whittle check` shows how often) or depends on something outside the input'
+        return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} '
+                f'{noun(runs, "run")}, but {checked.how_it_differs()}')
+    return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} {noun(runs, "run")}, '
+            'so the failure is flaky (`whittle check` shows how often) or depends on something outside the input'
             + checked.late)
 
 
@@ -533,19 +545,44 @@ class AnswerFile:
         self.stem, ext = os.path.splitext(path)
         self.name = os.path.basename(path)
         self.path = pathlib.Path(f'{self.stem}.whittled{ext}')  # crash.json -> crash.whittled.json
+        self.initial_path = self.path
         self.replaced = ''  # said when a file was there before
+        self.previous = None  # (path, bytes, mtime_ns) of a file that was there before whittle
         self.kept_name = False  # saved under the original's name, in its own folder
         self.alias = None  # as STEM_whittled.EXT: (that stem, the original's), as its output reads
         self.error = None  # why the answer could not be saved, if it could not
-        self.discarded = False  # bogus 0-byte file removed because the command read the original from disk
+        self.discarded = False  # bogus non-answer removed or rolled back because the command read the original from disk
         if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
             raise SystemExit(f'whittle: the answer goes to {self.path}, which is a folder or read-only, or a pipe or a '
                              'device; move it out of the way')  # not after it: a pipe no one reads (mkfifo) hung
             #                                                     whittle at its first save
 
     def look_before_writing(self):
-        """Note whether a file is there already, to say that the answer replaces it."""
+        """Note whether a file is there already, to say that the answer replaces it, and keep its
+        bytes so a discarded non-answer leaves the earlier file intact."""
         self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''
+        if self.replaced:
+            with contextlib.suppress(OSError):
+                self.previous = (self.path, self.path.read_bytes(), os.stat(self.path).st_mtime_ns)
+
+    def discard(self):
+        """Remove a bogus non-answer file, or restore the earlier file that was there before
+        whittle, and mark the answer as not saved."""
+        self.discarded = True
+        if self.path != self.initial_path:
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+            if self.kept_name:
+                with contextlib.suppress(OSError):
+                    self.path.parent.rmdir()
+        if self.previous is not None:
+            prev_path, prev_data, prev_mtime = self.previous
+            with contextlib.suppress(OSError):
+                write_file(prev_path, prev_data)
+                os.utime(prev_path, ns=(prev_mtime, prev_mtime))
+        elif not self.replaced:
+            with contextlib.suppress(OSError):
+                self.initial_path.unlink()
 
     def save(self, data):
         """Write the answer; False, with the reason kept in `error`, when it cannot be written."""

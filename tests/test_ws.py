@@ -82,6 +82,9 @@ SPECIFIC = [
     'fatal: config x.cfg unreadable\n',
     'Error: cannot open orders.csv\n',
     'check failed for invoice_42\n',
+    # a line that names no cause, with its cause under it: indented, or after its colon
+    'check step failed\n  price must be positive\n',
+    'ERROR: deploy aborted:\nfailed to apply migration 0042: relation "orders" does not exist\n',
 ]
 # MSBuild's Exec task, as dotnet msbuild 9.0.311 printed it with its output redirected (captured on this machine)
 MSBUILD = ('  checking rows\n  row 4: price is zero\n'

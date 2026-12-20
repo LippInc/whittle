@@ -115,8 +115,9 @@ CAUSE_MARK = re.compile(r'["\'`\u2018\u2019\u201c\u201d]|\w[./\\:]\w|\w\(\d')
 
 
 def names_no_cause(line):
-    """Does `line` say only that something failed, naming no cause (see FAIL_WORDS)?"""
-    if CAUSE_MARK.search(line):
+    """Does `line` say only that something failed, naming no cause (see FAIL_WORDS)? Not one that goes on (`ERROR:
+    deploy aborted:` over the migration that failed): what follows it may name the cause."""
+    if CAUSE_MARK.search(line) or line.rstrip().endswith(':'):
         return False
     words = [word.lower() for word in re.findall(r'\w+', line) if not word.isdigit()]
     return any(word in FAIL_WORDS for word in words) \
@@ -693,9 +694,10 @@ def error_lines(lines):
         return ['(no output)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
-    # a summary, a bare error word or a line that names no cause tells nothing: weak evidence (`'summary'`)
+    # a summary, a bare error word or a line that names no cause tells nothing (weak evidence, `'summary'`), unless
+    # lines indented under it say more (`check failed` over `  price must be positive`)
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])
-               and not names_no_cause(lines[i])]
+               and not (names_no_cause(lines[i]) and not detailed(lines, i))]
     quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling
     # a driver's line over the errors is none: the first of them is the error
     # (perl -c: `Global symbol ... at x.pl line 21.`)
@@ -716,6 +718,11 @@ def error_lines(lines):
             and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind
+
+
+def detailed(lines, at):
+    """Is lines[at] followed by a line indented under it?"""
+    return at + 1 < len(lines) and bool(lines[at + 1].strip()) and indent(lines[at + 1]) > indent(lines[at])
 
 
 def says_only_error(line):

@@ -339,7 +339,8 @@ OWN = ('import os\nif not os.path.exists(os.path.join(os.path.dirname(os.path.ab
        'def parse(s):\n    return int(s)\n\n\n'
        + ''.join(f'v{i} = parse("{i}")\n' for i in range(12)) + 'parse("x")\n')
 # the q40 parser case (lead, F1): a test that imports src/parser.py by its name, run by a plain
-# python script (no `{}`: whittle gave each candidate on stdin, which nothing read)
+# python script (no `{}`: whittle gave each candidate on stdin, which nothing read); here
+# kvparse.py, since Python 3.9 has a built-in module `parser` that an import of parser.py gets
 PARSER = ('def parse_pair(text):\n    key, value = text.split("=")\n'
           '    return key.strip(), value.strip()\n\n\n'
           'def parse_lines(text):\n    out = {}\n    for line in text.splitlines():\n'
@@ -348,7 +349,7 @@ PARSER = ('def parse_pair(text):\n    key, value = text.split("=")\n'
           'def total(values):\n    return sum(int(v) for v in values)\n')
 PARSER_TEST = ('import os, sys\n'
                'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))\n'
-               'from parser import parse_lines\n'
+               'from kvparse import parse_lines\n'
                'assert parse_lines("home = http://x.org/?a=1\\n")["home"] == "http://x.org/?a=1"\n')
 # a stand-in for `go test`: runs only files named *_test.EXT (any other: "no test files", exit 0)
 GOTEST = ('import os, re, sys\npath = sys.argv[1]\nname = os.path.basename(path)\n'
@@ -415,14 +416,15 @@ class InPlaceOptInTest(CliTest):
         self.assertEqual(snapshot(self.dir), before)
 
     def parser_project(self):
-        self.write('src/parser.py', PARSER)
-        self.write('tests/test_parser.py', PARSER_TEST)
+        self.write('src/kvparse.py', PARSER)
+        self.write('tests/test_kvparse.py', PARSER_TEST)
         return snapshot(self.dir)
 
     def test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk(self):
         before = self.parser_project()
-        code, out = self.run_here('shrink', 'src/parser.py', '--', PY, 'tests/test_parser.py',
+        code, out = self.run_here('shrink', 'src/kvparse.py', '--', PY, 'tests/test_kvparse.py',
                                   env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertIn('target: exit 1: ValueError: too many values', out)  # the file's own bug
         self.assertEqual(code, 1, out)
         self.assertIn('the command has no `{}`, so each candidate went on standard input', out)
         self.assertIn('--in-place', out)
@@ -432,17 +434,18 @@ class InPlaceOptInTest(CliTest):
 
     def test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name(self):
         before = self.parser_project()
-        code, out = self.run_here('shrink', 'src/parser.py', '--in-place', '--', PY,
-                                  'tests/test_parser.py',
+        code, out = self.run_here('shrink', 'src/kvparse.py', '--in-place', '--', PY,
+                                  'tests/test_kvparse.py',
                                   env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertIn('target: exit 1: ValueError: too many values', out)  # the file's own bug
         self.assertEqual(code, 0, out)
         self.assertNotIn('copied alone', out)  # straight to its place
         self.assertIn('in its place (--in-place)', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
-        answer = read(os.path.join(self.dir, 'src', 'parser.whittled.py'))
+        answer = read(os.path.join(self.dir, 'src', 'kvparse.whittled.py'))
         self.assertTrue(0 < len(answer) < len(PARSER), answer)
         self.assertIn(b'split("=")', answer)
-        self.assertEqual(snapshot(self.dir, leave_out={'src/parser.whittled.py'}), before)
+        self.assertEqual(snapshot(self.dir, leave_out={'src/kvparse.whittled.py'}), before)
 
     def test_a_command_with_braces_whose_empty_input_fails_the_same_way_is_told_so(self):
         self.write('fail.py', 'raise ValueError("always")\n')

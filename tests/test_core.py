@@ -516,6 +516,10 @@ class FormatsTest(unittest.TestCase):
         bounds = signature(panic.format('index out of bounds: the len is 3 but the index is 5'))
         self.assertIn('index out of bounds', bounds)
         self.assertNotEqual(bounds, signature(panic.format('attempt to divide by zero')))
+        # a plain error line (Rust's panic reads the message itself): the message under the colon is at the
+        # margin, so only the colon keeps it — without it the signature would say only `ERROR: deploy aborted`
+        deploy = 'ERROR: deploy aborted:\nfailed to apply migration 0042: relation "orders" does not exist\n'
+        self.assertIn('failed to apply migration', signature(deploy))
 
     def test_an_exit_status_in_a_message_is_kept(self):
         called = ("subprocess.CalledProcessError: Command '['C:\\\\py\\\\python.exe', 'tool.py', 'C:\\\\t\\\\1\\\\ice.txt']' "

@@ -205,8 +205,8 @@ The rows a reader needs first; [docs/edge-cases.md](docs/edge-cases.md) has them
 `tests/test_readme.py` checks that every row here names a real test. Tools in *italics* are checked only against
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
 or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
-tries on cases whittle's builders never saw ended {{HELDOUT}} (right / refused / wrong but called verified), but we
-fixed what they found; a set written after the fixes ended 16 / 1 / 0 of 17.
+tries on cases whittle's builders never saw end 95 / 7 / 4 of 106 on this build (right / refused / wrong but called
+verified); those cases steered our fixes, so the clean number is a set written after them: 16 / 1 / 0 of 17.
 
 Input | What whittle does | Test
 ---|---|---

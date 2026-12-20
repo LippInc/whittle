@@ -123,6 +123,7 @@ class Runner:
     """
 
     def __init__(self, cmd, args, as_program=False):
+        self.typed = list(cmd)  # the command as the user typed it (for the hints that tell it back)
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
         self.args = args
         self.timeout = args.timeout
@@ -258,7 +259,9 @@ class Runner:
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
         Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too."""
         if self.args.match:
-            return Outcome('output matches' if self.matches(text) else 'no match')
+            if not self.matches(text):
+                return Outcome('no match')
+            return self.with_text(Outcome('output matches'), text)  # kept: Lines, as for a failure whittle read
         if code is None:
             return Outcome('timeout')
         if code == 0:

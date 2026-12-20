@@ -18,6 +18,7 @@ import threading
 import time
 
 from .files import delete, write_file
+from .fingerprint import same_in_full
 
 
 # one file per whittle that writes near the user's files: what to put back if it is killed
@@ -120,6 +121,17 @@ def shown(path):
         return os.path.relpath(path)
     except ValueError:
         return path
+
+
+def told(target, outcome):
+    """How the original, run elsewhere (copied alone, beside itself), failed otherwise: its
+    outcome, and when that reads as the target's, the line it printed that the original never did
+    (else "fails otherwise" would stand next to the same text)."""
+    new = same_in_full(target, outcome) and target.lines is not None \
+        and target.lines.new([outcome.text or ''])
+    if not new:
+        return str(outcome)
+    return f'{outcome}, but it ' + ' '.join(new.split()).replace('answer: ', 'this run: ', 1)
 
 
 class Session:

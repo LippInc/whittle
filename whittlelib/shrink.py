@@ -10,7 +10,8 @@ from .masking import Source
 from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown
+from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
+                     told)
 from .runner import decoded
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
@@ -133,6 +134,7 @@ def shrink(args, runner):
     place = Original(path)
     siblings = Siblings(path)
     beside = []  # set once the candidates run as siblings of the original
+    placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
     if os.path.lexists(place.backup):
         raise SystemExit(in_the_way(path, place.backup))
     watch = watched(runner, path, place, saved, siblings)
@@ -264,7 +266,8 @@ def shrink(args, runner):
         under it instead; one that fails by its signature but not on every run of the saved file is
         run once more as a candidate (when the search did not compare whole errors: not
         `strict`)."""
-        if not saved.save(data):
+        if not saved.save(data) or (place.taken and not placeholder):
+            # with no `{}` the program reads FILE by its name: the answer is checked there
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
         ended = saved.run(runner, here, data)
         # each run past the check's own must fit under --max-runs too
@@ -316,7 +319,14 @@ def shrink(args, runner):
                          'caused it, not the input (another whittle running at the same time, '
                          'whose folder the command walked into); run whittle again once it has '
                          'ended')
-    if not runs_as_here(runner, target, in_copy(original).outcome,
+    empty = (where(), hashlib.blake2b(b'', digest_size=16).digest())  # as the search keys it
+    if not args.in_place and not placeholder and same_in_full(target, ran(empty, b'')):
+        raise SystemExit(
+            f'whittle: the command has no `{{}}`, so each candidate went on standard input, and an '
+            f'empty input fails the same way: the program may read {path} by its name (an import, '
+            'a fixed path) and never see a candidate. Put `{}` where its path goes, or run again '
+            f'with --in-place to have each candidate written at {path}' + hint(runner, target))
+    if not runs_as_here(runner, target, lambda: in_copy(original).outcome,
                         lambda: beside_it(original).outcome, name, place, siblings):
         beside.append(True)
     saved.look_before_writing()
@@ -343,38 +353,53 @@ def shrink(args, runner):
     return 0 if checked.verified and not saved.error and not place.changed else 1
 
 
-def runs_as_here(runner, target, copied, side, name, place, siblings):
-    """Where the search runs, from the original's run copied alone (`copied`) and, if that fails
+def runs_as_here(runner, target, copy, side, name, place, siblings):
+    """Where the search runs, from the original's run copied alone (`copy()`) and, if that fails
     otherwise than where it is, beside itself under another name (`side()`): True when copies do
-    (side by side, as fast as before); False when siblings do (side by side too); else candidates
-    are written in the original's place, one at a time. A line says which, unless copies do."""
+    (side by side, as fast as before); False when siblings do (side by side too); else, only with
+    --in-place, candidates are written in the original's place, one at a time (without it whittle
+    stops here, exit 2, the user's file untouched). With --in-place and no `{}` (the program finds
+    the input by its name) straight there. A line says which, unless copies do."""
     def alike(outcome):  # the original, run another way, fails as it does where it is
         return same_in_full(target, outcome) \
             and (target.lines is None or not target.lines.new([outcome.text or '']))
-    if alike(copied):
+
+    straight = runner.args.in_place and not any('{}' in word for word in runner.cmd)
+    if straight:
+        side, cannot, how = None, '', 'the command has no `{}`, so the program finds it by its name'
+    else:
+        copied = copy()
+        if alike(copied):
+            siblings.remove()
+            return True
+        try:
+            side = side()
+        except OSError as error:  # a folder whittle cannot write in: no sibling, nor a backup
+            side, cannot = None, f'cannot write there: {error.strerror or error}'
+        if side is not None and alike(side):
+            mine = os.path.basename(siblings.mine()[0])
+            print(f'copied alone, {name} fails otherwise ({told(target, copied)}), so whittle '
+                  f'writes each candidate beside it ({mine}, ...), which goes at the end')
+            return False
         siblings.remove()
-        return True
-    try:
-        side = side()
-    except OSError as error:  # a folder whittle cannot write in: no sibling, nor a backup
-        side, cannot = None, f'cannot write there: {error.strerror or error}'
-    if side is not None and alike(side):
-        print(f'copied alone, {name} fails otherwise ({copied}), so whittle writes each candidate '
-              f'beside it ({os.path.basename(siblings.mine()[0])}, ...), which goes at the end')
-        return False
-    siblings.remove()
+        how = (f'copied alone or beside itself under another name, {name} fails otherwise '
+               f'({told(target, copied)}; {cannot if side is None else told(target, side)})')
+        if not runner.args.in_place:
+            print(f'whittle: {how}, so its candidates would have to be written at '
+                  f'{shown(place.path)} itself, which whittle has not touched; run again with '
+                  f'--in-place to let it (the original kept as {shown(place.backup)} and put '
+                  'back at the end)', file=sys.stderr)
+            raise SystemExit(2)
     try:
         place.take()
     except OSError as error:
-        print(f'whittle: copied alone or beside itself, {name} fails otherwise ({copied}), and '
-              f'whittle cannot write candidates in its place ({error.strerror or error}: '
-              f'{error.filename}): the search runs on copies, so its answer may fail otherwise '
-              'beside the original')
+        print(f'whittle: {how}, and whittle cannot write candidates in its place '
+              f'({error.strerror or error}: {error.filename}): the search runs on copies, so its '
+              'answer may fail otherwise beside the original')
         return True
     runner.fewer_jobs(1)
-    print(f'copied alone or beside itself under another name, {name} fails otherwise ({copied}; '
-          f'{cannot if side is None else side}), so whittle writes each candidate in its place, '
-          f'one at a time; the original is in {shown(place.backup)} until whittle puts it back')
+    print(f'{how}, so whittle writes each candidate in its place (--in-place), one at a time; the '
+          f'original is in {shown(place.backup)} until whittle puts it back')
     return True
 
 

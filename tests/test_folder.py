@@ -324,7 +324,7 @@ class ReviewTest(Project):
         self.write('a.txt', self.lines(8, 5))
         original = self.lines(30, 17).encode()
         self.write('b.txt', original)
-        other, other_log = self.start('shrink', 'b.txt', '--', PY, 'chk.py', '{}',
+        other, other_log = self.start('shrink', 'b.txt', '--in-place', '--', PY, 'chk.py', '{}',
                                       env=dict(self.env, WANT='b.txt', SLOW='0.4'))
         backup = os.path.join(self.dir, 'b.txt.whittle-backup')
         self.wait_until(other, lambda: os.path.exists(backup))
@@ -340,7 +340,7 @@ class ReviewTest(Project):
         self.write('marker', '')
         original = self.lines(40, 21).encode()
         self.write('data.txt', original)
-        proc, log = self.start('shrink', 'data.txt', '--', PY, 'chk.py', '{}',
+        proc, log = self.start('shrink', 'data.txt', '--in-place', '--', PY, 'chk.py', '{}',
                                env=dict(self.env, SLOW='0.3'))
         backup = os.path.join(self.dir, 'data.txt.whittle-backup')
         self.wait_until(proc, lambda: os.path.exists(backup))
@@ -449,8 +449,8 @@ class ReviewTest(Project):
         self.write('marker', '')
         self.write('good.txt', 'one\ntwo\nthree\n')
         self.write('bad.txt', 'one\ntwo BUG\nthree\n')
-        code, out = self.run_here('diff', 'good.txt', 'bad.txt', '--', PY, 'chk.py', '{}',
-                                  env=dict(self.env, WANT='bad.txt'))
+        code, out = self.run_here('diff', 'good.txt', 'bad.txt', '--in-place', '--', PY, 'chk.py',
+                                  '{}', env=dict(self.env, WANT='bad.txt'))
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle writes each candidate in its place', out)
         self.assertIn('GOOD: pass', out)
@@ -471,7 +471,8 @@ class ConsoleWindowTest(Project):
         self.addCleanup(lambda: os.path.exists(script) and os.remove(script))
         with open(script, 'w') as f:
             f.write(f'@title {title}\r\n@cd /d "{self.dir}"\r\n'
-                    f'@"{PY}" "{WHITTLE}" shrink job.py -- "{PY}" {{}} > "{log}" 2>&1\r\n')
+                    f'@"{PY}" "{WHITTLE}" shrink job.py --in-place -- "{PY}" {{}} > "{log}" '
+                    '2>&1\r\n')
         console = subprocess.Popen(['conhost.exe', 'cmd.exe', '/c', script], env=self.env)
         self.addCleanup(lambda: console.poll() is None and subprocess.run(
             ['taskkill', '/F', '/T', '/PID', str(console.pid)], capture_output=True))
@@ -536,8 +537,8 @@ class HangupTest(Project):
     def test_a_hangup_puts_the_original_back(self):
         # a terminal closed: SIGHUP does what SIGTERM does
         before = self.slow_project()
-        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--in-place', '--', PY, '{}'],
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)

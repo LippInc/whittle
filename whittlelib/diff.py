@@ -8,7 +8,7 @@ from .masking import Source
 from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
-from .places import Original, Watch, in_the_way, names_work_folder, shown
+from .places import Original, Watch, in_the_way, names_work_folder, shown, told
 from .runner import Ran, decoded
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
@@ -347,6 +347,13 @@ class InPlace:
                 and (target.lines is None or not target.lines.new([copied.text or ''])):
             return ''
         name = os.path.basename(self.bad_path)
+        copied = told(target, copied)
+        if not self.runner.args.in_place:
+            print(f'whittle: copied alone, {name} fails otherwise ({copied}), so its candidates '
+                  f'would have to be written at {shown(self.place.path)} itself, which whittle '
+                  'has not touched; run again with --in-place to let it (the original kept as '
+                  f'{shown(self.place.backup)} and put back at the end)', file=sys.stderr)
+            raise SystemExit(2)
         try:
             self.place.take()
         except OSError as error:

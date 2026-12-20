@@ -237,8 +237,9 @@ class PlacesTest(CliTest):
 
     def test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back(self):
         before = self.slow_project()
-        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--in-place', '--', PY, '{}'],
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.kill()  # TerminateProcess on Windows, SIGKILL elsewhere: no clean-up runs
@@ -271,9 +272,9 @@ class PlacesTest(CliTest):
         before = self.slow_project()
         how = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' \
             else {'start_new_session': True}
-        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
-                                **how)
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--in-place', '--', PY, '{}'],
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env, **how)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
@@ -322,12 +323,122 @@ class PlacesTest(CliTest):
         self.write('bad.py', 'import helpers\nfor r in ["1", "x", "3"]:\n    helpers.parse(r)\n'
                              'print(1)\n')
         before = snapshot(self.dir)
-        code, out = self.run_here('diff', 'good.py', 'bad.py', '--', PY, '{}')
+        code, out = self.run_here('diff', 'good.py', 'bad.py', '--in-place', '--', PY, '{}')
         self.assertIn('target: exit 1: ValueError', out.split('\n')[0], out)
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle writes each candidate in its place', out)
         self.assertIn('1 of 2 changes cause it', out)
         self.assertEqual(snapshot(self.dir), before)
+
+
+# needs helpers.py beside it and its own name; copied alone it says so in a line of its own and
+# then fails as it does where it is (lead, F1 item 5: "fails otherwise" next to identical text)
+OWN = ('import os\nif not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),'
+       ' "helpers.py")):\n    print("note: no helpers.py beside, using int")\n'
+       'assert os.path.basename(__file__) == "job.py", "renamed"\n\n\n'
+       'def parse(s):\n    return int(s)\n\n\n'
+       + ''.join(f'v{i} = parse("{i}")\n' for i in range(12)) + 'parse("x")\n')
+# the q40 parser case (lead, F1): a test that imports src/parser.py by its name, run by a plain
+# python script (no `{}`: whittle gave each candidate on stdin, which nothing read)
+PARSER = ('def parse_pair(text):\n    key, value = text.split("=")\n'
+          '    return key.strip(), value.strip()\n\n\n'
+          'def parse_lines(text):\n    out = {}\n    for line in text.splitlines():\n'
+          '        if not line.strip() or line.startswith("#"):\n            continue\n'
+          '        key, value = parse_pair(line)\n        out[key] = value\n    return out\n\n\n'
+          'def total(values):\n    return sum(int(v) for v in values)\n')
+PARSER_TEST = ('import os, sys\n'
+               'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))\n'
+               'from parser import parse_lines\n'
+               'assert parse_lines("home = http://x.org/?a=1\\n")["home"] == "http://x.org/?a=1"\n')
+
+
+class InPlaceOptInTest(CliTest):
+    """Follow-up F1: candidates go in the input's place only with --in-place; a command that never
+    sees the input is said, not shrunk to nothing."""
+    def setUp(self):
+        super().setUp()
+        isolated(self)
+
+    run_here = PlacesTest.run_here
+
+    def own_name_project(self):
+        self.write('job.py', OWN)
+        self.write('helpers.py', HELPERS)
+        return snapshot(self.dir)
+
+    def test_without_in_place_whittle_stops_before_writing_in_the_input_s_place(self):
+        before = self.own_name_project()
+        code, out = self.run_here('shrink', 'job.py', '--', PY, '{}')
+        self.assertEqual(code, 2, out)
+        self.assertIn('run again with --in-place', out)
+        self.assertIn('job.py.whittle-backup', out)
+        self.assertNotIn('target: ', out.split('copied alone')[-1])  # no search after
+        self.assertEqual(snapshot(self.dir), before)  # nothing made, nothing changed
+        # item 5: the copy's line names what it printed that the original never did
+        self.assertIn('ValueError', out.split('copied alone')[1])
+        self.assertIn('but it prints a line the original never did', out)
+        self.assertIn('note: no helpers.py beside, using int', out)
+
+    def test_with_in_place_candidates_go_in_the_input_s_place_and_it_comes_back(self):
+        before = self.own_name_project()
+        code, out = self.run_here('shrink', 'job.py', '--in-place', '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle writes each candidate in its place (--in-place)', out)
+        self.assertIn('verified: fails as the target', out)
+        self.assertEqual(snapshot(self.dir, leave_out={'job.whittled.py'}), before)
+        self.assertIn(b'parse("x")', read(os.path.join(self.dir, 'job.whittled.py')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'job.py' + places.BACKUP)))
+
+    def test_without_in_place_a_diff_of_two_files_stops_before_writing_in_bad_s_place(self):
+        self.write('helpers.py', HELPERS)
+        self.write('good.py', 'import helpers\nfor r in ["1", "2", "3"]:\n    helpers.parse(r)\n')
+        self.write('bad.py', 'import helpers\nfor r in ["1", "x", "3"]:\n    helpers.parse(r)\n')
+        before = snapshot(self.dir)
+        code, out = self.run_here('diff', 'good.py', 'bad.py', '--', PY, '{}')
+        self.assertEqual(code, 2, out)
+        self.assertIn('run again with --in-place', out)
+        self.assertIn('bad.py.whittle-backup', out)
+        self.assertEqual(snapshot(self.dir), before)
+
+    def parser_project(self):
+        self.write('src/parser.py', PARSER)
+        self.write('tests/test_parser.py', PARSER_TEST)
+        return snapshot(self.dir)
+
+    def test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk(self):
+        before = self.parser_project()
+        code, out = self.run_here('shrink', 'src/parser.py', '--', PY, 'tests/test_parser.py',
+                                  env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertEqual(code, 1, out)
+        self.assertIn('the command has no `{}`, so each candidate went on standard input', out)
+        self.assertIn('--in-place', out)
+        self.assertNotIn('verified', out)
+        self.assertNotIn('does not depend on the input', out)
+        self.assertEqual(snapshot(self.dir), before)  # no empty answer saved
+
+    def test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name(self):
+        before = self.parser_project()
+        code, out = self.run_here('shrink', 'src/parser.py', '--in-place', '--', PY,
+                                  'tests/test_parser.py',
+                                  env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('copied alone', out)  # straight to its place
+        self.assertIn('in its place (--in-place)', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        answer = read(os.path.join(self.dir, 'src', 'parser.whittled.py'))
+        self.assertTrue(0 < len(answer) < len(PARSER), answer)
+        self.assertIn(b'split("=")', answer)
+        self.assertEqual(snapshot(self.dir, leave_out={'src/parser.whittled.py'}), before)
+
+    def test_a_command_with_braces_whose_empty_input_fails_the_same_way_is_told_so(self):
+        self.write('fail.py', 'raise ValueError("always")\n')
+        self.write('in.txt', 'one\ntwo\n')
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'fail.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('-> 0 bytes', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn('an empty input fails the same way, so this failure does not depend on the '
+                      'input', out)
 
 
 if __name__ == '__main__':

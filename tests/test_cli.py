@@ -462,12 +462,14 @@ class ShrinkTest(CliTest):
         # held-out attack: it printed "verified: fails as the target in 0/3 runs". Here BAD fails only the first 3
         # times its exact bytes run: the trust runs; the check of the answer runs them again and passes
         script, log = self.write('seen.py', SEEN), self.state('seen.log')
-        code, out = whittle('shrink', self.write('in.txt', 'BAD'), '-j', '1', '--', PY, script, '{}', log)
+        # --in-place (F1): a copy, and a sibling, are past BAD's 3 failing runs, so they pass
+        code, out = whittle('shrink', self.write('in.txt', 'BAD'), '-j', '1', '--in-place', '--', PY, script, '{}',
+                            log)
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified: the answer fails as the target in 0/3 runs', out)
         self.assertNotIn('\nverified', out)
         good, bad = self.write('g.txt', 'a\nok\nb\n'), self.write('b.txt', 'a\nBAD\nb\n')
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}',
+        code, out = whittle('diff', good, bad, '-j', '1', '--in-place', '--', PY, script, '{}',
                             self.state('seen2.log'))
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
@@ -898,8 +900,9 @@ class FormatShrinkTest(CliTest):
         # three runs can agree by chance (a set's order in a message); whittle runs the original again before its
         # second search, sees the whole error change, and compares fingerprints exactly instead
         script, log = self.write('order.py', ORDER), self.state('seen.log')
+        # --in-place (F1): a copy is the original's 4th run, whose whole error differs, and so is a sibling
         code, out, answer = self.shrink('sheet.txt', 'name=shop\ncurrency=EUR\n', PY, script, '{}', log,
-                                        options=('-j', '1'))
+                                        options=('-j', '1', '--in-place'))
         self.assertEqual(code, 0, out)
         self.assertIn("0 bytes fail as the target by its fingerprint, but not exactly:\n  original: exit 1: KeyError: "
                       "'one order", out)
@@ -1049,7 +1052,8 @@ class Round4CliTest(CliTest):
                                '    sys.stderr.write(f"{p}:3: error: cannot find symbol BAD_SYM\\n")\n'
                                '    sys.exit(1)\n')
         j_in = self.write('Orders.java', 'public class Orders {\n  int x = BAD_SYM;\n}\n')
-        code, out = whittle('shrink', j_in, '-j', '4', '--runs', '2', '--', PY, javac_sim, '{}')
+        # --in-place (F1): copied alone, the error line names the folder (the false case fix/alike mends)
+        code, out = whittle('shrink', j_in, '-j', '4', '--runs', '2', '--in-place', '--', PY, javac_sim, '{}')
         self.assertEqual(code, 0, out)
         saved = os.path.join(self.dir, 'Orders.whittled', 'Orders.java')
         self.assertTrue(os.path.isfile(saved), out)
@@ -1345,7 +1349,8 @@ class DiffTest(CliTest):
         lookups = f"for k in ({alpha!r}, {beta!r}):\n    if k not in d:\n        raise ValueError(f'bad entry {{k!r}}')\n"
         good = self.write('good/app.py', f"d = {{\n    {beta!r}: 2,\n    {alpha!r}: 1,\n}}\n" + lookups)
         bad = self.write('bad/app.py', 'd = {\n}\n' + lookups)
-        code, out = whittle('diff', good, bad, '--', PY, '{}')
+        # --in-place (F1): copied alone, a traceback line names the folder (the false case fix/alike mends)
+        code, out = whittle('diff', good, bad, '--in-place', '--', PY, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('fail as the target by its fingerprint, but with another whole error', out)
         self.assertIn(f"1 of 2 changes cause it", out)
@@ -1383,7 +1388,8 @@ class DiffTest(CliTest):
                 lines += [f'F{i} = {f}\n', '# keep\n']
             return ''.join(lines) + 'for v in (A2, A1):\n    if v != "ok":\n        raise ValueError(f"bad value {v!r}")\n'
         good, bad = self.write('g.py', prog('ok', 'ok', 0)), self.write('b.py', prog(beta, alpha, 1))
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, '{}')
+        # --in-place (F1): copied alone, a traceback line names the folder (the false case fix/alike mends)
+        code, out = whittle('diff', good, bad, '-j', '1', '--in-place', '--', PY, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('1 of 10 changes cause it', out)
@@ -1420,7 +1426,8 @@ class DiffTest(CliTest):
                 '                "limit must be an int"\n            )\n        if x > limit:\n'
                 '            raise ValueError(\n                f"{x} is over the limit"\n            )\n')
         bad = self.write('bad.py', 'def check(x, limit=None):\n' + body + '    return x\n\n\nprint(check(5, 3))\n')
-        code, out = whittle('diff', good, bad, '--', PY, '{}')
+        # --in-place (F1): copied alone, a traceback line names the folder (the false case fix/alike mends)
+        code, out = whittle('diff', good, bad, '--in-place', '--', PY, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('target: exit 1: ValueError: N is over the limit in check', out)
         self.assertIn('4 of 9 changes cause it', out)
@@ -2021,10 +2028,14 @@ class HostileTest(CliTest):
 
     def test_a_failure_that_needs_no_input_says_so(self):
         path = self.write('x.txt', 'a\nb\nc\n')
-        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)')
+        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)', '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('an empty input fails the same way', out)
         self.assertNotIn('--timeout', out)
+        # with no `{}` the program may read the file by its name instead (F1): said, not shrunk, exit 1
+        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)')
+        self.assertEqual(code, 1, out)
+        self.assertIn('an empty input fails the same way', out)
         # too short to start: a command that sleeps, so no run can end before its timeout on a busy machine (with
         # `pass`, a run that ended before whittle's timer thread woke read as a pass on loaded Linux: pass | timeout)
         code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
@@ -2191,7 +2202,8 @@ class HostileTest(CliTest):
         code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, script)
         self.assertEqual(code, 1, out)
         self.assertIn('ends in more than one way', out)
-        code, out = whittle('shrink', self.write('y.txt', 'abc'), '--match', 'KeyError', '--', PY, script)
+        # `{}` (F1): with none, an input the program never reads is said and not shrunk
+        code, out = whittle('shrink', self.write('y.txt', 'abc'), '--match', 'KeyError', '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertCleanExit(out)
 

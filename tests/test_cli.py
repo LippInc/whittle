@@ -2049,7 +2049,7 @@ class HostileTest(CliTest):
 
     def test_a_failure_that_needs_no_input_says_so(self):
         path = self.write('x.txt', 'a\nb\nc\n')
-        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)')
+        code, out = whittle('shrink', path, '--', PY, '-c', 'raise RuntimeError("always fails")')
         self.assertEqual(code, 0, out)
         self.assertIn('an empty input fails the same way', out)
         self.assertNotIn('--timeout', out)
@@ -2068,7 +2068,7 @@ class HostileTest(CliTest):
         self.assertIn('an empty input fails the same way', out)
         self.assertIn("replaced by the input's path too", out)
         self.assertIn('import sys; d={}', out)
-        code, out = whittle('shrink', path, '--', PY, '-c', 'import sys; sys.exit(3)', '{}')
+        code, out = whittle('shrink', path, '--', PY, '-c', 'raise RuntimeError("always fails")', '{}')
         self.assertIn('an empty input fails the same way', out)
         self.assertNotIn("replaced by the input's path too", out)  # `{}` alone is the input's place: nothing to name
 

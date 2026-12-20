@@ -530,6 +530,8 @@ MUTANTS = [
     ('a name that lost a number word remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return LETTER_WORD.findall(part) == LETTER_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     ('a name that lost its leading slash remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole)", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     ('a name inside a longer copy starts after its slash', "UNIT = re.compile(r'(?<!\\w)[./]*\\w+", "UNIT = re.compile(r'\\w+", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    # weak-basis lane (tests/test_weak_basis.py)
+    ('weak-basis guard disabled', "    if not target.basis:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []", "    if True:\n        return ''\n    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []", 'test_a_plain_sentence_error_lost_on_an_empty_answer_is_not_verified'),  # re-pointed 2026-12-20 weak-basis: weak_refusal lost lines in a list, and the test was renamed
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

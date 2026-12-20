@@ -205,7 +205,7 @@ class HonestStopsTest(CliTest):
 
         path2 = self.write('indep.txt', 'hello\nworld\n')
         code, out = whittle('shrink', path2, '--runs', '2', '--', PY, '-c',
-                            'import sys; sys.exit(3)')
+                            'import sys; raise RuntimeError("independent failure")')
         self.assertEqual(code, 0, out)
         self.assertIn('stdin', out)
         self.assertIn('verified', out)
@@ -340,7 +340,7 @@ class HonestStopsTest(CliTest):
         # "if it reads FILE by name from disk" advice and keep only the `pass {}` part.
         path = self.write('data.txt', 'hello\nworld\n')
         code, out = whittle('shrink', path, '--runs', '2', '--', PY, '-c',
-                            "import sys; sys.stdin.read(); sys.exit('boom')")
+                            "import sys; sys.stdin.read(); raise RuntimeError('boom')")
         self.assertEqual(code, 0, out)
         self.assertIn('an empty input fails the same way', out)
         after = out.split('an empty input fails the same way', 1)[1]
@@ -385,7 +385,8 @@ class HonestStopsTest(CliTest):
         # LOW-5: dedicated test for shrink's stdin hint line (checked AFTER the empty-input line so
         # the start line cannot satisfy it).
         path = self.write('indep2.txt', 'hello\nworld\n')
-        code, out = whittle('shrink', path, '--runs', '2', '--', PY, '-c', 'import sys; sys.exit(3)')
+        code, out = whittle('shrink', path, '--runs', '2', '--', PY, '-c',
+                            'import sys; raise RuntimeError("independent failure")')
         self.assertEqual(code, 0, out)
         self.assertIn('an empty input fails the same way', out)
         after = out.split('an empty input fails the same way', 1)[1]

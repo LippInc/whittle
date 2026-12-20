@@ -147,7 +147,8 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    (all lines, 120 characters), cause and innermost frame (program lines kept; input lines masked); else a compiler's
    first error (coded or plain `error:`) and notes. Paths, numbers (not exit statuses), ids, quoted values (not keys,
    short names or missing keys of any length), addresses and times are masked. Weak fallbacks (exit code, summary or
-   last line only) say so on `target:` and `verified:`.
+   last line only) say so on `target:` and `verified:`, and refuse verification (pointing to `--match`) when the
+   answer is empty or loses a line the original printed.
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
    the new set, else chunks halve to single units (1-minimal). At `10` units or fewer, pairs are tried too (a
@@ -310,7 +311,7 @@ $ python3 tests/real/hostile_survey.py
 - On macOS, a daemon a run starts can outlive it.
 - An environment dump of `KEY=VALUE` lines cannot hold a value over several lines; use `env -0`.
 - `{}` is replaced inside words too, so a command cannot receive a literal `{}`.
-- An answer may print fewer lines than the original, if it keeps the first error.
+- On a strong target, an answer may print fewer lines than the original if it keeps the first error; on a weak fallback (exit code, summary or last line only), any lost line or empty answer is NOT verified.
 
 ## How we know the tests catch bugs
 

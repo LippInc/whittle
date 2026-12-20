@@ -767,28 +767,29 @@ def strip_launcher_blocks(lines):
     """Return `lines` with any launcher-only exception blocks (Python tracebacks, stacked JS/Java/Ruby/C# stacks, or
     unframed lines whose exception matches `is_launcher_error`) removed, so the child's own failure can be read."""
     drop = [False] * len(lines)
-    i = 0
-    while i < len(lines):
-        if lines[i].rstrip() != TRACEBACK:
-            i += 1
+    cur = 0
+    while cur < len(lines):
+        if lines[cur].rstrip() != TRACEBACK:
+            cur += 1
             continue
-        tb = i
-        i += 1
-        while i < len(lines) and lines[i][:1].isspace():
-            i += 1
-        start = i
-        while i < len(lines):
-            if lines[i].strip():
-                if lines[i].rstrip() == TRACEBACK:
+        tb = cur
+        cur += 1
+        while cur < len(lines) and lines[cur][:1].isspace():
+            cur += 1
+        msg_start = cur
+        while cur < len(lines):
+            if lines[cur].strip():
+                if lines[cur].rstrip() == TRACEBACK:
                     break
-                if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
-                                      or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
+                if cur > msg_start and not (
+                        lines[cur][:1].isspace() or lines[cur - 1].rstrip().endswith(':')
+                        or cur + 1 < len(lines) and lines[cur + 1][:1].isspace() and lines[cur + 1].strip()):
                     break
-                i += 1
+                cur += 1
             else:
                 break
-        if is_launcher_error(lines[start:i]):
-            for k in range(tb, i):
+        if is_launcher_error(lines[msg_start:cur]):
+            for k in range(tb, cur):
                 drop[k] = True
     stack = []
     for idx, line in enumerate(lines):
@@ -807,24 +808,24 @@ def strip_launcher_blocks(lines):
                 if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
                     start = k + 1
                     break
-            statement = [l for l in lines[start:idx] if not is_log_noise(l)]
+            statement = [ln for ln in lines[start:idx] if not is_log_noise(ln)]
             err_at = [n for n, line in enumerate(statement) if names_error(line) or DIAG_ERR.match(line)]
             named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
-            first = err_at[0] if err_at else (named_at[0] if named_at else 0)
+            lead = err_at[0] if err_at else (named_at[0] if named_at else 0)
             stmt_start = start
             if not err_at:
-                above = head_above(lines, stack, start)
-                if above is not None and (above[1] or not named_at):
-                    stmt_start = above[0]
-                    statement = [l for l in lines[stmt_start:idx] if not is_log_noise(l) and not code_frame(l)]
-                    first = 0
+                over = head_above(lines, stack, start)
+                if over is not None and (over[1] or not named_at):
+                    stmt_start = over[0]
+                    statement = [ln for ln in lines[stmt_start:idx] if not (is_log_noise(ln) or code_frame(ln))]
+                    lead = 0
             else:
-                target_line = statement[first]
+                target_line = statement[lead]
                 for k in range(start, idx):
                     if lines[k] == target_line:
                         stmt_start = k
                         break
-            if statement and is_launcher_error(statement[first:]):
+            if statement and is_launcher_error(statement[lead:]):
                 lo, hi = stmt_start, end
                 top = lo - 1
                 while top >= 0 and not lines[top].strip():

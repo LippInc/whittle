@@ -11,7 +11,7 @@ from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
 from .places import Original, Siblings, Watch, names_work_folder, same_length, shown
-from .runner import decoded
+from .runner import decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
 from .checking import Outcomes, compared_by, hint, search_and_check, trust
@@ -115,8 +115,13 @@ def shrink(args, runner):
 
     Removing the last item of a list leaves a comma before the closing bracket, which JSON and most formats reject,
     so `glue` drops such dangling commas from every candidate, unless the original file has some of its own (Python
-    tuples, CSV), which are left exactly as written. On the JSON fixture: 24 bytes in 356 runs instead of 38 in 941.
-    There is no byte round: on the JSON fixture it removed nothing and cost 13 % of the runs (measured 2026-12-18).
+    tuples, CSV), which are left exactly as written.
+
+    The last two rounds are the tokens (a run of letters, of digits or of blanks, or any other byte) and `letters`,
+    which splits only a run of more than 16 letters, digits or blanks into its bytes: a round over every byte of the
+    JSON fixture removed nothing and cost more runs. The pair goes round again while `letters` removes anything, for
+    a token may only become removable once bytes inside a long run are gone. So no one token, and no one byte of a
+    long run (where `letters` runs), can be taken out of the answer and keep the failure.
     """
     path = args.inputs[0]
     if os.path.isdir(path):
@@ -176,12 +181,14 @@ def shrink(args, runner):
     def search(alike):
         """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
         cache = {}  # blake2b(data) -> bool, shared across rounds of this search only
+        runner.start_search()
 
         def fails(data):
             digest = hashlib.blake2b(data, digest_size=16).digest()
             hit = cache.get(digest)
             if hit is None:
-                hit = alike(target, ran((where(), digest), data))
+                outcome = ran((where(), digest), data)
+                hit = runner.count_slip(outcome, alike(target, outcome))
                 if len(cache) < 20000:
                     cache[digest] = hit
             return hit
@@ -196,7 +203,7 @@ def shrink(args, runner):
             if runner.stopped or candidate == cur:
                 return False
             cap = search_cap(runner)
-            if cap is not None and len(runner.runs) >= cap:
+            if cap is not None and runner.run_count >= cap:
                 return False
             if fails(candidate):
                 saved.checkpoint(candidate)
@@ -244,12 +251,20 @@ def shrink(args, runner):
                 kept, cur = [trimmed], trimmed
         if not runner.stopped:
             fine = [lambda k: tokens(glue(k))]
+            given_to_letters = []  # the size of what the letters round was given, if it ran
+
+            def letters_round(k):
+                given_to_letters[:] = [len(glue(k))]
+                return letters(glue(k))
             if not is_source or max((len(u) for u in RUNS.findall(cur)
                                      if u.isalnum() or u.isspace()), default=0) > 64:
-                fine.append(lambda k: letters(glue(k)))
+                fine.append(letters_round)
             multi_src = is_source and (cur.count(b'\n') >= 3 or len(cur) > 120)
-            kept = shrink_by(fine, kept, glue, try_chunks=(not multi_src and cur.count(b'\n') < 3),
-                             rotate=True, step=4 if multi_src else 2)
+            while True:  # bytes the letters round removed may free a token: go round again until neither removes any
+                kept = shrink_by(fine, kept, glue, try_chunks=(not multi_src and cur.count(b'\n') < 3),
+                                 rotate=True, step=4 if multi_src else 2)
+                if runner.stopped or not given_to_letters or len(glue(kept)) >= given_to_letters[0]:
+                    break
         data = glue(kept)
         if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
             units = RUNS.findall(data)
@@ -335,10 +350,12 @@ def shrink(args, runner):
         saved.save(data)
     print(f'{len(original):,} bytes -> {len(data):,} bytes ({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{checked.searched} runs{saved.where()}\n{verdict(checked, runner)}')
+    if runner.slipped:
+        print(runner.slip_line())
     if not data and checked.verified:  # say so: an answer of nothing reads like a bug in whittle otherwise
         print('an empty input fails the same way, so this failure does not depend on the input' + hint(runner, target))
     if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
-        print('---\n' + data.decode('utf-8', 'replace').replace('\r\n', '\n'))  # print writes \n as \r\n on Windows
+        print('---\n' + printable(data.decode('utf-8', 'replace')))
     if saved.error:
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:

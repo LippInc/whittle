@@ -1,6 +1,7 @@
 """Choosing what one run's output says went wrong: decides among traces, launcher-peeled child failures, runtime stack
 headers (GHC, Lua, Julia), Rust panics, compiler/linker/linter diagnostics and their notes, and fallback error lines.
 fingerprint.py turns the resulting Failure into the fingerprints that are compared."""
+import os
 import re
 
 from .text import indent
@@ -112,11 +113,15 @@ LAUNCHER_HEAD = re.compile(r'(?:^|(?<![\w.$])Error:\s+)Command failed:|\bCommand
 NODE_BARE_HEAD = re.compile(r'^(?:Error:\s+)?Command failed:')
 NODE_CHILD_PROCESS = re.compile(r'\bnode:child_process\b|\bChildProcess\.exithandler\b|^\s+(?:status: \d+,|cmd: [\'"])', re.M)
 # a logger's record header right above a traceback or an exception line: an exception the program caught and logged
-# (Python's `ERROR:name: message`, JUL's `WARNING: message`, log4j's `10:00:01 [main] ERROR com.app.Run - ...`), then
-# went on from, so it is not what failed the run
+# (Python's `ERROR:name: message`, JUL's `WARNING: message`, log4j's `10:00:01 [main] ERROR com.app.Run - ...`,
+# structlog's `2026-12-20T10:00:01Z [error    ] upload failed` in lower case between brackets), then went on from,
+# so it is not what failed the run. Not INFO/DEBUG/TRACE/FINE/CONFIG: a record of such a level over a traceback is
+# nearly always a program's last progress line before it crashed (a child whose command names no file then read as
+# one failure with every other crash of its: review 4's D-40 without raised_in_child() to vouch for the file)
 LOGGED_EXCEPTION = re.compile(
-    r'^(?:(?:ERROR|CRITICAL|WARNING|EXCEPTION|INFO|DEBUG|TRACE|FINE|FINER|FINEST|CONFIG):[\w.]+:.*'
-    r'|(?=\S).*\b(?:ERROR|CRITICAL|FATAL|SEVERE|WARN(?:ING)?)\b.*)\n'
+    r'^(?:(?:ERROR|CRITICAL|WARNING|EXCEPTION):[\w.]+:.*'
+    r'|(?=\S).*\b(?:ERROR|CRITICAL|FATAL|SEVERE|WARN(?:ING)?)\b.*'
+    r'|(?=\S).*\[(?:error|exception|critical|fatal|warning)\s*\].*)\n'
     r'(?:Traceback \(most recent call last\):|(?:[\w$]+\.)*[A-Z][\w$]*(?:Error|Exception)\b)', re.M)
 WARNING_LINE = re.compile(r'\w*Warning:|\b(?:warning|WARNING):')
 RUST_PANIC_END = re.compile(
@@ -251,6 +256,58 @@ def raised_in_child(lines, statement, launcher):
         k += 1
     command = ' '.join(launcher)
     return any(re.search(r'(?<![\w.-])' + re.escape(base_of(f)) + r'(?![\w.-])', command) for f in files)
+
+
+# tools that run no program of their own: a Python traceback or a Java stack printed before the launcher's traceback
+# was not theirs (see launcher_own())
+LEAF_TOOL = re.compile(r'^(?:rsync|git|curl|wget|ssh|scp|sftp|tar|zip|unzip|7z|gzip|ffmpeg|convert|magick|gcc|cc|clang'
+                       r'|g\+\+|javac|jar|cmake)(?:\.exe)?$', re.I)
+COMMAND_PROGRAM = re.compile(
+    r"Command '\['?\"?([^\s'\",]+)"  # Python's `Command '['rsync', '-a', ...]'`
+    r"|Command failed(?::| with exit code \d+): ([^\s'\"]+)"  # node's child_process, execa
+    r"|Process 'command ([^\s']+)")  # Gradle's ExecException
+
+
+def traced_as(lines, statement):
+    """How the exception whose statement is `statement` prints its frames in `lines`: 'python' (a traceback, the frames
+    above the error), 'stacked' (`at ...` frames under the error, as Java, JavaScript and C# print), or None when it
+    is not found or has neither right around it."""
+    if not statement or not isinstance(statement[0], str):
+        return None
+    mine = [i for i, line in enumerate(lines) if line.strip() == statement[0].strip()]
+    if not mine:
+        return None
+    k = mine[-1]
+    while k and lines[k - 1][:1].isspace():  # the frames above the statement: a Python traceback's
+        k -= 1
+    if k and lines[k - 1].rstrip() == TRACEBACK:
+        return 'python'
+    if any(FRAME_LINE.match(line) for line in lines[mine[-1] + 1:mine[-1] + 4]):
+        return 'stacked'
+    return None
+
+
+def other_runtime(lines, statement, launcher_python):
+    """Is the exception whose statement is `statement` printed as another runtime prints its traces than the
+    launcher's own (`launcher_python`: the launcher's was a Python traceback)? A Python program does not print
+    `at com.app.Import.row(Import.java:40)`, so a Java stack over a Python launcher's traceback is the child's
+    (`java -jar imp.jar`: no source file is named for raised_in_child() to find), logged by the child before it
+    exited or not: its last word before a non-zero exit is its failure (review 4, D-43, D-57)."""
+    kind = traced_as(lines, statement)
+    return bool(kind and (kind == 'python') != bool(launcher_python))
+
+
+def launcher_own(lines, statement, launcher):
+    """Was the exception whose statement is `statement` printed by the launcher program itself, before it ran its
+    command? So it is when that command is a tool that runs no program of its own (LEAF_TOOL: rsync, git, a
+    compiler): a traceback over `subprocess.CalledProcessError: Command '['rsync', ...]'` is not rsync's. The program
+    caught it and went on (its launcher traceback follows), so it is not the failure, whether a logger printed it
+    or `traceback.print_exc()` did with no header to tell it by (review 4, S-52)."""
+    if not launcher or not isinstance(launcher[0], str):
+        return False
+    found = COMMAND_PROGRAM.search(launcher[0])
+    program = found and next((part for part in found.groups() if part), None)
+    return bool(program and LEAF_TOOL.match(os.path.basename(program.replace('\\', '/'))) and traced_as(lines, statement))
 
 
 def chain_of(lines):
@@ -522,7 +579,9 @@ def single_failure(text, inputs=None, _peeled=False):
                 # an exception the program caught and logged before it ran the child is not taken: a retry logged in
                 # some runs only made one failure read as two, and shrink refused to start
                 if inner.form == 'exception' and (not logged_exception(peeled, inner.said)
-                                                  or raised_in_child(peeled, inner.said, said)):
+                                                  or raised_in_child(peeled, inner.said, said)
+                                                  or other_runtime(peeled, inner.said, bool(chained))) \
+                        and not launcher_own(peeled, inner.said, said):
                     # keep the launcher statement (and its exit status) as a cause: another child exit is another failure
                     return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)
                 if inner.form == 'diagnostic' or (

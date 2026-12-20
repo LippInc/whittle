@@ -245,7 +245,10 @@ MUTANTS = [
     ('message past a blank line unbounded', 'while i < len(lines) and size <= MESSAGE_TAIL and not', 'while i < len(lines) and not', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),
     ('message above a blank line missed', '                above = head_above(lines, stack, start)', '                above = None', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('a log line above an error taken', '            if not err_at:  # the message may begin above a blank line', '            if True:  # the message may begin above a blank line', 'test_a_message_over_a_blank_line_counts_in_other_languages'),  # re-pointed r8
-    ("walk past Node's source line", ' or MARKER.fullmatch(lines[start - 1]):', ':', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
+    # retired r8 as EQUIVALENT in this build (MISSED on the merged code): head_above() reaches a paragraph that ends in Node's `^` marker
+    # either way: this early break, or the `lo` scan below it (`lo = k + 1` at that marker, no line left to read, `if lo > start: break`),
+    # which return the same; 200000 random inputs gave 0 differences (tests/real/.mut-scratch/equiv_head_above.py)
+    # ("walk past Node's source line", ' or MARKER.fullmatch(lines[start - 1]):', ':', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('pytest E lines after the first lost', '        more = [line[1:] for line in lines[at + 1:bottom + 1]]', '        more = []', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('pytest E block head not looked for', '        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)\n', '', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ("PHP's lines before Stack trace lost", "if lines[n].strip() == 'Stack trace:'), at + 1)", 'if False), at + 1)', 'test_a_message_over_a_blank_line_counts_in_other_languages'),

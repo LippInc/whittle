@@ -624,13 +624,16 @@ class ShrinkTest(CliTest):
 
     def test_a_line_number_of_another_file_named_in_the_message_holds_nothing(self):
         # the known-bad for the rule above: `rules.py, line 2` is a line of the program's own file, not the input's,
-        # so the input's line 2 is no place to keep, and the answer is the bad item alone
-        check = self.write('check.py', 'import sys\nif "BAD" in open(sys.argv[1]).read():\n'
+        # so the input's line 2 is no place to keep, and the answer is the two bad items alone. Two lines, so the
+        # answer has a line 2 of its own (a line past an answer's end pins nothing either way); reading `rules.py`'s
+        # line as the input's kept `two` above them
+        check = self.write('check.py', 'import sys\nlines = open(sys.argv[1]).read().splitlines()\n'
+                                       'if "BAD" in lines and "WORSE" in lines:\n'
                                        '    raise ValueError("rule failed (rules.py, line 2)")\n')
-        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\nBAD\ndelta four\n')
+        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\nBAD\nWORSE\ndelta four\n')
         code, out = whittle('shrink', path, '--', PY, check, '{}')
         self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')).strip(), b'BAD', out)
+        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')).strip(), b'BAD\nWORSE', out)
 
     def test_a_json_error_at_a_line_still_shrinks_and_verifies(self):
         # json names only where it stopped (`line 41 column 7`): the answer keeps a word of that line, and is small

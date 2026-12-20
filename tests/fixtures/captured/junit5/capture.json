@@ -1,0 +1,8 @@
+{
+  "tool": "java + JUnit 5 console launcher",
+  "version": "openjdk version \"21.0.12.1\" 2026-08-18 LTS; console launcher: stty: /dev/tty: No such device or address",
+  "os": "Windows 11 Home 10.0.26300",
+  "command": "javac -cp junit-console.jar Input.java && java -jar junit-console.jar --class-path . --select-class Input  (the jar lives in the scratchpad tools folder; path scrubbed)",
+  "date": "2026-12-20",
+  "a2": "a2: the same bug A in another folder, three lines lower (sources/a2/sub/...)"
+}

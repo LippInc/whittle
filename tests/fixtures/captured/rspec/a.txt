@@ -1,0 +1,22 @@
+PRE: rspec
+.F..
+
+Failures:
+
+  1) Stack pops in LIFO order
+     Failure/Error: expect([s.pop, s.pop, s.pop]).to eq([3, 2, 1])
+
+       expected: [3, 2, 1]
+            got: [1, 2, 3]
+
+       (compared using ==)
+     # ./spec/stack_spec.rb:12:in `block (2 levels) in <top (required)>'
+
+Finished in 0.05489 seconds (files took 0.08391 seconds to load)
+4 examples, 1 failure
+
+Failed examples:
+
+rspec ./spec/stack_spec.rb:10 # Stack pops in LIFO order
+
+[pre exit 1]

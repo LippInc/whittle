@@ -1,0 +1,8 @@
+{
+  "tool": "rustc",
+  "version": "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+  "os": "Windows 11 Home 10.0.26300",
+  "command": "rustc input.rs -o prog.exe  (run in the folder of input.rs; stdout+stderr)",
+  "date": "2026-12-20",
+  "a2": "a2: the same bug A in another folder, three lines lower (sources/a2/sub/...)"
+}

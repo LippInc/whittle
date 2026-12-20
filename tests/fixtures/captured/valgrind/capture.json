@@ -1,0 +1,8 @@
+{
+  "tool": "valgrind",
+  "version": "valgrind-3.22.0",
+  "os": "Ubuntu 24.04 (WSL2, 6.6.87.2-microsoft-standard-WSL2) on Windows 11 Home 10.0.26300",
+  "command": "gcc -g input.c -o prog && valgrind --leak-check=no ./prog  (compile then run under valgrind)",
+  "date": "2026-12-20",
+  "a2": "a2: the same bug A in another folder, three lines lower (sources/a2/sub/...)"
+}

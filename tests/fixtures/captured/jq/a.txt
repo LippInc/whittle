@@ -1,0 +1,2 @@
+jq: error (at input.json:5): Cannot index number with string "price"
+250

@@ -206,7 +206,9 @@ class LauncherExceptionTest(unittest.TestCase):
             "subprocess.CalledProcessError: Command '['python', 'child.py']' returned non-zero exit status 1.\n"
         )
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test02'), names=['data.csv'])
-        self.assertEqual(signature(py_child, scope), 'ValueError: invalid rate in parse (child.py:4)')
+        py_child_sig = signature(py_child, scope)
+        self.assertIn('ValueError: invalid rate in parse (child.py:4)', py_child_sig)
+        self.assertTrue(py_child_sig.startswith('ValueError: invalid rate in parse (child.py:4)'), py_child_sig)
 
         # Python CalledProcessError over a Node child's stack trace
         py_node = (
@@ -217,7 +219,9 @@ class LauncherExceptionTest(unittest.TestCase):
             '    subprocess.run(["node", "app.js"], check=True)\n'
             "subprocess.CalledProcessError: Command '['node', 'app.js']' returned non-zero exit status 1.\n"
         )
-        self.assertEqual(signature(py_node, scope), 'TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)')
+        py_node_sig = signature(py_node, scope)
+        self.assertIn('TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)', py_node_sig)
+        self.assertTrue(py_node_sig.startswith('TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)'), py_node_sig)
 
         # Node execa / child_process wrapper over a Node child's exception
         node_node = (
@@ -226,7 +230,9 @@ class LauncherExceptionTest(unittest.TestCase):
             'ExecaError: Command failed with exit code 1: node app.js\n'
             '    at getFinalError (node_modules/execa/lib/return/final-error.js:6:9)\n'
         )
-        self.assertEqual(signature(node_node, scope), 'TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)')
+        node_node_sig = signature(node_node, scope)
+        self.assertIn('TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)', node_node_sig)
+        self.assertTrue(node_node_sig.startswith('TypeError: unsupported currency: ZZZ in checkCurrency (app.js:9)'), node_node_sig)
 
         # Ruby Rake sh wrapper over tsc diagnostic (with scope so RUBY_FRAME_LOC runs in extract_frames)
         rake_tsc = (
@@ -328,6 +334,147 @@ class LauncherExceptionTest(unittest.TestCase):
         )
         self.assertEqual(signature(real_line_child), 'fatal: bad checksum in ledger.csv')
 
+    def test_non_launcher_command_exceptions_and_messages_are_not_peeled(self):
+        # Salt CommandExecutionError after an earlier error log keeps the exception, not the log line
+        salt_a = (
+            '[ERROR   ] Unable to load grains module network\n'
+            'Traceback (most recent call last):\n'
+            '  File "/srv/salt/_modules/app.py", line 30, in deploy\n'
+            '    raise CommandExecutionError("target dir missing")\n'
+            'salt.exceptions.CommandExecutionError: target dir missing\n'
+        )
+        salt_b = (
+            '[ERROR   ] Unable to load grains module network\n'
+            'Traceback (most recent call last):\n'
+            '  File "/srv/salt/_modules/app.py", line 41, in deploy\n'
+            '    raise CommandExecutionError("disk full")\n'
+            'salt.exceptions.CommandExecutionError: disk full\n'
+        )
+        self.assertIn('CommandExecutionError: target dir missing', signature(salt_a))
+        self.assertNotIn('Unable to load grains', signature(salt_a))
+        self.assertNotEqual(signature(salt_a), signature(salt_b))
+
+        # Django CommandError after a non-wrapper error line keeps CommandError
+        django_a = (
+            'Operations to perform:\n'
+            '  Apply all migrations: admin, auth, shop\n'
+            'Error reading fixture cache, rebuilding\n'
+            'CommandError: Conflicting migrations detected; multiple leaf nodes in the migration graph.\n'
+        )
+        django_b = (
+            'Operations to perform:\n'
+            '  Apply all migrations: admin, auth, shop\n'
+            'Error reading fixture cache, rebuilding\n'
+            "CommandError: Database shop_test couldn't be flushed.\n"
+        )
+        self.assertIn('CommandError: Conflicting migrations', signature(django_a))
+        self.assertNotIn('Error reading fixture cache', signature(django_a))
+        self.assertNotEqual(signature(django_a), signature(django_b))
+
+        # Java MongoCommandException (`Command failed with error N`) after a logged retry is not peeled
+        logged_retry = (
+            'Dec 20, 2026 10:00:01 AM com.example.Retry attempt\n'
+            'WARNING: attempt 1 failed, retrying\n'
+            'java.net.SocketTimeoutException: Read timed out\n'
+            '\tat java.base/sun.nio.ch.NioSocketImpl.timedRead(NioSocketImpl.java:288)\n'
+            '\tat com.example.Retry.attempt(Retry.java:14)\n\n'
+        )
+        mongo_a = (
+            logged_retry
+            + 'Exception in thread "main" com.mongodb.MongoCommandException: '
+            + "Command failed with error 13 (Unauthorized): 'command insert requires authentication' on server localhost:27017.\n"
+            + '\tat com.example.App.main(App.java:21)\n'
+        )
+        mongo_b = (
+            logged_retry
+            + 'Exception in thread "main" com.mongodb.MongoCommandException: '
+            + "Command failed with error 11000 (DuplicateKey): 'E11000 duplicate key error' on server localhost:27017.\n"
+            + '\tat com.example.App.main(App.java:21)\n'
+        )
+        self.assertIn('MongoCommandException', signature(mongo_a))
+        self.assertNotIn('SocketTimeoutException', signature(mongo_a))
+        self.assertNotEqual(signature(mongo_a), signature(mongo_b))
+
+        # Application RuntimeException with `Command failed:` domain message is not peeled
+        cqrs_a = (
+            logged_retry
+            + 'Exception in thread "main" java.lang.RuntimeException: Command failed: PlaceOrder rejected, insufficient stock\n'
+            + '\tat com.example.Bus.dispatch(Bus.java:30)\n'
+        )
+        cqrs_b = (
+            logged_retry
+            + 'Exception in thread "main" java.lang.RuntimeException: Command failed: PlaceOrder rejected, card declined\n'
+            + '\tat com.example.Bus.dispatch(Bus.java:30)\n'
+        )
+        self.assertIn('RuntimeException: Command failed: PlaceOrder rejected', signature(cqrs_a))
+        self.assertNotIn('SocketTimeoutException', signature(cqrs_a))
+        self.assertNotEqual(signature(cqrs_a), signature(cqrs_b))
+
+    def test_launcher_peel_rejects_warning_lines(self):
+        # A Python DeprecationWarning above a silent child's CalledProcessError is never taken as the child's error
+        dep_warn = (
+            '/app/deploy.py:5: DeprecationWarning: datetime.datetime.utcnow() is deprecated\n'
+            '  stamp = datetime.utcnow()\n'
+        )
+        cpe_23 = (
+            'Traceback (most recent call last):\n'
+            '  File "/app/deploy.py", line 12, in <module>\n'
+            '    subprocess.run(cmd, check=True, capture_output=True)\n'
+            '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+            '    raise CalledProcessError(retcode, process.args,\n'
+            "subprocess.CalledProcessError: Command '['rsync', '-a', 'src/', 'host:/srv']' returned non-zero exit status 23.\n"
+        )
+        cpe_12 = cpe_23.replace('exit status 23.', 'exit status 12.')
+        sig_23 = signature(dep_warn + cpe_23)
+        sig_12 = signature(dep_warn + cpe_12)
+        self.assertIn('CalledProcessError', sig_23)
+        self.assertNotIn('DeprecationWarning', sig_23)
+        self.assertNotEqual(sig_23, sig_12)
+
+        # A Python UserWarning above a silent child's CalledProcessError is also rejected
+        user_warn = (
+            '/app/job.py:8: UserWarning: pandas only supports SQLAlchemy connectable\n'
+            '  df = pd.read_sql(q, conn)\n'
+        )
+        dump_a = user_warn + cpe_23.replace("['rsync', '-a', 'src/', 'host:/srv']", "['pg_dump', 'shop']")
+        dump_b = user_warn + cpe_23.replace("['rsync', '-a', 'src/', 'host:/srv']", "['pg_restore', 'shop']")
+        self.assertIn('CalledProcessError', signature(dump_a))
+        self.assertNotIn('UserWarning', signature(dump_a))
+        self.assertNotEqual(signature(dump_a), signature(dump_b))
+
+        # A compiler lowercase `warning:` line above a silent child's CalledProcessError is also rejected
+        cc_warn = "app.c:4:1: warning: unused variable 'x'\n"
+        self.assertIn('CalledProcessError', signature(cc_warn + cpe_23))
+        self.assertNotIn('unused variable', signature(cc_warn + cpe_23))
+        self.assertNotEqual(signature(cc_warn + cpe_23), signature(cc_warn + cpe_12))
+
+    def test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception(self):
+        # An earlier logged and handled exception above a silent child's launcher exception keeps the launcher cause
+        logged = (
+            'ERROR:root:upload attempt 1 failed, retrying\n'
+            'Traceback (most recent call last):\n'
+            '  File "/app/sync.py", line 20, in upload\n'
+            '    s3.put(obj)\n'
+            'ConnectionError: Connection reset by peer\n'
+        )
+        cpe_23 = (
+            'Traceback (most recent call last):\n'
+            '  File "/app/deploy.py", line 12, in <module>\n'
+            '    subprocess.run(cmd, check=True, capture_output=True)\n'
+            '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+            '    raise CalledProcessError(retcode, process.args,\n'
+            "subprocess.CalledProcessError: Command '['rsync', '-a', 'src/', 'host:/srv']' returned non-zero exit status 23.\n"
+        )
+        cpe_12 = cpe_23.replace('exit status 23.', 'exit status 12.')
+        sig_a = signature(logged + cpe_23)
+        sig_b = signature(logged + cpe_12)
+        self.assertIn('ConnectionError: Connection reset by peer', sig_a)
+        self.assertIn('CalledProcessError', sig_a)
+        self.assertIn('exit status 23', sig_a)
+        self.assertIn('exit status 12', sig_b)
+        self.assertNotEqual(sig_a, sig_b)
+        self.assertNotEqual(strict(logged + cpe_23, ''), strict(logged + cpe_12, ''))
+
 
 class StackHeaderTest(unittest.TestCase):
     def setUp(self):
@@ -404,18 +551,6 @@ class StackHeaderTest(unittest.TestCase):
         self.assertIn('negative balance for account', julia_sig)
         self.assertNotIn('error(s::String)', julia_sig)
 
-        # Generic runtime Backtrace: header without an Exception/Error name
-        generic = (
-            'Loaded 10 records\n'
-            'budget underflow for account A42\n'
-            'Backtrace:\n'
-            '  0: abort_on_error\n'
-        )
-        gen_sig = signature(generic, self.data_scope)
-        self.assertIn('budget underflow for account', gen_sig)
-        self.assertNotIn('abort_on_error', gen_sig)
-        self.assertNotIn('Loaded 10 records', gen_sig)
-
         # C# `Stack Trace:` with `at` frames still keeps its `at` frame via stacked_chain/extract_frames
         csharp_st = (
             'Unhandled exception. System.InvalidOperationException: Batch cannot contain empty SKU\n'
@@ -423,6 +558,40 @@ class StackHeaderTest(unittest.TestCase):
             '   at Demo.Validator.CheckSku(String sku) in C:\\proj\\Validator.cs:line 12\n'
         )
         self.assertIn('in Demo.Validator.CheckSku', signature(csharp_st, self.data_scope))
+
+    def test_generic_backtrace_with_unparsed_frames_defers_to_base_reader(self):
+        # R/rlang error above a generic `Backtrace:` defers so its heading and frames distinguish failures
+        rlang_a = (
+            'Error in `mutate()`:\n'
+            '\u2139 In argument: `y = log(x)`.\n'
+            'Caused by error in `log()`:\n'
+            '! non-numeric argument to mathematical function\n'
+            'Backtrace:\n'
+            '    \u2586\n'
+            ' 1. \u251c\u2500dplyr::mutate(df, y = log(x))\n'
+            ' 2. \u2514\u2500dplyr:::mutate.data.frame(df, y = log(x))\n'
+            'Execution halted\n'
+        )
+        rlang_b = rlang_a.replace('mutate', 'filter')
+        self.assertIn('dplyr::mutate', signature(rlang_a))
+        self.assertIn('dplyr::filter', signature(rlang_b))
+        self.assertNotEqual(signature(rlang_a), signature(rlang_b))
+        self.assertNotEqual(strict(rlang_a, ''), strict(rlang_b, ''))
+
+        # Same outer function and message with a different inner cause still differs in strict
+        rlang_sqrt = rlang_a.replace('`log()`', '`sqrt()`')
+        self.assertNotEqual(strict(rlang_a, ''), strict(rlang_sqrt, ''))
+
+        # A late generic `Backtrace:` after an earlier compiler diagnostic does not override the diagnostic
+        gcc_bt = (
+            "x.c:3:5: error: use of undeclared identifier 'n'\n"
+            'make: *** [Makefile:4: x] Error 1\n'
+            'runner: test harness crashed\n'
+            'Backtrace:\n'
+            '  #0 harness_main at harness.c:40\n'
+        )
+        self.assertEqual(failure(gcc_bt).form, 'diagnostic')
+        self.assertEqual(signature(gcc_bt), "error: use of undeclared identifier 'n'")
 
     def test_stack_header_defers_to_named_errors_and_native_frames(self):
         # Julia MethodError separated from `Stacktrace:` by `Closest candidates are:` and blank lines
@@ -575,6 +744,41 @@ class CargoPanicTest(unittest.TestCase):
         )
         self.assertIn('failed to parse row', signature(both))
         self.assertNotIn("process didn't exit successfully", signature(both))
+
+    def test_error_line_keeps_same_indent_continuation_with_wrapper_words(self):
+        # Unindented continuation containing `failed to` under a colon error is not cut
+        dep_a = 'ERROR: deploy aborted:\nfailed to apply migration 0042: relation "orders" does not exist\n'
+        dep_b = 'ERROR: deploy aborted:\nfailed to apply migration 0042: column "x" does not exist\n'
+        self.assertIn('relation "orders" does not exist', signature(dep_a))
+        self.assertNotEqual(signature(dep_a), signature(dep_b))
+
+        # Unindented continuation containing `non-zero exit` under a colon error is not cut
+        job_a = 'ERROR: job "nightly" failed:\nstep 3 returned non-zero exit (2): disk quota exceeded\n'
+        job_b = 'ERROR: job "nightly" failed:\nstep 3 returned non-zero exit (2): network unreachable\n'
+        self.assertIn('disk quota exceeded', signature(job_a))
+        self.assertNotEqual(signature(job_a), signature(job_b))
+
+        # Cargo build-script stderr indented at the same level as its panic header keeps wrapper words
+        bs_head = (
+            'error: failed to run custom build command for `openssl-sys v0.9.103`\n\n'
+            'Caused by:\n'
+            "  process didn't exit successfully: `/app/target/debug/build/openssl-sys-1/build-script-main` (exit status: 101)\n"
+            '  --- stderr\n'
+            "  thread 'main' panicked at build.rs:10:5:\n"
+        )
+        bs_a = bs_head + '  failed to find OpenSSL: pkg-config exited with status code 1\n'
+        bs_b = bs_head + '  failed to find OpenSSL: OPENSSL_DIR is set but empty\n'
+        self.assertIn('pkg-config exited with status code 1', signature(bs_a))
+        self.assertNotEqual(signature(bs_a), signature(bs_b))
+
+        # An anchored driver trailer at the same indent still stops continuation
+        with_make = (
+            'ERROR: deploy aborted:\n'
+            'failed to apply migration 0042: relation "orders" does not exist\n'
+            'make: *** [Makefile:9: deploy] Error 1\n'
+        )
+        self.assertIn('relation "orders" does not exist', signature(with_make))
+        self.assertNotIn('make: ***', signature(with_make))
 
 
 class UnicodeGutterTest(unittest.TestCase):

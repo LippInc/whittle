@@ -97,13 +97,19 @@ WRAPPER = re.compile(
 LAUNCHER_TYPE = re.compile(
     r'\b(?:CalledProcessError|SubprocessError|ExecaError|Exec(?:ute)?Exception'
     r'|Process(?:Execution|Failed)(?:Error|Exception)'
-    r'|(?:Shell)?Command(?:Execution|Failed)?(?:Error|Exception|Failed)'
+    r'|ShellCommandFailed|CommandFailed(?:Error|Exception)'
     r'|ExitError|UnexpectedExit|ErrorReturnCode(?:_\d+)?)\b'
 )
-LAUNCHER_HEAD = re.compile(r'(?:^|:\s+)Command failed\b', re.I)
+LAUNCHER_HEAD = re.compile(r'(?:^|(?<![\w.$])Error:\s+)Command failed:|\bCommand failed with (?:exit code|status)\b')
+WARNING_LINE = re.compile(r'\w*Warning:|\b(?:warning|WARNING):')
 RUST_PANIC_END = re.compile(
     r"^\s*(?:note: run with `RUST_BACKTRACE=|error:\s+process didn't exit successfully\b"
     r'|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error))',
+    re.I,
+)
+DRIVER_TRAILER = re.compile(
+    r"^\s*(?:error:\s+process didn't exit successfully\b|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)"
+    r'|(?:error:?\s+)?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)',
     re.I,
 )
 NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
@@ -113,6 +119,7 @@ STACK_HEADER = re.compile(
     r'^\s*(?:CallStack \(from [^)\n]+\)|stack traceback|Stacktrace|Stack trace|Backtrace):\s*$',
     re.I,
 )
+GENERIC_STACK_HEADER = re.compile(r'^\s*(?:Stack trace|Backtrace):\s*$', re.I)
 # a program/file prefix before the message on a runtime error line (`Main.hs: msg`, `<interactive>: msg`,
 # `lua: app.lua:12: msg`), never a module.function name like `Prelude.head:` or `ERROR:`
 STACK_MSG_PREFIX = re.compile(
@@ -321,7 +328,11 @@ def stack_header_failure(lines, inputs=None):
             return None
         first = STACK_MSG_PREFIX.sub('', raw_said[0], count=1).strip()
         said = [first or raw_said[0]] + raw_said[1:]
-        return Failure(said, [], _stack_header_frames(below, inputs), [], 'exception')
+        frames = _stack_header_frames(below, inputs)
+        # under a generic Backtrace:/Stack trace: header with no parsed frames, defer so multi-line headings and frames stay intact
+        if not frames and GENERIC_STACK_HEADER.match(lines[i]):
+            return None
+        return Failure(said, [], frames, [], 'exception')
     return None
 
 
@@ -366,8 +377,12 @@ def single_failure(text, inputs=None, _peeled=False):
             peeled = strip_launcher_blocks(lines)
             if peeled != lines:
                 inner = single_failure('\n'.join(peeled), inputs, _peeled=True)
-                if inner.form in ('exception', 'diagnostic') or (
-                        inner.form == 'line' and inner.said and not is_log_noise(inner.said[0])):
+                if inner.form == 'exception':
+                    # keep the launcher statement (and its exit status) as a cause so an earlier handled exception never hides a different child exit
+                    return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)
+                if inner.form == 'diagnostic' or (
+                        inner.form == 'line' and inner.said and not is_log_noise(inner.said[0])
+                        and not WARNING_LINE.search(inner.said[0])):
                     return inner
         return Failure(said, causes, frames or place, tests, 'exception')
     if panic:
@@ -529,7 +544,7 @@ def error_lines(lines):
     goes_on = lines[at].endswith(':')
     base = indent(lines[at])
     while end < len(lines) and lines[end].strip() \
-            and not (indent(lines[end]) <= base and WRAPPER.search(lines[end])) \
+            and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])) \
             and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind

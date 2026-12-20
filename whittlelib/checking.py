@@ -2,6 +2,7 @@
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -261,14 +262,18 @@ class Checked:
         if not budget_exhausted and self.confirmed == self.verified_runs \
                 and target.lines is not None:
             self.new = target.lines.new([outcome.text for outcome in ended])
+        self.weak = ''
+        if not budget_exhausted and not self.interrupted and self.confirmed == self.verified_runs \
+                and not self.new:
+            self.weak = weak_refusal(answer, ended, target, runner)
 
     @property
     def verified(self):
         """Did every run of the check fail as the target, in full, printing nothing the original
-        never did?"""
+        never did, and passing the weak-basis guard?"""
         return (not self.budget_exhausted and self.ignored_input is None
                 and self.disk_error is None and self.disk_flaky is None
-                and self.confirmed == self.verified_runs and not self.new)
+                and self.confirmed == self.verified_runs and not self.new and not self.weak)
 
     @property
     def label(self):
@@ -342,6 +347,57 @@ def uses_stdin(runner):
         return True
     return (getattr(args, 'mode', None) == 'diff' and not getattr(args, 'env', False)
             and len(getattr(args, 'inputs', ())) >= 2 and os.path.isfile(args.inputs[1]))
+
+
+def quote_arg(word):
+    """`word` in quotes, so a shell takes it as one argument."""
+    if os.name == 'nt':
+        quoted = subprocess.list2cmdline([word])  # a quote in it is escaped, as a Windows program reads one
+        if quoted.startswith('"') and quoted.endswith('"'):
+            return quoted
+        return '"' + re.sub(r'(\\+)$', r'\1\1', quoted) + '"'
+    return "'" + word.replace("'", "'\\''") + "'"
+
+
+def rerun_with_match(runner, pattern):
+    """The command to run whittle again, as it was given, with `--match PATTERN`."""
+    args = runner.args
+    head = ['whittle', args.mode, *args.inputs]
+    if getattr(args, 'env', False):
+        head.append('--env')
+    if args.runs != 3:
+        head.extend(['--runs', str(args.runs)])
+    if args.timeout is not None:
+        head.extend(['--timeout', f'{args.timeout:g}'])
+    if args.max_runs:
+        head.extend(['--max-runs', str(args.max_runs)])
+    join = subprocess.list2cmdline if os.name == 'nt' else shlex.join
+    return f'{join(head)} --match {quote_arg(pattern)} -- {join(runner.typed)}'
+
+
+def weak_refusal(answer, ended, target, runner):
+    """On a weak basis only (`target.basis`: no error message was read): why an answer that failed as the target
+    in every check run is not verified all the same. The runs were compared by their exit code and one line at
+    most, so an answer may fail for another reason: one that is empty, or that lost a line the original printed.
+    Says what was compared, the lost lines, and the command to run again with `--match` holding on to one.
+    '' when verification may stand."""
+    if not target.basis:
+        return ''
+    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []
+    if not lost:
+        if answer != b'':
+            return ''
+        return (f'is empty: whittle compared the runs by {target.basis}, and the command printed nothing else, so '
+                f'an empty input that fails for another reason looks the same\n'
+                'run again with `--match` naming what the real failure prints, or with `--any-failure` to count every '
+                'non-zero exit as the failure:\n'
+                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target))
+    shown = ''.join(f'\n  original: {cut(line, 200)}' for line in lost[:3])
+    more = f'\n  ... and {len(lost) - 3} more' if len(lost) > 3 else ''
+    return (f'{"is empty and loses" if answer == b"" else "loses"} {len(lost)} line{"s" * (len(lost) > 1)} the '
+            f'original printed, which whittle did not compare (it compared the runs by {target.basis}):{shown}{more}\n'
+            f'run again with `--match` to hold on to {"the last" if len(lost) > 1 else "it"}:\n'
+            f'  {rerun_with_match(runner, target.lines.pin(lost[-1][:200]))}')
 
 
 def hint(runner, target, disk_checked=False):

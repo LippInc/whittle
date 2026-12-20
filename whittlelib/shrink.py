@@ -572,6 +572,9 @@ def verdict(checked, runner):
                 'name, or use `whittle diff GOOD BAD -- ...` on two folders')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} {noun(runs, "run")}'
+    if checked.weak:
+        return (f'NOT verified: the answer fails as the target in {runs}/{runs} {noun(runs, "run")}, but it '
+                f'{checked.weak}')
     if checked.new:
         return (f'NOT verified: the answer fails as the target in {runs}/{runs} {noun(runs, "run")}, but it '
                 f'{checked.new}')

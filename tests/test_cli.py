@@ -1352,6 +1352,27 @@ class DiffTest(CliTest):
         self.assertIn('1 of 10 changes cause it', out)
         self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 21, out)
 
+    def test_a_second_search_that_would_run_out_of_runs_is_not_begun(self):
+        # --max-runs 19 pays for the first search and its check, not for a second search: the first answer, which fails
+        # with another whole error, is reported NOT verified as it is. (With 30 runs the second search is made.)
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+        prog = self.write('prog.py', 'import os\n'
+                          'for k in ("T_A2", "T_A1"):\n'
+                          '    if os.environ.get(k, "ok") != "ok":\n'
+                          '        raise ValueError(f"bad value {os.environ[k]!r}")\n')
+        fill = ''.join(f'T_F{i}=%d\n' for i in range(8))
+        good = self.write('good.env', 'T_A1=ok\nT_A2=ok\n' + fill % ((0,) * 8))
+        bad = self.write('bad.env', f'T_A1={beta}\nT_A2={alpha}\n' + fill % ((1,) * 8))
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--max-runs', '19', '--', PY, prog)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
+        self.assertIn('it fails as the target by its fingerprint, but with another whole error', out)
+        self.assertNotIn('searches again', out)
+        self.assertNotIn('stopped early', out)
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--max-runs', '30', '--', PY, prog)
+        self.assertEqual(code, 0, out)
+        self.assertIn('searches again', out)
+
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
         # `if not isinstance(...)`, `raise TypeError(` and `)` each look needed (any one alone breaks the code);

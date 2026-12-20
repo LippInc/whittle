@@ -87,11 +87,42 @@ SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?:
 WRAPPER = re.compile(
     r'^\s*(?:(?:\S*[\\/])?(?:mingw32-)?g?make(?:\.exe)?(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
     r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error:?\s+)?Command failed|FAILURE: Build failed'
-    r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
+    r'|BUILD FAILED|\[ERROR\] Failed to execute goal|> Task :\S+ FAILED\s*$)'
     r"|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit|process didn't exit successfully"
-    r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
+    r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture'
+    r'|\bExecution failed for task\b|\berror MSB(?:3073|3075|4181)\b',
     re.I,
 )
+# MSBuild's Exec task's own line, which only says its command exited non-zero (`proj(3,5): error MSB3073: The command
+# "python check.py x" exited with code 2.`, MSB3075, MSB4181): no compiler's error, though it reads as one
+DRIVER_DIAG = re.compile(r'\bMSB(?:3073|3075|4181)\b')
+# A line that names no cause (`RESULT: FAILED`, `check step failed`, `Validation failed.`, `error: build failed`): its
+# words say only that something failed and what kind of step it was, with a count or an exit code at most; no quoted
+# value, no name with a dot, slash or colon in it, no place, no other word. Such a line is weak evidence, as a summary
+# is: two paths of a program can print it alike
+FAIL_WORDS = frozenset((
+    'error errors err fail fails failed failure failures failing fatal abort aborted aborting unsuccessful '
+    'unsuccessfully broken problem problems'.split()))
+GENERIC_WORDS = frozenset((
+    'result results status state outcome verdict overall final summary total check checks checking checker step '
+    'steps stage stages phase build builds building run runs running task tasks job jobs test tests testing suite '
+    'suites command commands process pipeline script scripts compile compiling compilation lint linting linter '
+    'validation validate validating validator verification verify verifying deploy deployment release publish '
+    'install installation setup workflow action operation execution program application app tool exit exited code '
+    'codes returned return finished done stopped see above below log logs details more info the a an has '
+    'have had was were is are be been with of in during while some all one or and there due to for at'.split()))
+# (no `not`, `found`, `output`: `Error: Not Found` names a lookup that missed, `output error` an I/O failure)
+CAUSE_MARK = re.compile(r'["\'`\u2018\u2019\u201c\u201d]|\w[./\\:]\w|\w\(\d')
+
+
+def names_no_cause(line):
+    """Does `line` say only that something failed, naming no cause (see FAIL_WORDS)? Not one that goes on (`ERROR:
+    deploy aborted:` over the migration that failed): what follows it may name the cause."""
+    if CAUSE_MARK.search(line) or line.rstrip().endswith(':'):
+        return False
+    words = [word.lower() for word in re.findall(r'\w+', line) if not word.isdigit()]
+    return any(word in FAIL_WORDS for word in words) \
+        and all(word in FAIL_WORDS or word in GENERIC_WORDS for word in words)
 # an exception whose type or message explicitly reports that a child command/process failed (Python's
 # `subprocess.CalledProcessError`, Node's `Error: Command failed` and execa's `ExecaError`, Ruby Rake's
 # `Command failed with status`, Gradle/Apache `ExecException`/`ExecuteException`, etc.) — never an application's
@@ -526,11 +557,12 @@ def single_failure(text, inputs=None, _peeled=False):
             return found
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        # a bare `error:` on a driver's own line (`error: Command failed`, `error: failed to ...`) is not the error;
-        # one with a code (rustc's `error[E0599]: ...`) always is
-        if diag and not SUMMARY.search(line) \
-                and not (diag['bare'] and '[' not in diag['bare'] and WRAPPER.search(line)):
-            kind = next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
+        # a bare `error:` on a driver's own line (`error: Command failed`, `error: failed to ...`) or one that names no
+        # cause (`error: build failed`) is not the error; one with a code (rustc's `error[E0599]: ...`) always is, but
+        # MSBuild's Exec task's (DRIVER_DIAG): error_lines reads these, as a driver's or a summary's line
+        kind = diag and next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
+        if diag and not SUMMARY.search(line) and not DRIVER_DIAG.search(kind) \
+                and not (diag['bare'] and '[' not in diag['bare'] and (WRAPPER.search(line) or names_no_cause(line))):
             message = project_tail(diag['message']) if diag['paren'] else diag['message']
             return Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
@@ -663,7 +695,20 @@ def error_lines(lines):
         return ['(no output)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
-    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
+    # a summary, a bare error word or a line that names no cause tells nothing (weak evidence, `'summary'`), unless
+    # lines indented under it say more (`check failed` over `  price must be positive`)
+    telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])
+               and not (names_no_cause(lines[i]) and not detailed(lines, i))]
+    # the last line that names no cause (`RESULT: FAILED`, `Build failed`, `Error: 1 test failed`) closes the failure: a
+    # line above it that looks like an error may be noise (`connection error, using cached prices`), and an answer
+    # that prints that one alone was verified. Only what follows it is the target; else the target is weak, and the
+    # weak-basis guards keep every line the original printed (a compiler's error or an exception is read before this).
+    # A driver's line over its child's error (gradle's `> Task :run FAILED`, `error: Command failed`) leaves the child's
+    # error the target, as before; a summary (`Build failed`) does not
+    closing = [i for i in erring if names_no_cause(lines[i]) and not detailed(lines, i)
+               and (SUMMARY.search(lines[i]) or not WRAPPER.search(lines[i]))]
+    after = closing[-1] if closing else -1
+    telling = [i for i in telling if i > after]
     quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling
     # a driver's line over the errors is none: the first of them is the error
     # (perl -c: `Global symbol ... at x.pl line 21.`)
@@ -672,7 +717,7 @@ def error_lines(lines):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
         real = sorted(real + perl)[:1]
     drivers_only = bool(quiet_telling) and not real  # `make: *** ... Error 1` and no error under it: a weak target
-    located = [i for i in written if LOCATED.match(lines[i])][:1]
+    located = [i for i in written if LOCATED.match(lines[i]) and i > after][:1]
     at = (real or quiet_telling or erring or located or written)[-1]
     kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
@@ -684,6 +729,11 @@ def error_lines(lines):
             and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind
+
+
+def detailed(lines, at):
+    """Is lines[at] followed by a line indented under it?"""
+    return at + 1 < len(lines) and bool(lines[at + 1].strip()) and indent(lines[at + 1]) > indent(lines[at])
 
 
 def says_only_error(line):

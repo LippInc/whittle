@@ -83,8 +83,8 @@ MISSING_KEY_BEFORE = re.compile(
     r')$',
     re.I,
 )
-MISSING_KEY_AFTER = re.compile(
-    r'^(?:\s*(?:was not present|not found|is missing|does not exist|is not defined'
+MISSING_KEY_AFTER = re.compile(  # matched where a quoted value ends (match() anchors it there)
+    r'(?:\s*(?:was not present|not found|is missing|does not exist|is not defined'
     r'|undeclared|not in scope)|\]\s*not found)',
     re.I,
 )
@@ -198,19 +198,24 @@ class Source:
         return held
 
 
-def is_missing_key(text, start, end, inner, key_error):
+ONLY_SPACE = re.compile(r'\s*\Z')
+
+
+def is_missing_key(text, start, end, inner, key_error, after=0):
     """Is the quoted span `text[start:end]` a missing key or property name, which stays intact at any length in both
-    the signature and the strict fingerprint (never masked to `<str>` or `<in>`)?"""
+    the signature and the strict fingerprint (never masked to `<str>` or `<in>`)? `after`: where the quoted value
+    before this one ended. The words that name a key (MISSING_KEY_BEFORE) hold no quote, so they are looked for only
+    from there: looked for in all the text before each quote, one message of 8,000 quoted values (`{"a": {"a": ...`)
+    took 75 s."""
     if '\n' in inner or VOLATILE_MARK.search(inner):
         return False
-    before = text[:start]
-    m = MISSING_KEY_BEFORE.search(before)
+    m = MISSING_KEY_BEFORE.search(text, after, start)
     if m:
-        if m.group('key') and not MISSING_KEY_AFTER.match(text[end:]):
+        if m.group('key') and not MISSING_KEY_AFTER.match(text, end):
             return False
         return True
-    if key_error and not text[end:].strip():
-        prefix = before.strip()
+    if key_error and ONLY_SPACE.match(text, end):
+        prefix = text[:start].strip()
         if not prefix or MISSING_KEY_ERROR.search(prefix.rstrip(':').strip()):
             return not any(c.isspace() for c in inner) or (not BRACKET.search(inner) and len(inner.split()) <= 5)
     return False
@@ -218,9 +223,11 @@ def is_missing_key(text, start, end, inner, key_error):
 
 def has_missing_key(text, key_error=False):
     """Does `text` hold a quoted missing key (so summary() should not truncate it at 120 characters)?"""
+    after = 0
     for m in QUOTED.finditer(text):
-        if is_missing_key(text, m.start(), m.end(), m.group(0)[1:-1], key_error):
+        if is_missing_key(text, m.start(), m.end(), m.group(0)[1:-1], key_error, after):
             return True
+        after = m.end()
     return False
 
 
@@ -257,13 +264,14 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
         tag = tag[:-1] + '\x00>'
     while slot in text:
         slot = slot[:-1] + '\x01>'
-    quoted, budget = [], [SEARCHES]
+    quoted, budget, last = [], [SEARCHES], [0]  # last: where the quoted value before ended
 
     def keep(match):
         word = match.group(0)
         if not match['status'] and not match['symbol']:
             inner = word[1:-1]
-            if is_missing_key(text, match.start(), match.end(), inner, key_error):
+            after, last[0] = last[0], match.end()
+            if is_missing_key(text, match.start(), match.end(), inner, key_error, after):
                 kept.append(word)
                 return tag
             if source is not None:

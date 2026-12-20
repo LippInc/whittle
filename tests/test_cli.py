@@ -274,15 +274,18 @@ class ShrinkTest(CliTest):
 
     def test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts(self):
         path = os.path.join(self.dir, 'list.mbox')
-        subprocess.run([PY, fixture('make_mailbox.py'), path, '200'], check=True)
-        code, out = whittle('shrink', path, '--', PY, fixture('mailstats.py'), '{}')
+        subprocess.run([PY, fixture('make_mailbox.py'), path, '40'], check=True)  # both stdlib bugs are in 40 messages too
+        drift = os.path.join(self.dir, 'drift.mbox')  # a copy of its own: the two searches run side by side
+        shutil.copyfile(path, drift)
+        (code, out), (_, _) = together(
+            lambda: whittle('shrink', path, '--', PY, fixture('mailstats.py'), '{}'),
+            lambda: whittle('shrink', drift, '--any-failure', '--', PY, fixture('mailstats.py'), '{}'))
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r'target: exit 1: IndexError: .+ in startswith_fws')
         result = read(os.path.join(self.dir, 'list.whittled.mbox'))
         self.assertIn(b'()b@example.com', result)  # gh-159621 kept, not the easier crashes around it
         self.assertLess(len(result), 120)
-        code, out = whittle('shrink', path, '--any-failure', '--', PY, fixture('mailstats.py'), '{}')
-        self.assertEqual(read(os.path.join(self.dir, 'list.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
+        self.assertEqual(read(os.path.join(self.dir, 'drift.whittled.mbox')), b'')  # an empty archive: ZeroDivisionError
 
     def test_any_failure_drifts_to_an_easier_bug(self):
         path = self.write('prices.json', price_list())

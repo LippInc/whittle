@@ -373,6 +373,11 @@ MUTANTS = [
     ('sanitizer runtime frame taken as the first', "        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])\n                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]\n", "        ours = [frame for frame in frames if frame[0]]\n", 'test_the_sanitizers_own_frames_and_the_c_library_are_not_the_programs'),
     ('MSBuild project path kept in the message', "            message = project_tail(diag['message']) if diag['paren'] else diag['message']\n", "            message = diag['message']\n", 'test_dotnet_real_output_build_error_is_named'),
     ('MSBuild project name dropped too', "    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'", "    return line if not found else f'{line[:found.start()].rstrip()}'", 'test_another_project_or_another_error_is_another_failure'),
+    # Jest code frame fix 2026-12-20 (tests/test_jest_frames.py, real captures)
+    ('a code frame stops the message reader', "            framed = True\n            continue\n", "            framed = True\n            break\n", 'test_a_failed_tobe_keeps_its_values_past_the_code_frame'),
+    ('an unnamed message above a code frame dropped', "        return top, False  # above a code frame", "        return nearest  # above a code frame", 'test_a_thrown_error_is_read_though_jest_prints_no_name'),
+    ("Jest's diff head masks its numbers", "|[-+] (?:Expected|Received)\\s+[-+] \\d)')", ")')", 'test_a_toequal_diff_is_read_and_its_values_kept_in_the_final_check'),
+    ('code frame lines kept in the message', "if not is_log_noise(l) and not code_frame(l)]", "if not is_log_noise(l)]", 'test_a_code_frame_never_becomes_part_of_the_message'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

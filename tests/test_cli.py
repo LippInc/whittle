@@ -2510,6 +2510,21 @@ class Round6CliTest(CliTest):
         self.assertIn('so reverting just these ends this failure\n', out)
         self.assertNotIn('broken revert', out)
 
+    def test_a_set_of_names_printed_in_a_random_order_is_one_failure(self):
+        # class 5e: names in braces that no quote or number marks (masking sorts quoted items and numbers itself) come
+        # in another order every run; the original's runs would be five different failures, and no answer would match
+        prog = self.write('names.py', 'import random, sys\n'
+                          't = open(sys.argv[1], encoding="utf-8").read()\n'
+                          'if "BOOM" in t:\n'
+                          '    names = ["red", "green", "blue", "amber", "violet", "cyan"]\n'
+                          '    random.shuffle(names)\n'
+                          '    raise ValueError("unknown tags {" + ", ".join(names) + "}")\n')
+        code, out = whittle('shrink', self.write('tags.txt', 'a' * 30 + 'BOOM' + 'b' * 30), '-j', '2', '--runs', '5',
+                            '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'tags.whittled.txt')), b'BOOM')
+        self.assertIn('verified: fails as the target in 5/5 runs', out)
+
     def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
         # class 5a (message with random token + long echoed input shrinks to minimal input)
         prog_a = self.write(

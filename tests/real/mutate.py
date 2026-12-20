@@ -322,7 +322,7 @@ MUTANTS = [
     ("revert's other failure unsaid (4f)", "        if other:\n            return ('so reverting just these ends this failure, though BAD - these fails '", "        if False:\n            return ('so reverting just these ends this failure, though BAD - these fails '", 'test_diff_reports_other_revert_failure_and_prefers_clean_revert'),  # re-pointed r8
     ("a runner's own frames compared (4b)", '            if RUNNER_FRAME.match(line):\n', '            if False and RUNNER_FRAME.match(line):\n', 'test_a_test_runners_own_frames_are_no_new_line'),  # re-pointed r8
     ("the JVM's prefix in the whole error (2)", '    rest = statement[0][first.end():] if first else statement[0]', '    rest = statement[0]', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed r8
-    ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_random_token_with_echo_and_reordered_set_both_shrink_and_verify'),  # re-pointed r8
+    ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_a_set_of_names_printed_in_a_random_order_is_one_failure'),  # re-pointed r8
     # round 7 (merge/r8base): the code the other round-6 build had, ported; each mutant breaks one of its five behaviours
     ('searches run a candidate twice (4g)', "hit = alike(target, ran(digest, data))", "hit = alike(target, attempt(data).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: shrink
     ('diff searches run a candidate twice (4g)', "lambda chosen: alike(target, outcome_of(chosen))", "lambda chosen: alike(target, attempt(chosen).outcome)", 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),  # re-pointed r8: diff

@@ -2356,6 +2356,129 @@ class EveryLineTest(CliTest):
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 
 
+# a stand-in for a Go program (no Go on this machine), line for line as c36's main.go: `n N` makes N nodes, `node I V`
+# sets one, `edge A B` links two; an index past the end panics as Go does, naming the line of main.go it is on
+GRAPH = r'''import sys
+nodes = []  # Go's nil slice: length 0
+def panic(message, line):
+    sys.stderr.write(f"panic: runtime error: {message}\n\ngoroutine 1 [running]:\nmain.main()\n"
+                     f"\t/home/build/graph/main.go:{line} +0x43e\nexit status 2\n")
+    sys.exit(1)
+def at(items, i, line):
+    if not 0 <= i < len(items):
+        panic(f"index out of range [{i}] with length {len(items)}", line)
+    return items[i]
+def number(word):
+    try:
+        return int(word)
+    except ValueError:
+        return 0  # strconv.Atoi's error is dropped
+for text in open(sys.argv[1], encoding="utf-8").read().split("\n"):
+    w = text.split()
+    if not w:
+        continue
+    if w[0] == "n":
+        nodes = [None] * number(at(w, 1, 32))
+    elif w[0] == "node":
+        i, v = number(at(w, 1, 35)), number(at(w, 2, 36))
+        at(nodes, i, 37)
+        nodes[i] = [v, None]
+    elif w[0] == "edge":
+        a, b = number(at(w, 1, 39)), number(at(w, 2, 40))
+        source, to = at(nodes, a, 41), at(nodes, b, 41)
+        if source is None:
+            panic("invalid memory address or nil pointer dereference", 41)
+        source[1] = to
+print("total", sum(n[0] for n in nodes if n))
+'''
+
+
+class NumbersTest(CliTest):
+    """An answer must say the original's numbers too: the fingerprints mask them, so `got 1005` and `got 0` read
+    alike (attack-fresh2 t04, t26; attack-fresh c36)."""
+
+    def test_a_go_panic_with_other_indexes_is_searched_again_keeping_them(self):
+        # c36: `index out of range [12] with length 10` shrank to `edge 0 6`, which panics on the same line as
+        # `[0] with length 0` (no nodes at all), and was verified
+        lines = ['n 10'] + [f'node {i} {10 * i + 3}' for i in range(10)] + ['edge 1 2', 'edge 3 4', 'edge 12 3',
+                                                                             'edge 5 6']
+        path = self.write('graph.txt', '\n'.join(lines) + '\n')
+        prog = self.write('graph.py', GRAPH)
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertIn('says other numbers than the original (whittle masks numbers when it compares errors):\n'
+                      '  original: panic: runtime error: index out of range [12] with length 10', out)
+        self.assertIn('comparing every line too, and the numbers of the error', out)
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        answer = read(os.path.join(self.dir, 'graph.whittled.txt'))
+        ran = subprocess.run([PY, prog, os.path.join(self.dir, 'graph.whittled.txt')], capture_output=True)
+        self.assertIn(b'index out of range [12] with length 10', ran.stderr, answer)
+
+    def test_a_sum_that_comes_out_otherwise_is_not_a_bare_verified(self):
+        # t26: a budget of 1005 against 1000 shrank to 0 bytes (`got 0`), "verified", and "does not depend on the
+        # input"; every row is needed for 1005, so the answer is the whole file or NOT verified
+        rows = 'amount\n' + ''.join(f'{100 + 5 * (i == 6)}\n' for i in range(10))
+        path = self.write('budget.csv', rows)
+        prog = self.write('budget.py', 'import csv, sys\n'
+                          'total = sum(int(row["amount"]) for row in csv.DictReader(open(sys.argv[1])))\n'
+                          'if total != 1000:\n'
+                          '    raise ValueError(f"budget mismatch: expected 1000, got {total}")\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertIn('  original: ValueError: budget mismatch: expected 1000, got 1005', out)
+        self.assertIn('  answer:   ValueError: budget mismatch: expected 1000, got 0', out)
+        self.assertNotIn('does not depend on the input', out)
+        if code == 0:  # verified only on an answer that still sums to 1005
+            ran = subprocess.run([PY, prog, os.path.join(self.dir, 'budget.whittled.csv')], capture_output=True)
+            self.assertIn(b'got 1005', ran.stderr, out)
+        else:
+            self.assertIn('NOT verified', out)
+
+    def test_a_unittest_assertion_with_other_numbers_keeps_the_call_that_made_them(self):
+        # t04: `AssertionError: 95 != 100` shrank to a test that no longer moved anything (`0 != 100`), verified
+        test = self.write('test_store.py', 'import unittest\n\n\n'
+                          'class Store:\n'
+                          '    def __init__(self):\n        self.held = {}\n\n'
+                          '    def add(self, key, qty):\n        self.held[key] = self.held.get(key, 0) + qty\n\n'
+                          '    def move(self, other, key, qty):\n'
+                          '        self.held[key] -= qty + (5 if qty >= 10 else 0)  # the bug\n'
+                          '        other.add(key, qty)\n\n'
+                          '    def total(self, key):\n        return self.held.get(key, 0)\n\n\n'
+                          'class StoreTest(unittest.TestCase):\n'
+                          '    def test_move_keeps_the_total(self):\n'
+                          '        east, west = Store(), Store()\n'
+                          '        east.add("bolts", 50)\n        west.add("bolts", 50)\n'
+                          '        east.move(west, "bolts", 15)\n'
+                          '        self.assertEqual(east.total("bolts") + west.total("bolts"), 100)\n\n'
+                          '    def test_add(self):\n        s = Store()\n        s.add("a", 2)\n'
+                          '        self.assertEqual(s.total("a"), 2)\n\n\n'
+                          'unittest.main()\n')
+        code, out = whittle('shrink', test, '--', PY, '{}')  # its first answer prints `Ran 1 test`: searched again
+        self.assertEqual(code, 0, out)
+        ran = subprocess.run([PY, os.path.join(self.dir, 'test_store.whittled.py')], capture_output=True)
+        self.assertIn(b'AssertionError: 95 != 100', ran.stderr, out)
+
+    def test_a_number_that_says_where_in_the_input_may_change(self):
+        # a place moves as the input shrinks (jq's `line 21` was `line 4`, c05): no search again for it
+        path = self.write('cfg.json', '{\n' + ''.join(f'  "k{i}": {i},\n' for i in range(30)) + '  "bad": nope\n}\n')
+        code, out = whittle('shrink', path, '--', PY, '-c', 'import json, sys; json.load(open(sys.argv[1]))', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('Expecting value: line N column N (char N)', out)
+        self.assertNotIn('says other numbers', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_a_number_that_changes_from_run_to_run_may_change(self):
+        # a request id the original's own runs do not agree on is no number of the failure
+        path = self.write('rows.txt', ''.join(f'row {i}\n' for i in range(20)) + 'BAD\n')
+        prog = self.write('req.py', 'import random, sys\n'
+                          'if "BAD" in open(sys.argv[1]).read():\n'
+                          '    raise ValueError(f"bad row in request {random.randrange(10**6, 10**7)} of the batch")\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('says other numbers', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'rows.whittled.txt')).strip(), b'BAD')
+
+
 class MixedOutputCliTest(CliTest):
     """End to end, outputs that mix other lines into the failure (a linter naming the saved file, logs, banners,
     javac's detail lines, test ids holding the run folder, sets in random order, random tokens), JSON whose

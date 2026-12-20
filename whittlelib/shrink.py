@@ -311,6 +311,8 @@ def shrink(args, runner):
         return here(path)
     target = trust(runner, args, path, original_here, original)
     print(f'target: {target}  (the same in {args.runs}/{args.runs} runs{compared_by(target)})')
+    if target.lines is not None:  # an answer must say the original's numbers too (a diff's may not: c31)
+        target.lines.numbered = True
     work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
     if work:
         raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so whittle '

@@ -73,6 +73,11 @@ PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow'
                          r'|segmentation|undefined|not in scope|denied|no such', re.I)
 INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')
+# a number that says where in the input (`line 21`, `column 5 (char 4)`, `row 1847`) or how long a run took (`0.2 s`):
+# it moves with the input or the clock, so an answer may say another one (see Lines.other_numbers)
+WHERE_OR_WHEN = re.compile(r'\b(?:line|column|col|row|offset|position|pos|char|character|byte)s?\s*[:#]?\s*\d+'
+                           r'(?:\s*[,:-]\s*\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|[µu]s|ns|min|minutes?)\b', re.I)
+NUMERAL = re.compile(r'\d+(?:\.\d+)?')
 
 
 def heads_a_warning(lines, at):
@@ -106,6 +111,7 @@ class Lines:
             for name in sorted(names | stems, key=len, reverse=True)), re.I)
         self.texts, self.others, self.seen, self.first = list(texts), [], None, None
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
+        self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
 
     def add(self, texts, original=True):
         """More runs: of the original (their first errors count too), or of another case that does
@@ -214,6 +220,10 @@ class Lines:
             firsts = [first_error(lines) for lines, _ in runs]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
+            if self.numbered:
+                parsed = [failure(text, self.inputs) for text in self.texts if text is not None]
+                self.said = as_printed(parsed[0]) if parsed else ''
+                self.numbers = [numbers_said(one, self.source) for one in parsed]
             self.seen = seen
 
     def new(self, texts):
@@ -242,6 +252,29 @@ class Lines:
             if lost:
                 return f"does not print the original's first error:\n" \
                        f"  original: {cut(self.seen[lost[0]], 200)}"
+            if self.numbered:
+                other = self.other_numbers(text or '')
+                if other:
+                    return other
+        return ''
+
+    def other_numbers(self, text):
+        """'' when the error in `text` says the numbers the original's did, else both errors as printed. Each
+        fingerprint masks numbers (a count or a size moves with the input), so `got 1005` and `got 0` read alike, and
+        an empty budget file was verified for one that summed to 1005. A number the original's runs do not agree on
+        (a time, an id) may differ, and so may one that says where in the input or how long (WHERE_OR_WHEN), or one
+        inside quoted text copied from the input (it shrinks with it, as the strict fingerprint lets it)."""
+        parsed = failure(text, self.inputs)
+        for key, numbers in numbers_said(parsed, self.source).items():
+            runs = [own[key] for own in self.numbers if key in own]
+            if len(runs) < len(self.numbers) or not runs or len({len(run) for run in runs}) > 1 \
+                    or len(numbers) != len(runs[0]) or any(sorted(numbers) == sorted(run) for run in runs):
+                continue  # counted differently (no two to set side by side), or the same numbers in another order
+            if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)
+                   for at, number in enumerate(numbers)):
+                return (f'says other numbers than the original (whittle masks numbers when it compares errors):\n'
+                        f'  original: {cut(self.said, 300)}\n'
+                        f'  answer:   {as_printed(parsed)}')
         return ''
 
     def nearest(self, key):
@@ -525,6 +558,19 @@ def render_in_full(parsed, source):
     parts = [masked_in_full(said)] if said else []
     return Whole(' '.join(parts + ['in ' + frame for frame in frames]
                           + [f'(from {masked_in_full(cause)})' for cause in causes] + tests), echoes)
+
+
+def numbers_said(parsed, source):
+    """The numbers a failure says (what failure() read, `parsed`): {its test's name, or '': [each number, in order]}.
+    Its messages only, not its frames, masked as the strict fingerprint is but with numbers kept: text copied from the
+    input reads <in>, a path <path>, and a place, a position or a time (PLACE, WHERE_OR_WHEN) is left out."""
+    said, causes, _, _, form = parsed
+    if form == 'tests':
+        return {name: numbers_said(sub, source).get('', []) for name, sub in said if sub}
+    statements = ([[diagnostic(said)[1]]] if form == 'diagnostic' else [said] * bool(said)) + list(causes)
+    text = ' '.join(mask(' '.join(line.strip() for line in statement if line.strip()), source, 2000, numbers=True)
+                    for statement in statements)
+    return {'': NUMERAL.findall(WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', text)))}
 
 
 def failing_tests(parsed, source=None):

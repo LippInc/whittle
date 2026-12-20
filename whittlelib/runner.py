@@ -314,8 +314,9 @@ class Runner:
         if self.source is not None:
             full = render_in_full(parsed, self.source)
             outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
-            outcome.pointed = pointed_at(parsed.said, arg, self.inputs) if parsed.form != 'tests' else None
-            outcome.said_line = line_said(parsed.said)
+            if parsed.form != 'tests':  # a test runner's `said` holds (test, failure) pairs, not lines
+                outcome.pointed = pointed_at(parsed.said, arg, self.inputs)
+                outcome.said_line = line_said(parsed.said)
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):

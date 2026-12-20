@@ -1,6 +1,9 @@
 """Before the search, the failure is trusted only if it fails the same way every time; after it, the answer is
 checked, and searched for again comparing whole errors when it failed only by its signature. Shrink and diff share
 these steps and report the result each in its own words."""
+import os
+import shlex
+import subprocess
 import threading
 
 from .text import cut
@@ -33,9 +36,10 @@ def trust(runner, args, what, attempt, candidate):
     outcomes = {outcome for outcome, _ in results}
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
         raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in all '
-                         f'{args.runs} runs, so there is nothing to find')
+                         f'{args.runs} runs, so there is nothing to find' + flaky_hint(runner, args))
     if outcomes == {'pass'}:
-        raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find')
+        raise SystemExit(f'whittle: {what} passes in all {args.runs} runs, so there is nothing to find'
+                         + flaky_hint(runner, args))
     target = None
     if len(outcomes) > 1:
         pat = (volatile_pattern(sorted(outcomes))
@@ -56,11 +60,23 @@ def trust(runner, args, what, attempt, candidate):
     if runner.timeout is None:
         runner.timeout = 3 * slowest + 1  # later runs: 3x the slowest, plus 1 s
         runner.timed = (slowest, runner.timeout)  # a search run past it times the original again (Runner.again)
-    if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
+    if target.text is not None:  # a failure whittle read, or --match's output (not --any-failure, a timeout)
         target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:
         allow_varying_whole(target, [outcome for outcome, _ in results])
     return target
+
+
+def flaky_hint(runner, args):
+    """The second line of the nothing-to-find messages: how to see whether the failure comes up only sometimes.
+    check gives the command no input, so `{}` becomes the input's path (BAD for diff); a command that read its input
+    on stdin gets no hint, since check would run it on an empty one."""
+    path = args.inputs[-1] if args.inputs else None
+    if path is None or not any('{}' in word or word == path for word in runner.typed):
+        return ''
+    typed = [word.replace('{}', path) for word in runner.typed]
+    command = subprocess.list2cmdline(typed) if os.name == 'nt' else shlex.join(typed)
+    return f'\nif it fails for you only sometimes, `whittle check --runs 20 -- {command}` shows how often'
 
 
 def allow_varying_whole(target, outcomes):

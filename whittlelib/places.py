@@ -1,11 +1,11 @@
 """Where the input lives. The folders a run of the user's command may write into (the start folder,
-the input's folder) are watched for what the runs write there: nothing is reset between runs, what
-the command makes stays (named at the end), and a file there before that the runs rewrote is put
-back at the end unless someone changed it since (see Watch). The input file itself may be written
-over, one candidate at a time, the original kept beside it as FILE.whittle-backup and put back at
-the end, on Ctrl-C, when the console window closes, and at the next start after a hard kill (a
-lock held while whittle lives tells a live whittle's backup from a dead one's). Or candidates are
-written beside it under names of their own, removed the same ways."""
+the input's folder) are watched: nothing there is reset between runs, removed or written back by
+whittle, and what is not as it was is named at the end (see Watch). The input file itself may be
+written over, one candidate at a time, the original kept beside it as FILE.whittle-backup and put
+back at the end, on Ctrl-C, when the console window closes, and at the next start after a hard kill
+(a lock held while whittle lives tells a live whittle's backup from a dead one's), unless someone
+changed FILE while whittle ran: then whittle stops and leaves both. Or candidates are written beside
+it under names of their own, removed the same ways."""
 import contextlib
 import errno
 import hashlib
@@ -18,6 +18,7 @@ import threading
 import time
 
 from .files import delete, write_file
+from .fingerprint import same_in_full
 from .scope import WORK_FOLDER
 from .text import plural
 
@@ -26,8 +27,9 @@ from .text import plural
 SESSIONS = os.path.join(tempfile.gettempdir(), 'whittle.sessions')
 BACKUP = '.whittle-backup'  # FILE.whittle-backup: the original while candidates are written over it
 WATCHED = 20_000  # files a watch lists at the top of a folder
-KEPT = 256 * 1024  # files at the top of a watched folder up to this size are copied
-KEPT_FILES = 100  # and at most this many of them
+UNSURE = 2_000_000_000  # ns: a file rewritten this soon after whittle wrote it may keep its stamp
+# backups a start could not put back (recover): backup -> why, for a whittle started on that file
+HELD = {}
 # leading path separator required because names_work_folder() slices found.group(0)[1:] and listing() skips work dirs
 WORK = re.compile(rf'[\\/]{WORK_FOLDER}(?![a-z0-9_-])', re.I)
 LOCK_AT = 1 << 30  # the byte of a session file that is locked: past its text, which others can read
@@ -39,6 +41,24 @@ CLOSE_EVENTS = (2, 5, 6)  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_E
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def read_or_none(path):
+    """A file's bytes; None when it is not there (OSError for any other reason)."""
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def free_name(path):
+    """`path`, or `path-2`, `path-3`, ...: the first that is not there."""
+    name, n = path, 1
+    while os.path.lexists(name):
+        n += 1
+        name = f'{path}-{n}'
+    return name
 
 
 def lock(f):
@@ -123,6 +143,17 @@ def shown(path):
         return path
 
 
+def told(target, outcome):
+    """How the original, run elsewhere (copied alone, beside itself), failed otherwise: its
+    outcome, and when that reads as the target's, the line it printed that the original never did
+    (else "fails otherwise" would stand next to the same text)."""
+    new = same_in_full(target, outcome) and target.lines is not None \
+        and target.lines.new([outcome.text or ''])
+    if not new:
+        return str(outcome)
+    return f'{outcome}, but it ' + ' '.join(new.split()).replace('answer: ', 'this run: ', 1)
+
+
 class Session:
     """A file in SESSIONS, locked while this whittle lives: what to put back if it is killed."""
 
@@ -153,7 +184,28 @@ class Session:
         self.file.close()
         with contextlib.suppress(OSError):
             os.remove(self.path)
-            os.rmdir(SESSIONS)  # when it was the last: nothing of whittle's stays in the temp folder
+            os.rmdir(SESSIONS)  # when it was the last: nothing of whittle's stays in temp
+
+
+TEST_ENDS = ('_test', '.test', '.spec', '_spec', 'Test')  # what test runners look for in a name
+# folders a tool keeps for itself; what a run finds there was written for the same files, so it
+# cannot make one run end otherwise than another (Python checks bytecode against its source's
+# time and size). Not pytest's cache when the command asks pytest to read it (`--lf`, `--ff`, ...)
+TOOL_CACHES = ('__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache')
+PYTEST_CACHE_READERS = ('--lf', '--last-failed', '--ff', '--failed-first', '--nf', '--new-first',
+                        '--sw', '--stepwise', '--sw-skip', '--stepwise-skip')
+
+
+def tool_caches(cmd):
+    """The cache folders whose changes do not make the command a writer of its folder."""
+    if any(word in PYTEST_CACHE_READERS for word in cmd):
+        return tuple(name for name in TOOL_CACHES if name != '.pytest_cache')
+    return TOOL_CACHES
+
+
+def test_end(stem):
+    """The test-name ending of `stem` (`_test`, `.test`, `.spec`, ...), or ''."""
+    return next((end for end in TEST_ENDS if stem.endswith(end) and len(stem) > len(end)), '')
 
 
 def same_length(stem, tag):
@@ -161,7 +213,7 @@ def same_length(stem, tag):
     `test_` start kept: as long as `stem` (`test_invoice`, 'w1': `test_invoiw1`); None if too
     short."""
     head = 'test_' if stem.startswith('test_') else ''
-    tail = next((end for end in ('_test', '.test', '.spec', '_spec', 'Test')
+    tail = next((end for end in TEST_ENDS
                  if stem.endswith(end) and len(stem) > len(head) + len(end)), '')
     core = stem[len(head):len(stem) - len(tail)]
     if len(core) <= len(tag):
@@ -195,14 +247,13 @@ class Siblings:
         """Worker n's stem: as long as the original's (a test runner cuts its report lines to the
         terminal's width, so a longer name cut a message elsewhere), its last letters before a
         `_test`, `.test` or `.spec` ending made `w{n}`; a `test_` start stays. A stem too short for
-        that gets `_whittle{n}` (before a `_test` ending)."""
+        that gets `_whittle{n}` (before a test-name ending: `calc_whittle1.test`)."""
         stem = self.stem
         same = same_length(stem, f'w{n}')
         if same:
             return same
-        if stem.endswith('_test') and stem != '_test':
-            return f'{stem[:-5]}_whittle{n}_test'
-        return f'{stem}_whittle{n}'
+        end = test_end(stem)
+        return f'{stem[:len(stem) - len(end)]}_whittle{n}{end}'
 
     def mine(self):
         """This thread's sibling: (its path, its stem), made the first time."""
@@ -269,11 +320,17 @@ class Siblings:
 
 
 class Original:
-    """The input file, when candidates must run in its place: the original is renamed to
-    FILE.whittle-backup first (its bytes, times and permissions stay as they are), each candidate is
-    written at FILE, and the backup is renamed back at the end. A session file, locked while whittle
-    lives, says where the backup is and which candidates were written last, so the next whittle puts
-    a killed one's input back and tells a candidate from what someone wrote there since."""
+    """The input file, when whittle must write at FILE: the original is kept as FILE.whittle-backup
+    and put back at the end. A session file, locked while whittle lives, says where the backup is
+    and what whittle and the command's runs left at FILE last, so the next whittle puts a killed
+    one's input back and tells that from what someone wrote there since.
+
+    Two reasons to write at FILE. Candidates that run only in the input's place (`take`, with
+    --in-place): the original is renamed to the backup (its bytes, times and permissions stay as
+    they are) and each candidate is written at FILE. And a command that changes its own input when
+    it runs (a formatter, a script that deletes what it read): seen after the original's first run
+    (`first_ran`), the original's bytes go to the backup, and each later run of the original where
+    it is gets them at FILE again (`before_run`, `after_run`), so every run sees the same input."""
 
     def __init__(self, path):
         self.path = os.path.abspath(path)
@@ -283,13 +340,41 @@ class Original:
         self.mode = None
         self.lock = threading.Lock()  # a candidate's write, or the put-back: never both at once
         self.closed = False  # set by put_back(): no candidate is written again
+        self.last = None  # what whittle wrote at FILE last: (its stamp, its digest, when)
+        self.changed = False  # set once FILE held what whittle did not write there
+        self.candidates = False  # candidates are written at FILE (take)
+        self.original = None  # the input's bytes, while the command changes FILE when it runs
+        self.first = None  # (path, bytes): the first run's leftover, aside until a run tells whose
+        self.left = None  # what the command's runs leave at FILE (bytes, None: they delete it)
+        self.kept = []  # what runs left at FILE that whittle could not tell from an edit, kept
+        self.saved = []  # free names whittle wrote the original's bytes to, not putting them back
+        self.whole = None  # the input's bytes as whittle read them: at the end, did FILE change?
+        self.times = None  # its (atime, mtime) in ns then: the original goes back with them
+        self.wrote = None  # what whittle wrote at FILE last (a candidate, the answer, the original)
+        self.told = set()  # the kept files named already
+        self.parked = False  # FILE holds a change that is not the command's: the backup goes beside
+        self.whole_digest = None  # digest of the backup written from the original's bytes
+        self.handled = False  # whittle wrote at FILE (or said it changed): the watch leaves it out
 
     @property
     def taken(self):
+        """Do candidates run in the input's place?"""
+        return self.candidates and self.session is not None
+
+    @property
+    def guarded(self):
+        """Is FILE whittle's to put back: the original in the backup, for candidates or runs?"""
         return self.session is not None
 
     def take(self):
-        """Move the original to its backup; OSError (nothing changed) when that cannot be done."""
+        """Move the original to its backup; OSError (nothing changed) when that cannot be done. When
+        it is there already (the command changes FILE when it runs) FILE holds the original as
+        whittle wrote it, and candidates are written over that."""
+        if self.parked:  # FILE holds someone's change: nothing of whittle's goes over it
+            raise OSError(errno.EBUSY, 'it holds a change whittle did not make', self.path)
+        if self.session is not None:
+            self.candidates = True
+            return
         if os.path.lexists(self.backup):
             raise OSError(errno.EEXIST, 'a file is in the way', self.backup)
         session = Session()
@@ -298,35 +383,263 @@ class Original:
             self.note()  # first: a kill from here on leaves a session the next start finds
             self.mode = os.stat(self.path).st_mode
             os.replace(self.path, self.backup)
+            self.candidates = self.handled = True
         except OSError:
             self.session = None
             session.close()
             raise
 
     def note(self):
-        self.session.note({'input': self.path, 'backup': self.backup, 'written': self.written[-2:]})
+        info = {'input': self.path, 'backup': self.backup, 'written': self.written[-2:]}
+        if self.parked:  # FILE holds someone's change: the backup goes beside it, never over it
+            info['parked'] = True
+        if self.whole_digest is not None:  # what a whole backup holds (a half-written one does not)
+            info['original'] = self.whole_digest
+        if self.original is not None:  # what the runs leave at FILE is the runs', not an edit
+            info['written'] = info['written'] + (
+                [digest(self.left)] if self.left is not None else [])
+            info['kept'] = self.kept + ([self.first[0]] if self.first else [])
+        self.session.note(info)
+
+    def first_ran(self, original, mode):
+        """After the original's first run where it is: when FILE no longer holds `original` (the
+        command deleted or rewrote what it read, or someone saved it as it ran), the original goes
+        to the backup, what the run left is set aside as FILE.whittle-left, and FILE gets the
+        original again. True when so. OSError when that cannot be done: FILE is as the run left it,
+        and the end keeps the original's bytes beside it (unguarded)."""
+        held = read_or_none(self.path)
+        if held == original:
+            return False
+        if os.path.lexists(self.backup):
+            raise OSError(errno.EEXIST, 'a file is in the way', self.backup)
+        self.session = Session()
+        self.original, self.mode, self.handled = original, mode, True
+        self.whole_digest = digest(original)
+        try:
+            self.note()  # first: a kill from here on leaves a session the next start finds
+            # written whole under another name, then renamed: a kill mid-write never leaves a
+            # half backup that the next start would put at FILE as the original
+            partial = free_name(self.backup + '.partial')
+            write_file(partial, original)
+            with contextlib.suppress(OSError):
+                os.chmod(partial, mode)
+            with contextlib.suppress(OSError, TypeError):  # put back at the end with its own times
+                os.utime(partial, ns=self.times)
+            os.replace(partial, self.backup)
+            if held is not None:
+                self.first = (free_name(self.path + '.whittle-left'), held)
+                self.note()
+                os.replace(self.path, self.first[0])
+            self.put_original()
+        except OSError:  # FILE as the run left it; the end keeps the original beside it
+            if self.first is not None and not os.path.lexists(self.path):
+                with contextlib.suppress(OSError):
+                    os.replace(self.first[0], self.path)
+                    self.first = None
+            self.session.close()
+            self.session = self.original = None
+            with contextlib.suppress(OSError):
+                if read_or_none(self.backup) == original:
+                    delete(self.backup)
+            raise
+        return True
+
+    def put_original(self):
+        """Write the original at FILE for the next run, as a candidate is written."""
+        self.written = self.written[-1:] + [digest(self.original)]
+        self.note()
+        self.wrote = self.original
+        write_file(self.path, self.original)
+        with contextlib.suppress(OSError):
+            os.chmod(self.path, self.mode | stat.S_IWUSR)
+        info = os.stat(self.path)
+        self.last = ((info.st_mtime_ns, info.st_size), self.written[-1], time.time_ns())
+
+    def before_run(self):
+        """Before a run of the original where it is, while the command changes FILE: FILE holds the
+        original as whittle wrote it, or someone changed it since the last run; then whittle stops
+        (SystemExit) and leaves it as it is."""
+        with self.lock:
+            if self.original is None or self.closed:
+                return
+            if not self.holds_last():
+                self.changed = True
+                raise SystemExit(self.left_said())
+
+    def after_run(self):
+        """After a run of the original where it is, while the command changes FILE: what it left is
+        the run's when it is what the command's runs leave (after the first, the second run tells:
+        a run that leaves FILE as whittle wrote it shows the first run's change was not the
+        command's, so that goes back at FILE and whittle writes there no more); what else it left
+        is kept beside it (FILE.whittle-left) and named at the end. Then FILE gets the original."""
+        with self.lock:
+            if self.original is None or self.closed:
+                return
+            untouched = self.holds_last()
+            held = None if untouched else read_or_none(self.path)
+            if self.first is not None:
+                aside, first = self.first
+                self.first = None
+                if untouched:  # someone else's change, made while the first run went: theirs again
+                    # at FILE; the original stays in the backup to the end (or the next start),
+                    # which puts it beside FILE under a free name: a guess never costs the original
+                    os.replace(aside, self.path)
+                    self.original, self.parked = None, True
+                    self.note()
+                    return
+                self.left = first
+                if held == first:
+                    delete(aside)
+                else:  # the two runs left FILE unlike each other: whose is which, whittle cannot
+                    # tell, so it stops and leaves FILE as it is (the first run's leftover kept)
+                    self.kept.append(aside)
+                    self.changed = True
+                    self.note()
+                    raise SystemExit('\n'.join(line for line in (
+                        self.left_said(), self.kept_said()) if line))
+            elif not untouched and held != self.left:
+                if held is not None:
+                    aside = free_name(self.path + '.whittle-left')
+                    write_file(aside, held)
+                    self.kept.append(aside)
+            if untouched:
+                return
+            self.put_original()
 
     def write(self, data):
         """Write a candidate in the input's place (noted first: a kill mid-write is no edit).
-        Never once put_back() has begun (the console window closed: see on_console_close)."""
+        Never once put_back() has begun (the console window closed: see on_console_close), and
+        never over what someone else wrote there: then whittle stops at once (SystemExit)."""
         with self.lock:
             if self.closed or not self.taken:
                 raise OSError(errno.ECANCELED, 'whittle is ending', self.path)
+            if not self.holds_last():
+                self.changed = True
+                raise SystemExit(self.left_said())
             self.written = self.written[-1:] + [digest(data)]
             self.note()
+            self.wrote = data
             created = not os.path.exists(self.path)
             write_file(self.path, data)
             if created:  # a script run as itself (`{}` as the command) stays executable, writable
                 with contextlib.suppress(OSError):
                     os.chmod(self.path, self.mode | stat.S_IWUSR)
+            info = os.stat(self.path)
+            self.last = ((info.st_mtime_ns, info.st_size), self.written[-1], time.time_ns())
+
+    def probing(self, run):
+        """`run`, a run of the answer while whittle checks whether the command reads FILE from disk
+        (shrink.reads_original writes the answer at FILE, then the original), made safe when the
+        command changes FILE itself when it runs (`first_ran`): what such a run leaves at FILE is
+        the command's, but whittle cannot tell it from an edit made while it ran, so it is kept
+        beside FILE (FILE.whittle-left, named at the end), and FILE gets what whittle wrote there
+        before the run again: the answer, or the original with its own times once put back. So
+        neither the next write nor the end takes the run's change for someone's edit, and the
+        original ends at FILE byte for byte. Otherwise `run` as it is."""
+        def probed():
+            try:
+                return run()
+            finally:
+                with self.lock:
+                    self.after_probe()
+        return probed
+
+    def after_probe(self):
+        if self.original is None:
+            return
+        expected = self.original if self.closed else self.wrote
+        held = read_or_none(self.path)
+        if held == expected or expected is None or self.changed:
+            return
+        if held is not None:
+            aside = free_name(self.path + '.whittle-left')
+            write_file(aside, held)
+            self.kept.append(aside)
+            if self.session is not None:
+                self.note()
+        if self.closed:  # put back already: the original again, with its own times
+            write_file(self.path, expected)
+            with contextlib.suppress(OSError, TypeError):
+                os.chmod(self.path, self.mode)
+                os.utime(self.path, ns=self.times)
+            return
+        self.written = self.written[-1:] + [digest(expected)]
+        self.note()
+        write_file(self.path, expected)
+        info = os.stat(self.path)
+        self.last = ((info.st_mtime_ns, info.st_size), self.written[-1], time.time_ns())
+
+    def holds_last(self):
+        """Does FILE hold what whittle wrote there last (nothing, before its first write)? By its
+        stamp; by its bytes too when that is so soon after whittle's write that a rewrite could
+        have kept the stamp. False: someone else wrote it (you, an editor, the command itself)."""
+        try:
+            info = os.stat(self.path)
+        except FileNotFoundError:
+            return self.last is None
+        except OSError:
+            return False
+        if self.last is None:
+            return False
+        stamp, written, when = self.last
+        if (info.st_mtime_ns, info.st_size) != stamp:
+            return False
+        if time.time_ns() - when > UNSURE:
+            return True
+        try:
+            with open(self.path, 'rb') as f:
+                return digest(f.read()) == written
+        except OSError:
+            return False
+
+    def left_said(self):
+        """What to say when FILE changed while whittle wrote there."""
+        what = 'candidates in its place' if self.candidates else 'the runs that change it'
+        return (f'whittle: {shown(self.path)} changed while whittle ran {what} (by you, another '
+                'program, or the command itself), so whittle stopped and left it as it is; the '
+                f'original is in {shown(self.backup)}')
+
+    def kept_said(self):
+        """What to say of what the command's runs left at FILE that whittle kept beside it."""
+        kept = [path for path in self.kept + ([self.first[0]] if self.first else [])
+                if os.path.lexists(path) and path not in self.told]
+        if not kept:
+            return ''
+        self.told.update(kept)  # each named once (put_back runs again at exit)
+        return (f'whittle: a run of the command left {shown(self.path)} unlike its other runs; '
+                f'what it held then is kept in {", ".join(shown(path) for path in kept)}')
 
     def put_back(self):
         """Rename the backup over the input again: '' when done, else what to tell the user. No
-        candidate is written after this begins."""
+        candidate is written after this begins. When FILE holds what whittle did not write there,
+        it is left as it is and the original stays in the backup (`changed`)."""
         with self.lock:
             self.closed = True
-            if not self.taken:
-                return ''
+            if self.session is None:
+                return '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
+            said = self.kept_said()
+            if self.parked:  # FILE holds a change that was not the command's: the original beside
+                parked, aside = park(self.path, self.backup)
+                said = '\n'.join(line for line in (said, parked) if line)
+                self.saved.append(aside)
+                self.session.close()
+                self.session = None
+                return said
+            if not os.path.lexists(self.path) and not self.changed:
+                pass  # gone (the command deleted it, or you did): nothing there to keep, put back
+            elif self.changed or not self.holds_last():
+                said = '\n'.join(line for line in (said, '' if self.changed else self.left_said())
+                                 if line)  # the change said once, when it was found
+                self.changed = True
+                if not os.path.lexists(self.path):  # gone since: the original goes back after all
+                    with contextlib.suppress(OSError):
+                        os.replace(self.backup, self.path)
+                        said = '\n'.join(line for line in (said, (
+                            f'whittle: {shown(self.path)} was gone by the end, so the original is '
+                            f'back there, not in {shown(self.backup)}')) if line)
+                self.session.close()
+                self.session = None
+                return said
             for _ in range(40):  # Windows: a virus scanner or a dying run may hold it a moment
                 try:
                     os.replace(self.backup, self.path)
@@ -335,11 +648,47 @@ class Original:
                     last = error
                     time.sleep(0.1)
             else:
-                return (f'whittle: could not put {self.path} back ({last.strerror or last}): the '
-                        f'original is in {self.backup}; rename it back by hand')
+                return '\n'.join(line for line in (said, (
+                    f'whittle: could not put {self.path} back ({last.strerror or last}): the '
+                    f'original is in {self.backup}; rename it back by hand')) if line)
             self.session.close()
             self.session = None
+            return said
+
+    def unguarded(self):
+        """At the end, when the original is not in the backup: FILE should hold the input's bytes as
+        whittle read them (`whole`). When something changed it (a later run that writes it by its
+        name, you, another program), whittle cannot tell whose change it is: FILE is left as it is,
+        the original bytes go to a free name beside it, and the line says where."""
+        if self.whole is None or self.changed or self.saved:  # said once (put_back runs again at exit)
             return ''
+        held = read_or_none(self.path)
+        if held == self.whole:
+            return ''
+        if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep
+            try:
+                with open(self.path, 'xb') as f:
+                    f.write(self.whole)
+                with contextlib.suppress(OSError, TypeError):
+                    os.utime(self.path, ns=self.times)
+                self.handled = True
+                self.saved.append(self.path)
+                return (f'whittle: {shown(self.path)} was gone when whittle ended (a run of the '
+                        'command deleted it, or you or another program did): its original bytes '
+                        'are back there')
+            except OSError:
+                pass
+        self.handled = True
+        try:
+            aside = free_name(self.path + '.whittle-original')
+            write_file(aside, self.whole)
+        except OSError as error:
+            return (f'whittle: {shown(self.path)} changed while whittle ran, and whittle could not '
+                    f'keep its original bytes beside it ({error.strerror or error})')
+        self.saved.append(aside)
+        return (f'whittle: {shown(self.path)} changed while whittle ran (by a run of the command, '
+                'by you or by another program); it is left as it is, and its original bytes are in '
+                f'{shown(aside)}')
 
 
 HANDLERS = []  # the console handlers set: ctypes must keep each alive while it is set
@@ -373,31 +722,41 @@ def on_console_close(stop):
 def recover():
     """At the start: what whittles killed before they could clean up (a hard kill) left behind.
     An input left holding a candidate is put back from FILE.whittle-backup (what it held is kept as
-    FILE.whittle-killed unless whittle wrote it); copies left beside an input are removed; what the
-    runs of a command that writes into its folder may have left there is named. Returns what to tell
-    the user, one line each."""
+    FILE.whittle-killed unless whittle wrote it); copies left beside an input are removed. Each
+    session stays locked while it is put back, so a second start cannot do it too. One that cannot
+    be put back (its input held open by another program) is said and kept for the next start; the
+    others go on. Returns what to tell the user, one line each."""
     said = []
-    with contextlib.suppress(OSError):
-        for name in sorted(os.listdir(SESSIONS)):
-            session = os.path.join(SESSIONS, name)
+    try:
+        names = sorted(os.listdir(SESSIONS))
+    except OSError:
+        return said
+    for name in names:
+        session = os.path.join(SESSIONS, name)
+        try:
+            f = open(session, 'r+b')
+        except OSError:
+            continue
+        with f:
             try:
-                f = open(session, 'r+b')
-            except OSError:
-                continue
-            with f:
-                try:
-                    info = json.loads(f.read().decode() or '{}')
-                except (ValueError, OSError):
-                    info = {}
-                if not taken_over(f, info.get('pid')):
-                    continue  # its whittle still runs
-            lines = (restore(info.get('input'), info.get('backup'), info.get('written') or []),
-                     remove_siblings(info.get('siblings') or [], info.get('bytecode') or [],
-                                     info.get('written') if 'siblings' in info else {}),
-                     name_outputs(info.get('outputs') or [], info.get('changed') or []))
+                info = json.loads(f.read().decode() or '{}')
+            except (ValueError, OSError):
+                info = {}
+            if not taken_over(f, info.get('pid')):
+                continue  # its whittle still runs
+            text, done = restore(info.get('input'), info.get('backup'), info.get('written') or [],
+                                 info.get('parked'), info.get('original'))
+            kept = [path for path in info.get('kept') or [] if os.path.lexists(path)]
+            lines = (text, remove_siblings(info.get('siblings') or [], info.get('bytecode') or [],
+                                           info.get('written') if 'siblings' in info else {}),
+                     kept and (f'whittle: what the command of a whittle killed earlier left at '
+                               f'{info.get("input")} is kept in {", ".join(kept)}'))
             said += [line for line in lines if line]
+        if done:
             with contextlib.suppress(OSError):
                 os.remove(session)
+    with contextlib.suppress(OSError):
+        os.rmdir(SESSIONS)  # when that was the last: nothing of whittle's stays in the temp folder
     return said
 
 
@@ -415,42 +774,123 @@ def taken_over(f, pid):
     return False
 
 
-def restore(path, backup, written):
-    """recover() for an input written over: what to say, or '' when there was nothing to do."""
-    if not path or not backup or not os.path.lexists(backup):
-        return ''
+def park(path, backup):
+    """The original, in `backup`, goes beside `path` under a free name (FILE.whittle-original),
+    when FILE holds a change that was not whittle's nor the command's: (what to say, where)."""
+    aside = free_name(path + '.whittle-original')
     try:
-        with open(path, 'rb') as f:
-            held = f.read()
-    except FileNotFoundError:
-        held = None
+        os.replace(backup, aside)
     except OSError as error:
-        return (f'whittle: a whittle killed earlier left {path} holding a candidate, which cannot '
-                f'be read now ({error.strerror or error}): its original is in {backup}')
+        return (f'whittle: {shown(path)} holds a change that was not the command\'s, so it is left '
+                f'as it is; its original stays in {shown(backup)} '
+                f'({error.strerror or error})'), backup
+    return (f'whittle: {shown(path)} changed during the first run of the command, and its next run '
+            'left it as it was, so that change was not the command\'s: it is left as it is, and '
+            f'the original is in {shown(aside)}'), aside
+
+
+def restore(path, backup, written, parked=False, original=None):
+    """recover() for an input written over: (what to say, or ''; whether the session is done). One
+    that cannot be put back (FILE or its folder held by another program) is said and stays for the
+    next start; why is kept in HELD for a whittle started on that file. `parked`: FILE holds
+    someone's change, and the original goes beside it. `original`: the digest a whole backup has;
+    one that does not (a kill while it was written) is named, never put at FILE."""
+    if not path or not backup or not os.path.lexists(backup):
+        if backup and os.path.lexists(backup + '.partial'):  # killed while it was written
+            return (f'whittle: a whittle killed while it kept the original of {path} left '
+                    f'{backup}.partial, which may hold only part of it; {path} is left as it is'), True
+        return '', True
+    if parked:
+        return park(path, backup)[0], True
+    if original is not None:
+        try:
+            with open(backup, 'rb') as f:
+                whole = digest(f.read()) == original
+        except OSError:
+            whole = False
+        if not whole:
+            return (f'whittle: a whittle killed earlier left {backup}, which does not hold all of '
+                    f'the original of {path} (it was killed while writing it): both are left as '
+                    'they are'), True
     try:
+        try:
+            with open(path, 'rb') as f:
+                held = f.read()
+        except FileNotFoundError:
+            held = None
         with open(backup, 'rb') as f:
             same = held == f.read()
-    except OSError:
-        same = False
-    kept = ''
-    # an empty file is what a kill between write_file's open('wb') and its close leaves of whittle's own write (as
-    # for copies beside the input, below), and keeping one would save nothing: only content someone wrote is kept
-    if held and not same and digest(held) not in written:
-        kept = path + '.whittle-killed'
-        n = 1
-        while os.path.lexists(kept):
-            n += 1
-            kept = f'{path}.whittle-killed-{n}'
-        os.replace(path, kept)
-        kept = f'; what it held since is kept in {kept}'
-    try:
+        kept = ''
+        # an empty file is what a kill between write_file's open('wb') and its close leaves of
+        # whittle's own write (as for copies beside the input, below), and keeping one would save
+        # nothing: only content someone wrote is kept
+        if held and not same and digest(held) not in written:
+            kept = path + '.whittle-killed'
+            n = 1
+            while os.path.lexists(kept):
+                n += 1
+                kept = f'{path}.whittle-killed-{n}'
+            os.replace(path, kept)
+            kept = f'; what it held since is kept in {kept}'
         os.replace(backup, path)
     except OSError as error:
-        return (f'whittle: a whittle killed earlier left {path} holding a candidate; its original '
-                f'is in {backup}, which could not be put back ({error.strerror or error}): rename '
-                'it back by hand')
-    return (f'whittle: a whittle killed earlier had left {path} holding a candidate: it is back as '
-            f'it was{kept}')
+        why = f'{error.strerror or error}{holders(path)}'
+        HELD[os.path.normcase(backup)] = why
+        return (f'whittle: a whittle killed earlier left the original of {path} in {backup}, which '
+                f'could not be put back ({why}); it stays there, and the next whittle start tries '
+                'again'), False
+    return (f'whittle: a whittle killed earlier had left {path} holding a candidate or what its '
+            f'command wrote there: it is back as it was{kept}'), True
+
+
+def holders(path):
+    """Windows: ': held by NAME (process N), ...', the programs that have `path` open (Restart
+    Manager); '' when none is found, or elsewhere."""
+    if os.name != 'nt':
+        return ''
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Unique(ctypes.Structure):  # RM_UNIQUE_PROCESS
+            _fields_ = [('pid', wintypes.DWORD), ('started', wintypes.FILETIME)]
+
+        class Info(ctypes.Structure):  # RM_PROCESS_INFO
+            _fields_ = [('process', Unique), ('name', ctypes.c_wchar * 256),
+                        ('service', ctypes.c_wchar * 64), ('kind', ctypes.c_int),
+                        ('status', wintypes.ULONG), ('session', wintypes.DWORD),
+                        ('restartable', wintypes.BOOL)]
+        rm = ctypes.WinDLL('rstrtmgr')
+        handle, key = wintypes.DWORD(), ctypes.create_unicode_buffer(64)
+        if rm.RmStartSession(ctypes.byref(handle), 0, key):
+            return ''
+        try:
+            files = (ctypes.c_wchar_p * 1)(path)
+            if rm.RmRegisterResources(handle, 1, files, 0, None, 0, None):
+                return ''
+            needed, count, reasons = wintypes.UINT(), wintypes.UINT(8), wintypes.DWORD()
+            found = (Info * 8)()
+            if rm.RmGetList(handle, ctypes.byref(needed), ctypes.byref(count), found,
+                            ctypes.byref(reasons)):
+                return ''
+            names = [f'{found[i].name} (process {found[i].process.pid})'
+                     for i in range(min(count.value, 8))]
+        finally:
+            rm.RmEndSession(handle)
+    except Exception:  # best effort: the message stands without it
+        return ''
+    return ': held by ' + ', '.join(names) if names else ''
+
+
+def in_the_way(path, backup):
+    """Why whittle cannot write candidates in the place of `path`: FILE.whittle-backup is there."""
+    why = HELD.get(os.path.normcase(backup))
+    if why:
+        return (f'whittle: the original of {path} is in {backup}, which a whittle killed earlier '
+                f'could not put back ({why}); close what holds it and start whittle again')
+    return (f'whittle: {backup} is there: another whittle is running candidates in place of '
+            f'{path}, or an earlier one left the original there (it said so), or a file of that '
+            'name is in the way; wait for it to end, or compare the two and move one')
 
 
 def remove_siblings(siblings, made=(), written=None):
@@ -489,22 +929,6 @@ def remove_siblings(siblings, made=(), written=None):
     return '\n'.join(lines)
 
 
-def name_outputs(outputs, changed):
-    """recover() for a command that writes into its folder: name what its runs may have left."""
-    left = [path for path in outputs if os.path.lexists(path)]
-    if not left and not changed:
-        return ''
-    parts = []
-    if left:
-        parts.append(f'its command made {", ".join(left[:3])}' + ', ...' * (len(left) > 3)
-                     + ', left as its runs left them')
-    if changed:
-        parts.append(f'its runs changed {", ".join(changed[:3])}' + ', ...' * (len(changed) > 3)
-                     + ', which may not be as it was')
-    return 'whittle: a whittle killed earlier ran a command that writes into its folder; ' \
-        + '; '.join(parts)
-
-
 def listing(roots, skip):
     """The files ({path: (mtime ns, size)}) and folders at the top of each of `roots`, WATCHED files
     at most. Git's own folder, whittle's work folders and what `skip(path)` names (whittle's own
@@ -535,20 +959,16 @@ def listing(roots, skip):
 
 class Watch:
     """The folders a run may write into: the top of the start folder and of the input's folder,
-    where a build's output goes (`gcc -o prog`, `javac -d .`, a log, a cache folder). Their files
-    up to KEPT bytes are copied before whittle's first run (KEPT_FILES at most).
+    where a build's output goes (`gcc -o prog`, `javac -d .`, a log, a cache folder), listed before
+    whittle's first run. When that run changed something there, the command `writes` its folder
+    and whittle runs it one at a time (parallel runs would read each other's output).
 
-    Nothing is reset between runs: each run sees what the runs before it left, as the user's own
-    repeated runs do (a counter, a lock, a cache), so a command whose leftovers change its next run
-    reads as it is. When the first run of the original changes something there, the command
-    `writes`, and whittle runs it one at a time (parallel runs would read each other's output).
-
-    whittle removes nothing here and rewrites only what it can prove the runs did: the folders are
-    listed right before and right after each run (begin(), end()). A change seen while a run was
-    going is the runs'; one seen while none was, someone else's. At the end (finish) what the
-    command made stays and is named; a file that was there before and that the runs rewrote (or
-    removed) gets its bytes and time from before whittle back, only while it is as the run that last
-    wrote it left it; if it changed after that, it is left as it is and named."""
+    Nothing there is reset between runs, removed or written back: each run sees what the runs
+    before it left, as the user's own repeated runs do (a counter, a lock, a cache), so a command
+    whose leftovers change its next run reads as it is. whittle cannot tell the command's writes
+    from yours or another program's (a save during a run, another whittle's candidates), so at the
+    end (finish) it names, in one line, what is not as it was, and leaves it as it is. whittle's
+    own files (`skip`) and its own output, redirected into a file there, are left out."""
 
     def __init__(self, roots, skip):
         self.roots = []
@@ -576,175 +996,39 @@ class Watch:
             return any(os.path.samestat(info, stream) for stream in streams)
         self.skip = mine
         self.files, self.folders = listing(self.roots, mine)  # before whittle's first run
-        self.kept = {}  # path -> (bytes, mtime ns) to put back
-        for path, (mtime, size) in self.files.items():
-            if len(self.kept) < KEPT_FILES and size <= KEPT:
-                with contextlib.suppress(OSError), open(path, 'rb') as f:
-                    self.kept[path] = (f.read(), mtime)
-        self.lock = threading.Lock()
-        self.seen = (dict(self.files), set(self.folders))  # as the last listing saw them
-        self.active = 0  # runs going
-        self.wrote = {}  # a file there before -> its stamp as the run that last wrote it left it
-        self.made = set()  # files and folders that appeared while a run was going
-        self.others = set()  # changed while no run was going: someone else's, never put back
-        self.unproved = set()  # changed while a run was going, but not by each run since the first
-        self.last = set()  # the files there before that the last run to end rewrote
-        self.held = {path: data for path, (data, _) in self.kept.items()}  # as last listed
-        self.kinds = {}  # path -> how the runs rewrite it: ('append', bytes), ('whole', digest)
-        self.ended = 0  # runs ended
         self.writes = False  # whether the first run wrote here: one run at a time from then on
-        self.session = None  # while the command writes: a Session naming it, for a hard kill
+        self.lock = threading.Lock()
         self.done = False
 
-    def begin(self):
-        """Right before a run: what changed since the last listing was done by the runs going then,
-        or, with none going, by someone else."""
-        with self.lock:
-            self.look(by_runs=self.active > 0)
-            self.active += 1
-
-    def end(self):
-        """Right after a run: what changed since the last listing, the runs did."""
-        with self.lock:
-            self.active -= 1
-            self.look(by_runs=True, ending=True)
-
-    def look(self, by_runs, ending=False):
-        """A listing, and who changed what since the last. A file there before counts as the
-        runs' to put back while the runs rewrite it one after another from the first on (a log, a
-        build's output), or when it changes as a run changed it before (the same bytes added, or
-        the same bytes written whole): one the runs had stopped writing that changes in another
-        way is far more likely your edit, made while a run was going (runs go back to back): it
-        is left, and named."""
+    def changes(self):
+        """What is not as it was before whittle's first run: paths added, changed or gone."""
         files, folders = listing(self.roots, self.skip)
-        old_files, old_folders = self.seen
-        changed = [path for path, stamp in files.items() if old_files.get(path) != stamp]
-        changed += [path for path in old_files if path not in files and not self.skip(path)]
-        changed += [path for path in folders if path not in old_folders]
-        self.seen = (files, folders)
-        noted = len(self.made), len(self.wrote)
-        rewritten = set()
-        for path in changed:
-            kind = self.kind(path) if path in self.files else None
-            if not by_runs:
-                self.others.add(path)
-            elif path in self.files:
-                if self.ended == 0 or path in self.last \
-                        or (kind is not None and kind in self.kinds.get(path, ())):
-                    self.wrote[path] = files.get(path)
-                    rewritten.add(path)
-                    if kind is not None:
-                        self.kinds.setdefault(path, set()).add(kind)
-                else:
-                    self.unproved.add(path)
-            elif path not in self.folders and path not in self.others:
-                self.made.add(path)
-        if ending:
-            self.last = rewritten
-            self.ended += 1
-        if (len(self.made), len(self.wrote)) != noted:
-            self.note()
+        added = [path for path in list(files) + list(folders)
+                 if path not in self.files and path not in self.folders]
+        changed = [path for path, stamp in self.files.items()
+                   if files.get(path) != stamp and not self.skip(path)]
+        return added + changed
 
-    def kind(self, path):
-        """How a file there before changed since it was last listed: ('append', what was added),
-        ('whole', a digest of what it holds now), ('gone', ''); None for one not copied."""
-        if path not in self.held:
-            return None
-        try:
-            with open(path, 'rb') as f:
-                data = f.read(KEPT + 1)
-        except FileNotFoundError:
-            self.held[path] = b''
-            return ('gone', '')
-        except OSError:
-            return None
-        before, self.held[path] = self.held[path], data
-        if len(data) > KEPT:
-            self.held.pop(path)
-            return None
-        if data.startswith(before) and before:
-            return ('append', data[len(before):])
-        return ('whole', digest(data))
-
-    @contextlib.contextmanager
-    def run(self):
-        """Around one run: begin() before it, end() after it, however it ends."""
-        self.begin()
-        try:
-            yield
-        finally:
-            self.end()
-
-    def first_run(self):
-        """After the first run of the original: what it added or changed, as paths for a message."""
-        with self.lock:
-            wrote = sorted(shown(path) for path in self.made | set(self.wrote))
+    def first_run(self, caches=TOOL_CACHES):
+        """After the first run of the original: what it added or changed, as paths for a message,
+        but a tool's own cache folders (`caches`, see TOOL_CACHES): those alone leave the runs side
+        by side."""
+        wrote = sorted(shown(path) for path in self.changes()
+                       if os.path.basename(path) not in caches)
         self.writes = bool(wrote)
         return wrote
 
-    def note(self):
-        with contextlib.suppress(OSError):  # what a hard kill mid-run may leave: named next start
-            if self.session is None:
-                self.session = Session()
-            self.session.note({'outputs': sorted(self.made), 'changed': sorted(self.wrote)})
-
     def finish(self):
-        """At the end, however whittle ends (once): put back what the runs rewrote and no one
-        changed since, and what to tell the user, one line each."""
+        """At the end, however whittle ends (once): what to tell the user, one line."""
         with self.lock:
             if self.done:
                 return []
             self.done = True
-            files, _ = listing(self.roots, self.skip)
-            left, uncopied = [], []
-            for path in sorted(self.unproved | set(self.wrote)):
-                now, stamp = files.get(path), self.wrote.get(path, ())
-                if now == self.files.get(path):
-                    continue  # as it was before whittle
-                if path in self.others or path in self.unproved or now != stamp:
-                    left.append(path)  # changed after the run that last wrote it: not whittle's
-                elif path not in self.kept:
-                    uncopied.append(path)
-                elif not self.put_back(path, now):
-                    left.append(path)
-            made = [path for path in sorted(self.made) if os.path.lexists(path)]
-            if self.session is not None:
-                self.session.close()
-                self.session = None
-        lines = []
-        if made:
-            lines.append('whittle: your command made: '
-                         + ', '.join(shown(p) + os.sep * os.path.isdir(p) for p in made[:5])
-                         + f', ... ({len(made):,} in all)' * (len(made) > 5)
-                         + '; left as its runs left them')
-        if uncopied:
-            lines.append(f'whittle: the runs rewrote {said(uncopied)}, too big for whittle to '
-                         'have copied before its first run: each is as the last run left it')
-        if left:
-            lines.append(f'whittle: {said(left)} changed while whittle ran, not only as its runs '
-                         'change it, so whittle left it as it is (not put back as it was before '
-                         'whittle)')
-        return lines
-
-    def put_back(self, path, stamp):
-        """Give `path` its bytes and time from before whittle's first run, if it is still as
-        `stamp` says (looked at again right before writing). False when it could not be."""
-        data, mtime = self.kept[path]
-        try:
-            info = os.stat(path)
-            if (info.st_mtime_ns, info.st_size) != stamp:
-                return False
-        except FileNotFoundError:
-            if stamp is not None:
-                return False
-        except OSError:
-            return False
-        try:
-            write_file(path, data)
-            os.utime(path, ns=(mtime, mtime))
-        except OSError:
-            return False
-        return True
+            changed = self.changes()
+        if not changed:
+            return []
+        return [f'whittle: {said(changed)} changed while whittle ran (by its runs, by you or by '
+                'another program); whittle left each as it is']
 
 
 def said(paths):

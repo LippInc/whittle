@@ -60,6 +60,11 @@ def parse(argv):
                         f'(shrink: {FEWEST["shrink"]}x --runs or more, diff: {FEWEST["diff"]}x); the search stops '
                         'where the check still fits and reports the best so far (0: no limit)')
     parser.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
+    parser.add_argument('--in-place', action='store_true',
+                        help='shrink, or diff of two files: when the input fails otherwise copied '
+                        'alone and beside itself, write each candidate at FILE (BAD), the original '
+                        'kept as FILE.whittle-backup and put back at the end; without it whittle '
+                        'stops there')
     split = argv.index('--') if '--' in argv else len(argv)
     args = parser.parse_intermixed_args(argv[:split])
     wanted = {'check': '', 'shrink': 'FILE', 'diff': 'GOOD BAD'}[args.mode]
@@ -71,6 +76,8 @@ def parse(argv):
         parser.error(f'--runs must be at least 1 and at most {MAX_RUNS:,}, not {args.runs}')
     if args.env and args.mode != 'diff':
         parser.error('--env works with diff only: GOOD and BAD are then environment dumps')
+    if args.in_place and (args.mode == 'check' or args.env):
+        parser.error('--in-place is for shrink and for diff of two files')
     if args.max_runs > 0 and args.mode == 'check':
         parser.error('--max-runs is for shrink and diff; check runs the command --runs times')
     if not 1 <= args.jobs <= MAX_JOBS:

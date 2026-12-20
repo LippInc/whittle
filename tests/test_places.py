@@ -44,29 +44,36 @@ HELPERS = 'def parse(s):\n    return int(s)\n'
 PYTEST = [PY, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
 
 
-def private_temp(test):
-    """Give `test`, and every whittle it starts, a temp folder of its own. whittle keeps the sessions of
-    running whittles in the temp folder (places.SESSIONS), and any whittle's start puts back what a killed
-    one left there; with the machine's shared temp folder, a whittle started elsewhere at that moment
-    (another suite, a user's own run) recovered a test's killed session before the test's own next start
-    could, and the test failed (seen 2026-12-20 with four suites running at once)."""
-    temp = tempfile.mkdtemp(prefix='whittle-temp-')
-    test.addCleanup(remove, temp)
-    for patch in (mock.patch.dict(os.environ, {'TMP': temp, 'TEMP': temp, 'TMPDIR': temp}),
-                  mock.patch.object(places, 'SESSIONS', os.path.join(temp, 'whittle.sessions'))):
+def isolated(test):
+    """Give `test`, and every whittle it starts, a temp folder of its own (TEMP, TMP, TMPDIR).
+    whittle keeps the sessions of running whittles in the temp folder (places.SESSIONS), and any
+    whittle's start puts back what a killed one left there; with the machine's shared temp folder,
+    a whittle started elsewhere at that moment (another suite, a user's own run) recovered a test's
+    killed session before the test's own next start could. Sets `test.temp`, `test.env` (for the
+    whittles it starts) and `test.sessions`; in this process too (os.environ, places.SESSIONS)."""
+    test.temp = tempfile.mkdtemp(prefix='whittle-temp-')
+    test.addCleanup(remove, test.temp)
+    test.env = dict(os.environ, TEMP=test.temp, TMP=test.temp, TMPDIR=test.temp)
+    test.sessions = os.path.join(test.temp, 'whittle.sessions')
+    for patch in (mock.patch.dict(os.environ, {'TMP': test.temp, 'TEMP': test.temp,
+                                               'TMPDIR': test.temp}),
+                  mock.patch.object(places, 'SESSIONS', test.sessions)):
         patch.start()
         test.addCleanup(patch.stop)
+
+
+private_temp = isolated
 
 
 class PlacesTest(CliTest):
     def setUp(self):
         super().setUp()
-        private_temp(self)
+        isolated(self)
 
-    def run_here(self, *args, timeout=600):
+    def run_here(self, *args, timeout=600, env=None):
         """whittle run from the project folder, as a user would."""
         done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=self.dir,
-                              timeout=timeout)
+                              timeout=timeout, env=env or self.env)
         return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace') \
             .replace('\r\n', '\n')
 
@@ -171,13 +178,17 @@ class PlacesTest(CliTest):
         self.write('calc.py', 'exprs = ["(1)", "((3))", "7"]\n'
                               'total = sum(e.count("(") for e in exprs)\n'
                               'assert total < 3, "nesting budget exceeded"\n')
-        self.write('built_prog.py', 'print("an old build of the user\'s")\n')  # must stay as is
+        # an old build of the user's: the build rewrites it, as the user's own run does, and
+        # whittle leaves it as the last run left it and names it
+        self.write('built_prog.py', 'print("an old build of the user\'s")\n')
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'calc.py', '-j', '4', '--', PY, 'build.py', '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('the command writes into the folder it runs in (built_prog.py)', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
-        self.assertEqual(snapshot(self.dir, {'calc.whittled.py'}), before)  # the old build too
+        self.assertIn('built_prog.py changed while whittle ran', out)
+        self.assertEqual(snapshot(self.dir, {'calc.whittled.py', 'built_prog.py'}),
+                         {k: v for k, v in before.items() if k != 'built_prog.py'})
         exit_code, said = self.answer_runs(PY, 'build.py', 'calc.whittled.py')
         self.assertEqual(exit_code, 1, said)
         self.assertIn('nesting budget exceeded', said)
@@ -195,7 +206,7 @@ class PlacesTest(CliTest):
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'in.py', '--', PY, 'make.py', '{}')
         self.assertIn('one at a time', out)
-        self.assertIn('your command made: prog.py; left as its runs left them', out)
+        self.assertIn('prog.py changed while whittle ran', out)
         self.assertEqual(snapshot(self.dir, {'in.whittled.py', 'prog.py'}), before)
         exit_code, said = self.answer_runs(PY, 'make.py', 'in.whittled.py')
         if code == 0:  # verified: the user's next run fails as the target too
@@ -237,8 +248,9 @@ class PlacesTest(CliTest):
 
     def test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back(self):
         before = self.slow_project()
-        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--in-place', '--', PY, '{}'],
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.kill()  # TerminateProcess on Windows, SIGKILL elsewhere: no clean-up runs
@@ -248,14 +260,16 @@ class PlacesTest(CliTest):
                          'the backup is the original')
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')  # any next start
         self.assertEqual(code, 0, out)
-        self.assertIn('job.py holding a candidate: it is back as it was', out)
+        self.assertIn('job.py holding a candidate or what its command wrote there: it is back as '
+                      'it was', out)
         self.assertNotIn('whittle-killed', out)
         self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
 
     def test_a_hard_kill_leaves_copies_beside_the_input_that_the_next_start_removes(self):
         before = self.slow_project(own_name=False)
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '-j', '2', '--', PY, '{}'],
-                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'jw2.py')
         proc.kill()
@@ -270,8 +284,9 @@ class PlacesTest(CliTest):
         before = self.slow_project()
         how = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' \
             else {'start_new_session': True}
-        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **how)
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--in-place', '--', PY, '{}'],
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env, **how)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
@@ -285,16 +300,54 @@ class PlacesTest(CliTest):
         # whittle wrote it
         path = os.path.abspath(self.write('job.py', 'edited by hand after the kill\n'))
         self.write('job.py' + places.BACKUP, JOB)
-        said = places.restore(path, path + places.BACKUP, ['0' * 64])
+        said, done = places.restore(path, path + places.BACKUP, ['0' * 64])
+        self.assertTrue(done)
         self.assertIn('is back as it was; what it held since is kept in', said)
         self.assertEqual(read(path).decode(), JOB)
         self.assertEqual(read(path + '.whittle-killed'), b'edited by hand after the kill\n')
         self.assertFalse(os.path.exists(path + places.BACKUP))
         self.write('job.py', 'candidate')  # one whittle wrote: no copy kept
         self.write('job.py' + places.BACKUP, JOB)
-        said = places.restore(path, path + places.BACKUP, [places.digest(b'candidate')])
+        said, _ = places.restore(path, path + places.BACKUP, [places.digest(b'candidate')])
         self.assertNotIn('kept', said)
         self.assertEqual(read(path).decode(), JOB)
+
+    def test_a_killed_whittle_whose_input_holds_someone_elses_change_keeps_both(self):
+        # the session said FILE holds a change that was not the command's (parked): the next
+        # start leaves it and puts the original beside it, never over it
+        path = os.path.abspath(self.write('job.py', 'FORMATTED ONCE\n'))
+        self.write('job.py' + places.BACKUP, JOB)
+        said, done = places.restore(path, path + places.BACKUP, [], parked=True)
+        self.assertTrue(done, said)
+        self.assertEqual(read(path), b'FORMATTED ONCE\n')
+        self.assertEqual(read(path + '.whittle-original').decode(), JOB)
+        self.assertFalse(os.path.exists(path + places.BACKUP))
+        self.assertIn('job.py.whittle-original', said)
+
+    def test_a_backup_a_kill_cut_short_is_never_put_at_the_input(self):
+        path = os.path.abspath(self.write('job.py', 'CORRUPTED_BY_CMD\n'))
+        self.write('job.py' + places.BACKUP, JOB[:20])  # half of it
+        said, done = places.restore(path, path + places.BACKUP, [],
+                                    original=places.digest(JOB.encode()))
+        self.assertEqual(read(path), b'CORRUPTED_BY_CMD\n', said)
+        self.assertEqual(read(path + places.BACKUP).decode(), JOB[:20])
+        self.assertIn('does not hold all of the original', said)
+
+    def test_your_edit_after_the_last_run_of_a_command_that_rewrites_its_input_is_kept(self):
+        # put_back itself must see the edit: it lands after the last run, when no run checks
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        place = places.Original(path)
+        place.whole = original
+        self.write('in.txt', 'REWRITTEN BY THE COMMAND\n')  # what the first run did
+        self.assertTrue(place.first_ran(original, os.stat(path).st_mode))
+        self.assertEqual(read(path), original)  # given back for the next run
+        mine = b'MY EDIT, a longer line than the original\n'
+        self.write('in.txt', mine)
+        said = place.put_back()
+        self.assertEqual(read(path), mine, said)
+        self.assertEqual(read(path + places.BACKUP), original, said)
+        self.assertIn('in.txt.whittle-backup', said)
 
     def test_an_empty_file_left_by_a_kill_mid_write_is_not_kept(self):
         # write_file opens the input's place with 'wb' (emptied at once) and fills it at close: a kill in between
@@ -302,7 +355,8 @@ class PlacesTest(CliTest):
         path = os.path.abspath(self.write('job.py', ''))
         self.write('job.py' + places.BACKUP, JOB)
         noted = [places.digest(b'candidate 1'), places.digest(b'candidate 2')]
-        said = places.restore(path, path + places.BACKUP, noted)
+        said, done = places.restore(path, path + places.BACKUP, noted)
+        self.assertTrue(done, said)
         self.assertIn('is back as it was', said)
         self.assertNotIn('kept', said)
         self.assertEqual(read(path).decode(), JOB)
@@ -332,12 +386,285 @@ class PlacesTest(CliTest):
         self.write('bad.py', 'import helpers\nfor r in ["1", "x", "3"]:\n    helpers.parse(r)\n'
                              'print(1)\n')
         before = snapshot(self.dir)
-        code, out = self.run_here('diff', 'good.py', 'bad.py', '--', PY, '{}')
+        code, out = self.run_here('diff', 'good.py', 'bad.py', '--in-place', '--', PY, '{}')
         self.assertIn('target: exit 1: ValueError', out.split('\n')[0], out)
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle writes each candidate in its place', out)
         self.assertIn('1 of 2 changes cause it', out)
         self.assertEqual(snapshot(self.dir), before)
+
+
+# needs helpers.py beside it and its own name; copied alone it says so in a line of its own and
+# then fails as it does where it is (so "fails otherwise" must name that line)
+OWN = ('import os\nif not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)),'
+       ' "helpers.py")):\n    print("note: no helpers.py beside, using int")\n'
+       'assert os.path.basename(__file__) == "job.py", "renamed"\n\n\n'
+       'def parse(s):\n    return int(s)\n\n\n'
+       + ''.join(f'v{i} = parse("{i}")\n' for i in range(12)) + 'parse("x")\n')
+# a test that imports src/kvparse.py by its name, run by a plain python script (no `{}`: each
+# candidate goes on stdin, which nothing reads); not parser.py, since Python 3.9 has a built-in
+# module `parser` that an import of parser.py gets
+PARSER = ('def parse_pair(text):\n    key, value = text.split("=")\n'
+          '    return key.strip(), value.strip()\n\n\n'
+          'def parse_lines(text):\n    out = {}\n    for line in text.splitlines():\n'
+          '        if not line.strip() or line.startswith("#"):\n            continue\n'
+          '        key, value = parse_pair(line)\n        out[key] = value\n    return out\n\n\n'
+          'def total(values):\n    return sum(int(v) for v in values)\n')
+PARSER_TEST = ('import os, sys\n'
+               'sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))\n'
+               'from kvparse import parse_lines\n'
+               'assert parse_lines("home = http://x.org/?a=1\\n")["home"] == "http://x.org/?a=1"\n')
+# a stand-in for `go test`: runs only files named *_test.EXT (any other: "no test files", exit 0)
+GOTEST = ('import os, re, sys\npath = sys.argv[1]\nname = os.path.basename(path)\n'
+          'if not re.fullmatch(r".+_test\\.[A-Za-z]+", name):\n'
+          '    print("?   " + name + " [no test files]"); sys.exit(0)\n'
+          'if b"BUG" in open(path, "rb").read():\n    print("--- FAIL: TestStore"); sys.exit(1)\n'
+          'print("ok")\n')
+STORE = ''.join(f'// line {i}\n' for i in range(12)) + '// BUG\n' + '// end\n'
+# a build into out/ (as `javac -d out`), then a run of everything built there (as JUnit's
+# --scan-classpath): an empty source builds nothing, and what an earlier run built fails still
+BUILD = ('import os, sys\ndata = open(sys.argv[1], "rb").read()\n'
+         'os.makedirs("out", exist_ok=True)\n'
+         'if data.strip():\n    open(os.path.join("out", "Calc.class"), "wb").write(data)\n'
+         'for name in sorted(os.listdir("out")):\n'
+         '    if b"BUG" in open(os.path.join("out", name), "rb").read():\n'
+         '        print("CalcTest: AssertionFailedError"); sys.exit(1)\n')
+
+
+class InPlaceOptInTest(CliTest):
+    """Candidates go in the input's place only with --in-place; a command that never
+    sees the input is said, not shrunk to nothing."""
+    def setUp(self):
+        super().setUp()
+        isolated(self)
+
+    run_here = PlacesTest.run_here
+
+    def own_name_project(self):
+        self.write('job.py', OWN)
+        self.write('helpers.py', HELPERS)
+        return snapshot(self.dir)
+
+    def test_without_in_place_whittle_stops_before_writing_in_the_input_s_place(self):
+        before = self.own_name_project()
+        code, out = self.run_here('shrink', 'job.py', '--', PY, '{}')
+        self.assertEqual(code, 2, out)
+        self.assertIn('run again with --in-place', out)
+        self.assertIn('job.py.whittle-backup', out)
+        self.assertNotIn('target: ', out.split('copied alone')[-1])  # no search after
+        self.assertEqual(snapshot(self.dir), before)  # nothing made, nothing changed
+        # the copy's line names what it printed that the original never did
+        self.assertIn('ValueError', out.split('copied alone')[1])
+        self.assertIn('but it prints a line the original never did', out)
+        self.assertIn('note: no helpers.py beside, using int', out)
+
+    def test_with_in_place_candidates_go_in_the_input_s_place_and_it_comes_back(self):
+        before = self.own_name_project()
+        code, out = self.run_here('shrink', 'job.py', '--in-place', '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle writes each candidate in its place (--in-place)', out)
+        self.assertIn('verified: fails as the target', out)
+        self.assertEqual(snapshot(self.dir, leave_out={'job.whittled.py'}), before)
+        self.assertIn(b'parse("x")', read(os.path.join(self.dir, 'job.whittled.py')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'job.py' + places.BACKUP)))
+
+    def test_without_in_place_a_diff_of_two_files_stops_before_writing_in_bad_s_place(self):
+        self.write('helpers.py', HELPERS)
+        self.write('good.py', 'import helpers\nfor r in ["1", "2", "3"]:\n    helpers.parse(r)\n')
+        self.write('bad.py', 'import helpers\nfor r in ["1", "x", "3"]:\n    helpers.parse(r)\n')
+        before = snapshot(self.dir)
+        code, out = self.run_here('diff', 'good.py', 'bad.py', '--', PY, '{}')
+        self.assertEqual(code, 2, out)
+        self.assertIn('run again with --in-place', out)
+        self.assertIn('bad.py.whittle-backup', out)
+        self.assertEqual(snapshot(self.dir), before)
+
+    def parser_project(self):
+        self.write('src/kvparse.py', PARSER)
+        self.write('tests/test_kvparse.py', PARSER_TEST)
+        return snapshot(self.dir)
+
+    def test_a_command_with_no_braces_that_never_reads_a_candidate_is_said_not_shrunk(self):
+        before = self.parser_project()
+        code, out = self.run_here('shrink', 'src/kvparse.py', '--', PY, 'tests/test_kvparse.py',
+                                  env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertIn('target: exit 1: ValueError: too many values', out)  # the file's own bug
+        self.assertEqual(code, 1, out)
+        # the check of the empty answer on disk finds the program reads the file by its name
+        self.assertIn('NOT verified: no `{}` in the command', out)
+        self.assertIn('the command reads kvparse.py from disk instead of stdin', out)
+        self.assertNotIn('does not depend on the input', out)
+        self.assertEqual(snapshot(self.dir), before)  # no empty answer saved
+
+    def test_with_in_place_a_command_with_no_braces_shrinks_the_file_it_reads_by_name(self):
+        before = self.parser_project()
+        code, out = self.run_here('shrink', 'src/kvparse.py', '--in-place', '--', PY,
+                                  'tests/test_kvparse.py',
+                                  env=dict(self.env, PYTHONDONTWRITEBYTECODE='1'))
+        self.assertIn('target: exit 1: ValueError: too many values', out)  # the file's own bug
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('copied alone', out)  # straight to its place
+        self.assertIn('the command has no `{}` and the program finds kvparse.py by its name, so '
+                      'whittle writes each candidate in its place (--in-place)', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        answer = read(os.path.join(self.dir, 'src', 'kvparse.whittled.py'))
+        self.assertTrue(0 < len(answer) < len(PARSER), answer)
+        self.assertIn(b'split("=")', answer)
+        self.assertEqual(snapshot(self.dir, leave_out={'src/kvparse.whittled.py'}), before)
+
+    def test_a_command_with_braces_whose_empty_input_fails_the_same_way_is_told_so(self):
+        self.write('fail.py', 'raise ValueError("always")\n')
+        self.write('in.txt', 'one\ntwo\n')
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'fail.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('-> 0 bytes', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn('an empty input fails the same way, so this failure does not depend on the '
+                      'input', out)
+
+    # a build into out/ and a test scan of it (javac and JUnit): an empty answer must not be called
+    # verified only by what an earlier run built
+    def test_an_empty_answer_that_fails_only_beside_what_runs_left_is_not_verified(self):
+        self.write('build.py', BUILD)
+        self.write('Calc.java', 'class Calc {\n  int f() { return 1; } // BUG\n}\n')
+        code, out = self.run_here('shrink', 'Calc.java', '--', PY, 'build.py', '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('-> 0 bytes', out)
+        self.assertIn('NOT verified: an empty input fails the same way, but only beside what '
+                      f'earlier runs left in the folder (out{os.sep})', out)
+        self.assertNotIn('does not depend on the input', out)
+
+    # `go test` runs only *_test.go: the answer must not be saved under a name the tool never runs
+    def test_a_test_file_s_answer_gets_a_name_its_tool_runs(self):
+        self.write('gotest.py', GOTEST)
+        self.write('store_test.go', STORE)
+        code, out = self.run_here('shrink', 'store_test.go', '--', PY, 'gotest.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to store_whittled_test.go', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'BUG', read(os.path.join(self.dir, 'store_whittled_test.go')))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'store_test.whittled')))
+
+    def test_an_answer_its_tool_never_runs_under_its_name_is_not_called_flaky(self):
+        self.write('gotest.py', GOTEST)
+        self.write('store_test.go', STORE)
+        # every other name the answer could take is in the way (the user's own files)
+        for name in ('store_whittled_test.go', 'stowd_test.go'):
+            os.makedirs(os.path.join(self.dir, name))
+        self.write('store_test.whittled', 'mine\n')
+        self.write('store_test.whittled.d', 'mine too\n')
+        before = snapshot(self.dir)
+        code, out = self.run_here('shrink', 'store_test.go', '--', PY, 'gotest.py', '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('the tool may not run a file of the name it is saved under', out)
+        self.assertNotIn('so the failure is flaky', out)
+        self.assertEqual(snapshot(self.dir), before)
+
+
+# a stand-in for pytest: keeps its cache folder (and bytecode) beside the start folder as pytest does,
+# then fails on BUG
+CACHING = ('import os, sys\nfor folder in (".pytest_cache", "__pycache__"):\n'
+           '    os.makedirs(os.path.join(folder, "v"), exist_ok=True)\n'
+           '    open(os.path.join(folder, "v", "lastfailed"), "w").write("{}")\n'
+           'if b"BUG" in open(sys.argv[-1], "rb").read():\n    raise ValueError("bug")\n')
+# a stand-in for a test runner that needs the conftest.py beside the test file, fails with one
+# error, and cuts its summary line at 60 columns, as pytest cuts its "short test summary" to the
+# terminal's width: a longer file name cuts that line elsewhere, the error stays the same
+CUTS = ('import os, sys\np = sys.argv[1]\n'
+        'if not os.path.exists(os.path.join(os.path.dirname(os.path.abspath(p)), "conftest.py")):\n'
+        '    print("ERROR: fixture limit not found"); sys.exit(4)\n'
+        'if b"BUG" in open(p, "rb").read():\n'
+        '    print(("summary " + os.path.basename(p) + " one failed, two passed, in a while, '
+        'more text")[:60])\n'
+        '    raise ValueError("the total is over the limit")\n')
+# a stand-in for pytest that needs the conftest.py beside the test file, cannot import a module
+# name with a dot in it, and first says which rows it collected (pytest: "collected 10 items"), so
+# any shorter input prints a line the original never did, whatever its name
+COLLECTS = ('import os, sys\np = sys.argv[1]\n'
+            'here = os.path.dirname(os.path.abspath(p))\n'
+            'if not os.path.exists(os.path.join(here, "conftest.py")):\n'
+            '    print("ERROR: fixture limit not found"); sys.exit(4)\n'
+            'if "." in os.path.basename(p)[:-3]:\n'
+            '    print("ImportError: no module named", os.path.basename(p)[:-3]); sys.exit(2)\n'
+            'text = open(p, "rb").read()\n'
+            'print("collected rows", "".join(chr(97 + i) for i in range(text.count(b"# row"))))\n'
+            'if b"BUG" in text:\n    raise ValueError("the total is over the limit")\n')
+# the same that also cuts its summary line at 60 columns, as CUTS does
+COLLECTS_AND_CUTS = COLLECTS.replace(
+    '    raise', '    print(("summary " + os.path.basename(p) + " one failed, two passed, '
+    'in a while, more text")[:60])\n    raise')
+# a stand-in for jest: runs only files named *.test.js or *.spec.js (others: "No tests found")
+JEST = ('import re, sys\np = sys.argv[1]\n'
+        'if not re.search(r"\\.(test|spec)\\.js$", p):\n'
+        '    print("No tests found, exiting with code 1"); sys.exit(1)\n'
+        'if b"BUG" in open(p, "rb").read():\n    print("expect(received).toBe(expected)"); sys.exit(1)\n')
+
+
+class ToolNamesTest(CliTest):
+    """What test tools keep or look for: their cache folders, the width they cut lines to, the
+    names they run."""
+
+    def setUp(self):
+        super().setUp()
+        isolated(self)
+
+    run_here = PlacesTest.run_here
+
+    def test_a_tools_own_cache_folders_leave_the_runs_side_by_side(self):
+        self.write('runner.py', CACHING)
+        self.write('in.txt', ''.join(f'line {i}\n' for i in range(20)) + 'BUG\n')
+        code, out = self.run_here('shrink', 'in.txt', '-j', '4', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('one at a time', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_pytests_cache_still_counts_when_the_command_reads_it(self):
+        self.write('runner.py', CACHING)
+        self.write('in.txt', ''.join(f'line {i}\n' for i in range(6)) + 'BUG\n')
+        code, out = self.run_here('shrink', 'in.txt', '-j', '4', '--', PY, 'runner.py', '--lf',
+                                  '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('the command writes into the folder it runs in (.pytest_cache)', out)
+
+    def test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', CUTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(12)) + '# BUG\n')
+        code, out = self.run_here('shrink', 'test_orders.py', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to test_ordewd.py', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_an_answer_printing_a_new_line_under_any_name_gets_a_name_the_tool_imports(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', COLLECTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(6)) + '# BUG\n')
+        # --match: a search that compares whole errors only, as pytest's ended up doing when the
+        # answer's assert said other numbers than the original's
+        code, out = self.run_here('shrink', 'test_orders.py', '--match', 'over the limit', '--',
+                                  PY, 'runner.py', '{}')
+        self.assertIn('saved to test_orders_whittled.py', out)
+        self.assertNotIn('NOT verified', out)
+        self.assertEqual(code, 0, out)
+
+    def test_an_answer_checked_twice_under_new_names_leaves_none_of_them_behind(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', COLLECTS_AND_CUTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(6)) + '# BUG\n')
+        code, out = self.run_here('shrink', 'test_orders.py', '--', PY, 'runner.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to test_ordewd.py', out)
+        self.assertEqual(sorted(os.listdir(self.dir)),
+                         ['conftest.py', 'runner.py', 'test_orders.py', 'test_ordewd.py'], out)
+
+    def test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for(self):
+        self.write('jest.py', JEST)
+        self.write('calc.test.js', ''.join(f'// line {i}\n' for i in range(12)) + '// BUG\n')
+        code, out = self.run_here('shrink', 'calc.test.js', '--', PY, 'jest.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('saved to calc_whittled.test.js', out)
+        self.assertRegex(out, r'\nverified[^\n]*: fails as the target in 3/3 runs')
+        self.assertIn(b'BUG', read(os.path.join(self.dir, 'calc_whittled.test.js')))
 
 
 class KilledSiblingTest(unittest.TestCase):

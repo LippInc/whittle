@@ -261,7 +261,9 @@ MUTANTS = [
     ('check runs on top of max-runs', "        caps.append(args.max_runs - reserved)", '        caps.append(args.max_runs)', 'test_max_runs_counts_every_run_the_check_too'),  # re-pointed 2026-12-19 r5-opus
     ('a cap below the first runs taken', '    if 0 < args.max_runs < least:', '    if False:', 'test_max_runs_counts_every_run_the_check_too'),
     ('start /b child outlives its run', '    if job is not None:\n        JOBS.end(job)', '    if job is not None:\n        pass', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'nt'),
-    ('setsid child outlives its run', '        self.reaping = as_program and subreaper()', '        self.reaping = False', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'posix'),
+    ('a run killed before its job outlives whittle', '            JOBS.home()  # Windows', '            pass  # Windows', 'test_a_run_killed_with_whittle_before_it_has_a_job_ends_too', 'nt'),  # 2026-12-20 fix/homejob
+    ('the home job never holds whittle', 'if job and not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):', 'if job:', 'test_a_run_killed_with_whittle_before_it_has_a_job_ends_too', 'nt'),
+    ('setsid child outlives its run','        self.reaping = as_program and subreaper()', '        self.reaping = False', 'test_a_child_that_leaves_its_process_group_is_killed_too', 'posix'),
     ('SIGTERM not handled', "        for name in ('SIGTERM', 'SIGHUP', 'SIGBREAK', 'SIGINT'):", "        for name in ('SIGINT',):", 'test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c', 'posix'),
     ('a closed stdout crashes', '        if getattr(sys, stream) is None:', '        if False:', 'test_a_closed_stdout_is_no_traceback', 'posix'),
     ('a pipe taken for the answer file', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if self.path.is_dir() or self.path.exists() and not os.access(self.path, os.W_OK):', 'test_an_answer_path_that_is_a_pipe', 'posix'),

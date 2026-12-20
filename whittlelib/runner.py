@@ -128,6 +128,8 @@ class Runner:
         self.spawning = threading.Lock()  # a run starts, or reap() looks at whittle's children: one at a time
         self.alive = set()  # the runs started and not yet ended
         self.reaping = as_program and subreaper()  # Linux, as a program only (see reap)
+        if as_program and JOBS:
+            JOBS.home()  # Windows: a run ends with whittle even if both are killed before it has a job of its own
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
         self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)

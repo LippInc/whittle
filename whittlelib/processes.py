@@ -33,9 +33,9 @@ def windows_jobs():
                        ('TerminateJobObject', [wintypes.HANDLE, wintypes.UINT]),
                        ('QueryInformationJobObject', [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
                                                       ctypes.c_void_p]),
-                       ('CloseHandle', [wintypes.HANDLE])):
+                       ('CloseHandle', [wintypes.HANDLE]), ('GetCurrentProcess', [])):
         getattr(k32, name).argtypes = args
-    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.restype = k32.GetCurrentProcess.restype = wintypes.HANDLE
     ntdll.NtResumeProcess.argtypes, ntdll.NtResumeProcess.restype = [wintypes.HANDLE], ctypes.c_long
     create_suspended, kill_on_job_close = 0x4, 0x2000  # the Windows API's flags and information classes by number
     extended_limits, basic_accounting, exit_code = 9, 1, 1
@@ -50,18 +50,41 @@ def windows_jobs():
         _fields_ = [('times', ctypes.c_int64 * 4), ('faults', wintypes.DWORD), ('TotalProcesses', wintypes.DWORD),
                     ('ActiveProcesses', wintypes.DWORD), ('terminated', wintypes.DWORD)]
 
+    def closing_job():
+        """A new job that ends all of its processes when its last handle closes; None if Windows refused it."""
+        job = k32.CreateJobObjectW(None, None)
+        limits = Limits(LimitFlags=kill_on_job_close)
+        if job and k32.SetInformationJobObject(job, extended_limits, ctypes.byref(limits), ctypes.sizeof(limits)):
+            return job
+        if job:
+            k32.CloseHandle(job)
+        return None
+
     class Jobs:
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | create_suspended
+        home_job = None
+
+        @staticmethod
+        def home():
+            """Put whittle itself into a job closed with it, before its first run (whittle run as a program only: a
+            process that imports whittle may mean its children to outlive it). A run gets its own job only a moment
+            after it starts suspended (see adopt), and a whittle killed in that moment left the run suspended for good,
+            holding its work folder: 10 stayed from one night of kill tests. What whittle starts is in this job from
+            its first instant (a child is in its parent's job), so it ends with whittle. Once; None if refused."""
+            if Jobs.home_job is None:
+                job = closing_job()
+                if job and not k32.AssignProcessToJobObject(job, k32.GetCurrentProcess()):
+                    k32.CloseHandle(job)
+                    job = None
+                Jobs.home_job = job or False  # never closed: whittle's end closes it
+            return Jobs.home_job or None
 
         @staticmethod
         def adopt(proc):
             """Put a run started suspended into a new job, then let it run; the job, or None if Windows refused it.
             Popen keeps the process's handle only in `_handle`, and no public call gives it."""
-            job = k32.CreateJobObjectW(None, None)
-            limits = Limits(LimitFlags=kill_on_job_close)
-            limited = job and k32.SetInformationJobObject(job, extended_limits, ctypes.byref(limits),
-                                                          ctypes.sizeof(limits))
-            if job and not (limited and k32.AssignProcessToJobObject(job, int(proc._handle))):
+            job = closing_job()
+            if job and not k32.AssignProcessToJobObject(job, int(proc._handle)):
                 k32.CloseHandle(job)
                 job = None
             if ntdll.NtResumeProcess(int(proc._handle)):

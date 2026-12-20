@@ -29,6 +29,7 @@ KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (al
 MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
 ERROR_WORD = re.compile(ERRORISH.pattern.encode(), re.I)  # output.ERRORISH in bytes: the middle is searched undecoded
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
+CONTROL = re.compile('[\x00-\x08\x0b-\x1f\x7f-\x9f]')  # every control character but the tab and the line feed
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
 # a check run that went past the timeout whittle set itself runs once more with this many times as long: under load
 # (a suite on a busy WSL) a 0.05 s script took over its 1.2 s, and an answer that fails every time read as flaky
@@ -110,6 +111,13 @@ def decoded(data, cut_before=False, cut_after=False):
         return data.decode(locale.getpreferredencoding(False), 'backslashreplace')  # `caf\xe8` were one failure
 
 
+def printable(text):
+    """`text` as the terminal may be shown it: a line end (CRLF as LF, for print writes LF as CRLF on Windows) and a tab
+    stay; any other control character, which a terminal would act on (a title, a cursor move, a backspace over
+    what was printed), is written as its code, `\\x1b`. The answer's file keeps its bytes exactly."""
+    return CONTROL.sub(lambda found: f'\\x{ord(found.group()):02x}', text.replace('\r\n', '\n'))
+
+
 class Runner:
     """Runs the user's command and reduces each run to a fingerprint.
 
@@ -147,6 +155,8 @@ class Runner:
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
         self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)
+        self.slipped = 0  # candidates of this search that failed another way than the target (see count_slip)
+        self.slipping = threading.Lock()  # runs are judged on worker threads
         self.watches = []  # places.Watch: the user's folders, looked at around each run
         self.timed = None  # (the slowest of trust()'s runs, the timeout it set), when it set one (no --timeout)
         self.yardstick = None  # (attempt, original): how the search runs the original (see again)
@@ -160,11 +170,6 @@ class Runner:
         """How many runs have started: what --max-runs caps."""
         return len(self.processes)
 
-    @property
-    def runs(self):
-        """`processes` under their older name, still read by shrink.py and diff.py."""
-        return self.processes
-
     def set_input(self, scope, source=None):
         """What the fingerprints know of the input: `scope` (InputScope), the files whose stack frame line numbers
         stay masked; `source` (Source), its text, for the strict fingerprint (None: none is made, as in check)."""
@@ -174,6 +179,26 @@ class Runner:
         """Let a search make at most `more` runs from here (None: no such limit; --max-runs still holds). A search
         with every line in its check takes this on top of --max-runs (see search_cap)."""
         self.limit = None if more is None else self.run_count + more
+
+    def start_search(self):
+        """A search begins: it counts the candidates that failed another way from none."""
+        self.slipped = 0
+
+    def count_slip(self, outcome, alike):
+        """The search's verdict on a candidate (`alike`: it ended as the target did): a candidate that failed, but not as
+        the target did, is counted: it was a different failure, and the search did not take it. One that passed (or,
+        with --match, did not match) is not. Returns `alike`."""
+        if not alike and outcome not in ('pass', 'no match'):
+            with self.slipping:
+                self.slipped += 1
+        return alike
+
+    def slip_line(self):
+        """What the answer's report says of the candidates that failed another way: a line, or '' when none did."""
+        if not self.slipped:
+            return ''
+        many = self.slipped != 1
+        return f'{self.slipped:,} candidate{"s" * many} failed another way and {"were" if many else "was"} not taken'
 
     def run(self, arg=None, cwd=None, env=None, alias=None):
         """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the

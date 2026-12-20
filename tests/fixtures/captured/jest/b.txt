@@ -1,0 +1,22 @@
+FAIL cap/b/input.test.js
+  ● parses combined hours and minutes
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 150
+    Received: 0
+
+    [0m [90m  6 |[39m
+     [90m  7 |[39m test([32m"parses combined hours and minutes"[39m[33m,[39m () [33m=>[39m {
+    [31m[1m>[22m[39m[90m  8 |[39m   expect(parseDuration([32m"2"[39m))[33m.[39mtoBe([35m150[39m)[33m;[39m
+     [90m    |[39m                              [31m[1m^[22m[39m
+     [90m  9 |[39m })[33m;[39m
+     [90m 10 |[39m[0m
+
+      at Object.toBe (cap/b/input.test.js:8:30)
+
+Test Suites: 1 failed, 1 total
+Tests:       1 failed, 1 passed, 2 total
+Snapshots:   0 total
+Time:        1.695 s
+Ran all test suites matching cap/b/input.test.js.

@@ -12,8 +12,8 @@ from .masking import Source
 from .scope import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
-                     test_end, told, tool_caches)
+from .places import (Original, Siblings, Watch, first_run_said, in_the_way, names_work_folder, running_on,
+                     same_length, shown, test_end, told, tool_caches)
 from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
@@ -149,6 +149,8 @@ def shrink(args, runner):
     placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
     if os.path.lexists(place.backup):
         raise FileProblem(in_the_way(path, place.backup))
+    if running_on(path):
+        raise FileProblem(first_run_said(path))
     watch = watched(runner, path, place, saved, siblings)
 
     def glue(units):

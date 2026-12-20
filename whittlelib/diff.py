@@ -10,7 +10,8 @@ from .masking import Source
 from .scope import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
-from .places import Original, Watch, in_the_way, names_work_folder, shown, told, tool_caches
+from .places import (Original, Watch, first_run_said, in_the_way, names_work_folder, running_on, shown, told,
+                     tool_caches)
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, hit_internal_cap, reduce, search_cap
@@ -368,6 +369,8 @@ class InPlace:
         for original in (self.place, self.good):
             if os.path.lexists(original.backup):
                 raise FileProblem(in_the_way(original.path, original.backup))
+            if running_on(original.path):
+                raise FileProblem(first_run_said(original.path))
             with open(original.path, 'rb') as f:
                 original.whole = f.read()
             info = os.stat(original.path)

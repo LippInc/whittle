@@ -14,7 +14,7 @@ from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, Source, Whole, has_m
 from .scope import COLOUR
 from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, is_log_noise
 from .errors import (BANNER_DIAG, CMAKE_ERR, ESBUILD_ERR, LINT_DIAG, SUMMARY, TOOL_ERROR, WEBPACK_ERR,
-                     chain_of, single_failure)
+                     chain_of, ending_panic, single_failure)
 from .suites import test_failures
 
 
@@ -405,9 +405,15 @@ def ends_run(lines, parsed, traced, names=None, text=None, kept=None):
     answer must keep, and the right smallest answer, which drops the row that triggered it, is not set aside for a
     bigger one that keeps it. All of `lines` when the failure was not read from a traceback or a stack (`traced`
     False: valgrind's first error, a compiler's, a bare error line: the first line that looks like one stays), or
-    when the statement is nowhere among them (a report its reader rebuilt: a sanitizer's)."""
+    when the statement is nowhere among them (a report its reader rebuilt: a sanitizer's). Where more than one Rust
+    thread panicked, from the panic that ended the run on (errors.ending_panic(): main's, else the last). A failure
+    read as a line (`Exception in thread "main" X: msg` with no stack of its own) is located as an exception is."""
+    panicked = text is not None and kept is not None and ending_panic(text.replace('\r\n', '\n'))
+    if panicked:
+        at = text.replace('\r\n', '\n').count('\n', 0, panicked[0])  # the panic's line among the output's
+        return lines[bisect.bisect_left(kept, at):]
     said, causes, _, _, form = parsed
-    if not traced or form != 'exception' or not said or not isinstance(said[0], (str, list)):
+    if not traced or form not in ('exception', 'line') or not said or not isinstance(said[0], (str, list)):
         return lines
 
     def head(statement):  # a statement's first line, or its first block's

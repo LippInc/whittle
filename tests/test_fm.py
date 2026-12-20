@@ -388,6 +388,119 @@ class SeparatorAndFrameLinesTest(unittest.TestCase):
         self.assertEqual(signature('rows loaded\n--- End of inner exception stack trace ---\n', SCOPE), 'rows loaded')
 
 
+# --- round 2 (native builder): the failure that ends the run printed no stack of its own. Real captures (node 24,
+# OpenJDK 21, rustc 1.94) of the programs below, paths cut to C:\repro.
+NODE_THROWN = (  # console.error(err) of the handled row, then `throw `no rate for ${code}`` (a string, no Error)
+    'TypeError: not a number: x\n'
+    '    at parseAmount (C:\\repro\\str.js:8:34)\n'
+    '    at Object.<anonymous> (C:\\repro\\str.js:15:31)\n'
+    '    at Module._compile (node:internal/modules/cjs/loader:1812:14)\n'
+    '    at node:internal/main/run_main_module:33:47\n'
+    '\n'
+    'C:\\repro\\str.js:4\n'
+    '  if (!(code in RATES)) throw `no rate for ${code}`;\n'
+    '                        ^\n'
+    'no rate for XXX\n'
+    '(Use `node --trace-uncaught ...` to show where the exception was thrown)\n'
+    '\n'
+    'Node.js v24.14.0\n')
+NODE_THROWN_ALONE = NODE_THROWN[NODE_THROWN.index('C:\\repro\\str.js:4'):]
+NODE_OBJECT = (NODE_THROWN.replace('throw `no rate for ${code}`;', 'throw { code: "E_RATE", currency: code };')
+               .replace('no rate for XXX\n(Use `node --trace-uncaught ...` to show where the exception was thrown)\n',
+                        "{ code: 'E_RATE', currency: 'XXX' }\n"))
+NODE_OBJECT_ALONE = NODE_OBJECT[NODE_OBJECT.index('C:\\repro\\str.js:4'):]
+JAVA_STACKLESS = (  # JUL SEVERE with the handled throwable, then main's exception that fills in no stack
+    'Dec 20, 2026 6:14:54 PM Prog main\n'
+    'SEVERE: row is malformed, skipped\n'
+    'java.lang.NumberFormatException: For input string: "x"\n'
+    '\tat java.base/java.lang.NumberFormatException.forInputString(NumberFormatException.java:67)\n'
+    '\tat java.base/java.lang.Integer.parseInt(Integer.java:662)\n'
+    '\tat java.base/java.lang.Integer.parseInt(Integer.java:778)\n'
+    '\tat Prog.main(Prog.java:30)\n'
+    '\n'
+    'Exception in thread "main" Prog$RateMissing: no rate for XXX\n')
+JAVA_STACKLESS_ALONE = 'Exception in thread "main" Prog$RateMissing: no rate for XXX\n'
+JAVA_STACKLESS_PRINT = JAVA_STACKLESS.replace('Dec 20, 2026 6:14:54 PM Prog main\nSEVERE: ', '')  # printStackTrace()
+RUST_THREADS = (  # a worker thread panics on the bad row (main joins it and goes on), then main panics
+    "\nthread 'worker-1' (4644) panicked at main.rs:12:40:\n"
+    'worker could not parse: ParseIntError { kind: InvalidDigit }\n'
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+    "\nthread 'main' (25476) panicked at main.rs:19:61:\n"
+    'no rate for XXX\n')
+RUST_MAIN_ALONE = ("\nthread 'main' (16392) panicked at main.rs:19:61:\nno rate for XXX\n"
+                   'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n')
+ENDS = {  # (with the decoy, the run without it): the shapes whose ending failure has no stack of its own
+    'node throw of a string': (NODE_THROWN, NODE_THROWN_ALONE),
+    'node throw of an object': (NODE_OBJECT, NODE_OBJECT_ALONE),
+    'java stackless main after JUL SEVERE': (JAVA_STACKLESS, JAVA_STACKLESS_ALONE),
+    'java stackless main after printStackTrace': (JAVA_STACKLESS_PRINT, JAVA_STACKLESS_ALONE),
+    'rust worker panic, then main': (RUST_THREADS, RUST_MAIN_ALONE),
+}
+
+
+class EndingFailureWithNoStackOfItsOwnTest(unittest.TestCase):
+    """Rule 1 where the failure that ends the run printed no stack of its own (a value thrown that is no Error, a
+    Java exception that fills in no stack, a Rust panic, whose place is on its own line): on the base the earlier,
+    handled trace (or the other thread's panic) was the target, message and frame, or its message was."""
+
+    def test_the_ending_failure_is_the_target_not_the_handled_trace(self):
+        # on the base: `TypeError: not a number: x in parseAmount (str.js:8)` for node (the decoy-free run read
+        # `(Use <str> to show where the exception was thrown)`), `NumberFormatException: For input string: "x" in
+        # ...forInputString (...)` for Java, `ParseIntError in main.rs:19` for Rust (the worker's message, main's place)
+        heads = {'node throw of a string': 'no rate for XXX in str.js:4',
+                 'node throw of an object': "{ code: 'E_RATE', currency: 'XXX' } in str.js:4",
+                 'java stackless main after JUL SEVERE': 'Exception in thread "main" Prog$RateMissing: no rate for XXX',
+                 'java stackless main after printStackTrace': 'Exception in thread "main" Prog$RateMissing: no rate for XXX',
+                 'rust worker panic, then main': "thread 'main' (N) panicked at main.rs:N:N: no rate for XXX at main.rs:19"}
+        for name, (text, alone) in ENDS.items():
+            with self.subTest(shape=name):
+                self.assertEqual(signature(text, SCOPE), heads[name])
+                self.assertEqual(signature(text, SCOPE), signature(alone, SCOPE))
+                self.assertEqual(signature(text), signature(alone))
+                for handled in ('not a number', 'parseAmount', 'NumberFormatException', 'parseInt', 'Prog.main',
+                                'ParseIntError', 'worker'):
+                    self.assertNotIn(handled, signature(text, SCOPE))
+
+    def test_an_answer_that_drops_the_decoy_is_accepted_by_every_line(self):
+        # on the base: "does not print the original's first error: original: <the handled trace's line>"
+        for name, (text, alone) in ENDS.items():
+            with self.subTest(shape=name):
+                self.assertEqual(Lines([text], Source(SOURCE), SCOPE).new([alone]), '')
+                self.assertEqual(Lines([text], Source(SOURCE), SCOPE).new([text]), '')
+
+    def test_another_ending_failure_still_reads_as_another(self):
+        cut = {'node': 'C:\\repro\\str.js:4', 'java': 'Exception in thread "main"', 'rust': "\nthread 'main'"}
+        others = {'node throw of a string': ('no rate for XXX', 'negative amount -7'),
+                  'node throw of an object': ("{ code: 'E_RATE', currency: 'XXX' }", '{ status: 404 }'),
+                  'java stackless main after JUL SEVERE': ('Prog$RateMissing: no rate', 'Prog$Negative: negative'),
+                  'java stackless main after printStackTrace': ('no rate for XXX', 'negative amount -7'),
+                  'rust worker panic, then main': ('no rate for XXX', 'negative amount -7')}
+        for name, (text, alone) in ENDS.items():
+            old, new = others[name]
+            with self.subTest(shape=name):
+                self.assertNotEqual(signature(text, SCOPE), signature(text.replace(old, new), SCOPE))
+                self.assertNotEqual(Lines([text], Source(SOURCE), SCOPE).new([alone.replace(old, new)]), '')
+                # the ending failure gone, the handled trace alone left: not the failure
+                gone = text[:text.index(cut[name.split()[0]])]
+                self.assertNotEqual(strict(gone, SOURCE, SCOPE), strict(text, SOURCE, SCOPE))
+                if name != 'node throw of an object':  # a value printed as an object holds no line that looks like an error
+                    self.assertNotEqual(Lines([text], Source(SOURCE), SCOPE).new([gone]), '')
+        # the place is the thrown line's: thrown from another line, another failure
+        self.assertNotEqual(signature(NODE_THROWN, SCOPE), signature(NODE_THROWN.replace('str.js:4\n', 'str.js:40\n'), SCOPE))
+        # Rust: another worker's panic over the same main panic is no line the original printed
+        self.assertNotEqual(Lines([RUST_THREADS], Source(SOURCE), SCOPE).new(
+            [RUST_THREADS.replace('kind: InvalidDigit', 'kind: Empty')]), '')
+
+    def test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked(self):
+        after = RUST_MAIN_ALONE + RUST_THREADS[:RUST_THREADS.index("\nthread 'main'")]  # the worker's printed after
+        self.assertEqual(signature(after, SCOPE), signature(RUST_MAIN_ALONE, SCOPE))
+        # main's second panic (while it unwound) is not the failure either; one thread alone reads as before
+        twice = RUST_MAIN_ALONE + "thread 'main' panicked at library/core/src/panicking.rs:221:5:\npanic in a destructor during cleanup\n"
+        self.assertEqual(signature(twice, SCOPE), signature(RUST_MAIN_ALONE, SCOPE))
+        no_main = RUST_THREADS.replace("thread 'main' (25476)", "thread 'tests::total' (25476)")
+        self.assertIn('no rate for XXX', signature(no_main, SCOPE))  # no main thread: the last panic
+
+
 # --- the programs the end-to-end runs use (the fixtures above are their real captures)
 PY_PROG = '''import sys, logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s:%(name)s:%(message)s')

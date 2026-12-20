@@ -16,6 +16,7 @@ from .traces import (
     FAILED_TEST,
     FRAME_LINE,
     GUTTER,
+    MAIN_THREAD,
     MARKER,
     NAMED,
     NOTE_LINE,
@@ -333,6 +334,35 @@ def frames_under(lines, statement, inputs):
     return extract_frames(rest, inputs) if at_frames_with_loc(rest) else []
 
 
+# node's trailer under an uncaught value that is no Error (`throw 'no rate'`, `throw {code: 1}`): no stack was printed
+NODE_THROWN = re.compile(r'^\(Use `node --trace-uncaught\b[^\n]*\)\s*$')
+NODE_HEADER = re.compile(r'^((?:[A-Za-z]:)?[^\s:][^:\n]*?\.[cm]?[jt]sx?):(\d+)\s*$')  # `C:\app\prog.js:4` above the line
+NODE_VERSION = re.compile(r'^Node\.js v\d')
+
+
+def node_thrown(lines, inputs):
+    """Node's uncaught value that is no Error, which ended the run: the place line (`prog.js:4`), the source line and
+    its caret, the value as printed right under the caret (`no rate for XXX`, `{ code: 'E_RATE' }`), then node's
+    `(Use `node --trace-uncaught ...` ...)` for a primitive and `Node.js v24`, last in the output. Its message is the
+    value and its place the place line: never a stack printed before it, an error the program caught and printed with
+    `console.error(err)` (class FM: read as the failure, the row that triggered it had to stay). None when the output
+    does not end so (an Error thrown prints a blank line and its stack under the caret: stacked_chain() reads it)."""
+    end = len(lines)
+    while end and (not lines[end - 1].strip() or NODE_VERSION.match(lines[end - 1]) or NODE_THROWN.match(lines[end - 1])):
+        end -= 1
+    if not any(NODE_VERSION.match(line) or NODE_THROWN.match(line) for line in lines[end:]):
+        return None
+    start = end
+    while start and lines[start - 1].strip() and not CARET_LINE.match(lines[start - 1]):
+        start -= 1
+    said = [line.rstrip() for line in lines[start:end]][:6]
+    head = start >= 3 and CARET_LINE.match(lines[start - 1]) and NODE_HEADER.match(lines[start - 3])
+    if not said or not head or any(FRAME_LINE.match(line) for line in lines[start:end]):
+        return None
+    place = [f'{base_of(head[1])}:{head[2]}'] if inputs is not None and not inputs.is_input(head[1]) else []
+    return Failure(said, [], place, [], 'exception')
+
+
 def strip_launcher_blocks(lines):
     """Return `lines` with any launcher-only exception blocks (Python tracebacks, stacked JS/Java/Ruby/C# stacks, or
     unframed lines whose exception matches `is_launcher_error`) removed, so the child's own failure can be read."""
@@ -422,6 +452,18 @@ def strip_launcher_blocks(lines):
         if not drop[k] and is_launcher_error([line]):
             drop[k] = True
     return [line for k, line in enumerate(lines) if not drop[k]]
+
+
+def ending_panic(text):
+    """(start, end) in `text` of the Rust panic that ended the run when more than one thread panicked: the main
+    thread's first (a later one of main's is a panic while it unwound), else the last; up to the next panic. Another
+    thread's panic, printed before or after it, is none of the failure (class FM: read with it, the message was the
+    worker's and the place main's, and the row that made the worker panic had to stay). None for one panic or none."""
+    panics = list(RUST_PANIC_LOC.finditer(text))
+    if len(panics) < 2:
+        return None
+    n = next((n for n, found in enumerate(panics) if found[0].startswith("thread 'main'")), len(panics) - 1)
+    return panics[n].start(), (panics[n + 1].start() if n + 1 < len(panics) else len(text))
 
 
 def rust_panic(lines, place):
@@ -534,6 +576,9 @@ def single_failure(text, inputs=None, _peeled=False):
     go = go_panic(text, inputs)
     if go:
         return go
+    ending = ending_panic(text)
+    if ending:
+        text = text[ending[0]:ending[1]]
     panic = RUST_PANIC_LOC.search(text)
     trace = panic and RUST_BACKTRACE.search(text, panic.end())
     # read the panic alone: its backtrace's `at x.rs:30` lines read as frames under errors `8: f`
@@ -543,13 +588,20 @@ def single_failure(text, inputs=None, _peeled=False):
     grind = memcheck(lines, inputs) or sanitizer_report(lines, inputs)
     if grind:
         return grind
-    headed = stack_header_failure(lines, inputs)
+    headed = stack_header_failure(lines, inputs) or node_thrown(lines, inputs)
     if headed:
         return headed
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
     chained = python_chain(lines)  # Python prints the frames above the error
     chain = chained or stacked_chain(lines)
+    if not chained and chain and isinstance(chain[0][0], str):
+        # Java's main thread died with no stack of its own (an exception that fills in none, a JIT's preallocated
+        # one) after a stack the program printed: that line ended the run, read from it on (class FM)
+        main = [i for i, line in enumerate(lines) if MAIN_THREAD.match(line)]
+        own = [i for i, line in enumerate(lines) if line.strip() == chain[0][0].strip()]
+        if main and own and main[-1] > own[-1]:
+            return single_failure('\n'.join(lines[main[-1]:]), inputs, _peeled)
     if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
         messages = list(SAID.finditer(text))
         # those at a line's start: pytest's E line, not its summary's `FAILED x.py::t - Name: message`

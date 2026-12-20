@@ -496,6 +496,13 @@ MUTANTS = [
     ('a .NET separator is a statement', '            statement = [l for l in statement[first:] if not STACK_END.match(l)]', '            statement = statement[first:]', 'test_dotnets_separator_is_part_of_the_stack_not_the_message'),
     ('a frame or a separator is the error line', '    written = [i for i, line in enumerate(lines) if line.strip() and not where[i]]', '    written = [i for i, line in enumerate(lines) if line.strip()]', 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
     ('a frame under the error line taken into it', "    while end < len(lines) and lines[end].strip() and not where[end] \\", "    while end < len(lines) and lines[end].strip() \\", 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
+    # Class FM round 2 (native builder; tests/test_fm.py EndingFailureWithNoStackOfItsOwnTest): the failure that ends
+    # the run printed no stack of its own
+    ('a value node threw read from the stack above it', 'stack_header_failure(lines, inputs) or node_thrown(lines, inputs)', 'stack_header_failure(lines, inputs)', 'test_the_ending_failure_is_the_target_not_the_handled_trace'),
+    ("a stackless main thread crash read from the stack above it", '        if main and own and main[-1] > own[-1]:', '        if False:', 'test_the_ending_failure_is_the_target_not_the_handled_trace'),
+    ("another thread's panic read with main's", '    if ending:\n        text = text[ending[0]:ending[1]]', '    if False:\n        text = text[ending[0]:ending[1]]', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
+    ("the first error read from before the panic that ended the run", '    if panicked:\n', '    if False:\n', 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
+    ("a failure read as a line has no place to start the first error", "form not in ('exception', 'line')", "form != 'exception'", 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

@@ -5,12 +5,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import threading
 
 from .text import cut, plural
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
 from .refusals import Refused
+from .places import shown
 from .runner import PATIENCE, Late
 from .search import hit_internal_cap, search_cap
 
@@ -353,6 +355,16 @@ def uses_stdin(runner):
         return True
     return (getattr(args, 'mode', None) == 'diff' and not getattr(args, 'env', False)
             and len(getattr(args, 'inputs', ())) >= 2 and os.path.isfile(args.inputs[1]))
+
+
+def refuse_in_place(how, place):
+    """Stop (exit 2) before a candidate is written at FILE, which only --in-place allows: `how` the input fails
+    otherwise where else it could run, and how to let whittle write there. shrink and diff say it in these words."""
+    print(f'whittle: {how}, so its candidates would have to be written at '
+          f'{shown(place.path)} itself, which whittle has not touched; run again with '
+          f'--in-place to let it (the original kept as {shown(place.backup)} and put '
+          'back at the end)', file=sys.stderr)
+    raise SystemExit(2)
 
 
 def quote_arg(word):

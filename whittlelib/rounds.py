@@ -7,6 +7,10 @@ from .text import indent
 
 
 CLOSER = re.compile(rb'[)\]}][)\]},;]*')  # a line of closers alone (`}`, `},`, `});`): it ends a block
+CLOSE_OF = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}  # each opening bracket's closing one
+CLOSE_BRACKETS = set(CLOSE_OF.values())
+BACKSLASH, NEWLINE, COMMA, QUOTES = ord('\\'), ord('\n'), ord(','), (ord('"'), ord("'"))
+STRUCTURE = set(CLOSE_OF) | CLOSE_BRACKETS | {COMMA}  # what outside_quotes() reports
 
 
 def each(units):
@@ -54,25 +58,32 @@ def nested(units, line=lambda unit: unit):
     return [lambda kept, level=level: blocks(kept, level, line) for level in levels]
 
 
-def bracket_spans(data):
-    """Balanced `{...}`, `[...]`, `(...)` spans in `data` (bytes), grouped by nesting depth, skipping brackets inside
-    quoted strings (`"..."`, `'...'` with `\\` escapes; reset on newline). Returns `{depth: [(start, end), ...]}`."""
-    pairs = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}
-    closers, stack, spans = set(pairs.values()), [], collections.defaultdict(list)
+def outside_quotes(data):
+    """The brackets and commas of `data` (bytes) that stand outside quoted strings, as (index, byte), in order. A
+    quote is `"..."` or `'...'` with `\\` escapes, and ends at a newline too."""
     quote, escape = 0, False
     for i, b in enumerate(data):
         if quote:
             if escape:
                 escape = False
-            elif b == 92:
+            elif b == BACKSLASH:
                 escape = True
-            elif b == quote or b == 10:
+            elif b == quote or b == NEWLINE:
                 quote = 0
-        elif b in (34, 39):
+        elif b in QUOTES:
             quote = b
-        elif b in pairs:
-            stack.append((i, pairs[b]))
-        elif b in closers and stack and stack[-1][1] == b:
+        elif b in STRUCTURE:
+            yield i, b
+
+
+def bracket_spans(data):
+    """Balanced `{...}`, `[...]`, `(...)` spans in `data` (bytes), grouped by nesting depth, skipping brackets inside
+    quoted strings (see outside_quotes). Returns `{depth: [(start, end), ...]}`."""
+    stack, spans = [], collections.defaultdict(list)
+    for i, b in outside_quotes(data):
+        if b in CLOSE_OF:
+            stack.append((i, CLOSE_OF[b]))
+        elif b in CLOSE_BRACKETS and stack and stack[-1][1] == b:
             start, _ = stack.pop()
             spans[len(stack)].append((start, i + 1))
     return spans
@@ -107,27 +118,16 @@ def bracket_rounds(data):
 
 
 def container_items(data, same_line_only=False):
-    """For each balanced `{...}`, `[...]`, `(...)` in `data` (outside quotes), split its interior
-    at top-level commas into removable spans: `[first, ', second', ...]`, or `[interior]` when
-    there are no commas. Grouped by container nesting depth."""
-    pairs = {ord('{'): ord('}'), ord('['): ord(']'), ord('('): ord(')')}
-    closers, stack, by_depth = set(pairs.values()), [], collections.defaultdict(list)
-    quote, escape = 0, False
-    for i, b in enumerate(data):
-        if quote:
-            if escape:
-                escape = False
-            elif b == 92:
-                escape = True
-            elif b == quote or b == 10:
-                quote = 0
-        elif b in (34, 39):
-            quote = b
-        elif b in pairs:
-            stack.append((i, pairs[b], []))
-        elif b == 44 and stack:  # ','
+    """For each balanced `{...}`, `[...]`, `(...)` in `data` (outside quotes, see outside_quotes), split its interior
+    at top-level commas into removable spans: `[first, ', second', ...]`, or `[interior]` when there are no commas.
+    Grouped by container nesting depth."""
+    stack, by_depth = [], collections.defaultdict(list)
+    for i, b in outside_quotes(data):
+        if b in CLOSE_OF:
+            stack.append((i, CLOSE_OF[b], []))
+        elif b == COMMA and stack:
             stack[-1][2].append(i)
-        elif b in closers and stack and stack[-1][1] == b:
+        elif b in CLOSE_BRACKETS and stack and stack[-1][1] == b:
             start, _, commas = stack.pop()
             inner_s, inner_e = start + 1, i
             if inner_e <= inner_s or not data[inner_s:inner_e].strip():

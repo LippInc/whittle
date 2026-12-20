@@ -28,10 +28,9 @@ One algorithm does all of it: delta debugging (Zeller and Hildebrandt, "Simplify
 Input", 2002). Each mode only turns its input into units and knows how to build a candidate from some of them;
 running, fingerprinting, searching, caching and checking are shared. Standard library only, Python 3.9+.
 
-The file reads top to bottom: running a command and naming its failure, the search, the shrink mode, the diff
-modes, then the command line.
-"""  # what --help prints above the options; its last sentence dates from when whittle was one
-#   file, and is kept word for word, as every message is
+The code is in whittlelib/, one module per job; whittlelib/__init__.py lists them from the bottom up, each with what
+it does.
+"""  # what --help prints above the options
 MAX_RUNS = 100_000  # --runs: a check of a rare flake needs many, but not without end
 MAX_JOBS = 256  # -j: each run at once is a process and a candidate held in memory; 1e5 would swamp the machine
 MAX_TIMEOUT = 11 * 24 * 3600  # seconds: 11 days; past about 1e22, Windows saw a passing 0.06 s run as a timeout

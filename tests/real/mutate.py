@@ -159,7 +159,7 @@ MUTANTS = [
     ('first message line only', "' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())", "rest.strip()", 'test_every_line_of_a_message_counts'),
     ('a count of errors taken as the error', "telling = [i for i in erring if not SUMMARY.search(lines[i]) and ", "telling = [i for i in erring if ", 'test_a_count_of_errors_is_not_the_error'),
     ('a place read as a count', "    r'(?<![\\d:.])\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", "    r'\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", 'test_a_count_of_errors_is_not_the_error'),
-    ('compiler notes dropped', 'Failure([f\'{kind}: {diag["message"]}\'] + notes(lines[i + 1:], inputs),', 'Failure([f\'{kind}: {diag["message"]}\'],', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1
+    ('compiler notes dropped', "Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),", "Failure([f'{kind}: {message}'],", 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1; re-pointed 2026-12-20 misreads (the message is project_tail()'d first)
     ('copied source line kept', '        if SOURCE_LINE.match(line):\n            idx += 1\n            continue\n', '        if False:\n            idx += 1\n            continue\n', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8
     ('a message under a colon left out', "goes_on = lines[at].endswith(':')", "goes_on = False", 'test_a_message_under_a_line_that_ends_in_a_colon_counts'),
     ('exit statuses masked', "|(?P<status>{STATUS.pattern})", "|(?P<status>(?!))", 'test_an_exit_status_in_a_message_is_kept'),
@@ -368,6 +368,11 @@ MUTANTS = [
     ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
     ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
     ('missing-key words looked for in all the text before each quote', 'm = MISSING_KEY_BEFORE.search(text, after, start)', 'm = MISSING_KEY_BEFORE.search(text, 0, start)', 'test_many_quoted_values_take_no_time'),
+    # misreads fix 2026-12-20 (tests/test_captured.py: gcc ASan and dotnet build; tests/test_misreads.py): one per fix
+    ('sanitizer access line dropped', "        if access:\n            said += ' ' + access\n", "        if False:\n            said += ' ' + access\n", 'test_gcc_asan_real_output_heap_overflow_is_named'),
+    ('sanitizer runtime frame taken as the first', "        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])\n                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]\n", "        ours = [frame for frame in frames if frame[0]]\n", 'test_the_sanitizers_own_frames_and_the_c_library_are_not_the_programs'),
+    ('MSBuild project path kept in the message', "            message = project_tail(diag['message']) if diag['paren'] else diag['message']\n", "            message = diag['message']\n", 'test_dotnet_real_output_build_error_is_named'),
+    ('MSBuild project name dropped too', "    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'", "    return line if not found else f'{line[:found.start()].rstrip()}'", 'test_another_project_or_another_error_is_another_failure'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

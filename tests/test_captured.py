@@ -88,15 +88,14 @@ class CapturedToolOutputTest(unittest.TestCase):
         self.assertNotEqual(a, self.signature("valgrind", "b.txt", scope),
                             "an invalid write in another function is another failure")
 
-    @unittest.expectedFailure
     def test_gcc_asan_real_output_heap_overflow_is_named(self):
         # gcc 13.3.0 -fsanitize=address, Ubuntu 24.04 in WSL2
-        # whittle got wrong: it reads only ASAN's first `==N==ERROR:` line, so the `WRITE of size N` /
-        # `READ of size N` line under it is lost — a heap write overflow and a heap read overflow read
-        # as one failure, and the run stops at the header without the faulting line
+        # whittle once read only ASAN's first `==N==ERROR:` line, so the `WRITE of size N` / `READ of size N` line
+        # under it was lost and a heap write overflow and a heap read overflow read as one failure; now the access
+        # and the program's innermost function are kept (sanitizer_report in output.py)
         scope = InputScope(WSL_TMP + "/gcc-asan", names=["input.c"])
         a = self.signature("gcc-asan", "a.txt", scope)
-        self.assertIn("AddressSanitizer: heap-buffer-overflow", a)
+        self.assertIn("AddressSanitizer: heap-buffer-overflow WRITE of size N in main", a)
         self.assertEqual(a, self.signature("gcc-asan", "a2.txt", scope),
                          "the same overflow in another folder, three lines lower")
         self.assertNotEqual(a, self.signature("gcc-asan", "b.txt", scope),
@@ -187,14 +186,14 @@ class CapturedToolOutputTest(unittest.TestCase):
         self.assertNotEqual(a, self.signature("tsc", "b.txt", scope),
                             "an unknown property is another failure than a type error")
 
-    @unittest.expectedFailure
     def test_dotnet_real_output_build_error_is_named(self):
         # dotnet 9.0.311, Windows: an SDK-style project built offline
-        # whittle got wrong: MSBuild's project path in [...] is read into the diagnostic's message, and
-        # only a run-folder prefix is stripped from paths — the same error read `[app.csproj]` when the
-        # project was captured at the root but `[<path>` when it sat one folder deeper, so the same
-        # build error in another folder reads as another failure
-        scope = InputScope(WIN_ROOT + "/dotnet", names=["input.cs", "app.csproj"])
+        # whittle once read MSBuild's project path in [...] into the diagnostic's message, and only a run-folder
+        # prefix was stripped from paths: the same error read `[app.csproj]` when the project sat at the root but
+        # `[<path>` when it sat one folder deeper; now only the project's file name is kept (project_tail in output.py)
+        # the capture's Windows paths are folded into the scope only on Windows; on Linux the tail alone is read
+        # (no scope: the project's name is kept whatever folder the path names)
+        scope = InputScope(WIN_ROOT + "/dotnet", names=["input.cs", "app.csproj"]) if os.name == "nt" else None
         a = self.signature("dotnet", "a.txt", scope)
         self.assertIn("error CS0103: The name 'totals' does not exist in the current context", a)
         self.assertEqual(a, self.signature("dotnet", "a2.txt", scope),

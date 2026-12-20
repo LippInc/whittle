@@ -180,6 +180,31 @@ MEMCHECK = re.compile(r'\s*(?:Invalid (?:read|write|free|size|alignment)|Conditi
 GRIND_FRAME = re.compile(r'\s+(?:at|by) 0x[0-9A-Fa-f]+: (\S+) \(([^()\s]+):(\d+)\)')
 # times a frame recurs in one stack before the stack is read as a recursion (see recursing)
 RECURSION = 5
+# the sanitizers' reports (gcc/clang -fsanitize=address|leak|memory): a header (`==PID==ERROR: AddressSanitizer: heap-buffer-
+# overflow on address 0x... at pc 0x...`), under it the access (`WRITE of size 4 at 0x...`, for a SEGV
+# `==PID==The signal is caused by a WRITE memory access.`) and the stack of the access (`#0 0x... in main x.c:6`)
+SANITIZER = re.compile(r'^(?:==\d+==)?(?:ERROR|WARNING): (Address|Leak|Memory)Sanitizer: (\S(?:.*\S)?)\s*$')
+# what of a header names the bug: not the address, the pc, the thread
+SANITIZER_KIND_END = re.compile(r' on (?:unknown )?address\b(?! which)| on 0x| at pc | in thread | \(pc |:$')
+SANITIZER_ACCESS = re.compile(r'^\s*(?:==\d+==)?\s*(READ|WRITE) of size (\d+) at 0x')
+SANITIZER_SIGNAL = re.compile(r'^\s*(?:==\d+==)?\s*The signal is caused by a (READ|WRITE) memory access')
+SANITIZER_LEAK = re.compile(r'^\s*(Direct|Indirect) leak of ')
+# a stack line's start; the rest (`in FUNC PLACE`, then `(module+0x..)`, `(BuildId: ..)`) is taken apart from its end in
+# sanitizer_frame: one regex for all of it went back and forth over a long run of blanks (64 KB: 79 s)
+SANITIZER_FRAME = re.compile(r'\s*#\d+\s+0x[0-9A-Fa-f]+')
+SANITIZER_BUILD = re.compile(r'\(BuildId: [0-9A-Fa-f]+\)')
+SANITIZER_MODULE = re.compile(r'\(([^()]*\+0x[0-9A-Fa-f]+)\)')
+SANITIZER_PLACE = re.compile(r'(.+?):(\d+)(?::\d+)?$')
+# a frame of the sanitizer's own runtime, of the C library or of a library header is not the program's
+SANITIZER_RUNTIME = re.compile(
+    r'^(?:__interceptor_|__asan_|__lsan_|__msan_|__sanitizer_)|libsanitizer|compiler-rt|sanitizer_common|/(?:asan|lsan|msan)/'
+    r'|(?:^|/)\.\./(?:sysdeps|csu|nptl|libio)/|^/usr/(?:include|lib)/|Microsoft Visual Studio|Windows Kits'
+    r'|(?:libc|libm|libgcc_s|libstdc\+\+|libasan|ld-linux[\w.-]*)\.so',
+    re.I,
+)
+# MSBuild's project, after each diagnostic: `x.cs(25,3): error CS0103: msg [C:\src\app\app.csproj]`, or
+# `[...app.csproj::TargetFramework=net8.0]` of a multi-targeting project; its folder is where the build ran
+MSBUILD_PROJECT = re.compile(r' \[([^\[\]]*\.(?:\w*proj|slnx?|targets|props))(?:::[^\[\]]*)?\]$', re.I)
 ABSOLUTE = re.compile(r'^[A-Za-z]:[\\/]|^/')  # an absolute path on Windows or POSIX, read on either
 LONG_WORD = re.compile(r'[^\W\d_]{3,}')  # a word of three letters or more
 PYTEST_E = re.compile(r'E(?:\s|$)')  # pytest's lines of an exception, `E` alone on a blank one
@@ -690,7 +715,7 @@ def single_failure(text, inputs=None):
     if trace:
         text, trace = text[:trace.start()], text[trace.end():]
     lines = text.split('\n')
-    grind = memcheck(lines, inputs)
+    grind = memcheck(lines, inputs) or sanitizer_report(lines, inputs)
     if grind:
         return grind
     frames = extract_frames(text, inputs)
@@ -721,7 +746,8 @@ def single_failure(text, inputs=None):
         if diag and not SUMMARY.search(line) \
                 and not (diag['bare'] and '[' not in diag['bare'] and WRAPPER.search(line)):
             kind = next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
-            return Failure([f'{kind}: {diag["message"]}'] + notes(lines[i + 1:], inputs),
+            message = project_tail(diag['message']) if diag['paren'] else diag['message']
+            return Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
         header = HEADER.match(line)
         if header and notes(lines[i + 1:], inputs):  # first error, message under header
@@ -778,6 +804,79 @@ def memcheck(lines, inputs):
                       if inputs and not inputs.is_input(path) else func
                       for func, path, number in places[:1]]
             return Failure([line.strip()], [], frames, [], 'exception')
+    return None
+
+
+def project_tail(line):
+    """A line of MSBuild's without the project it ends with: `... context [C:\a\b\app.csproj]` reads `... context
+    [app.csproj]`, the project's name only (the same error of a project in another folder is the same error; another
+    project is another). A line with no project is as it was."""
+    line = line.rstrip()
+    found = MSBUILD_PROJECT.search(line)
+    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'
+
+
+def sanitizer_frame(line):
+    """A sanitizer's stack line as (function, path, line number, module), the parts it has (None for those it has
+    not), or None for any other line."""
+    frame = SANITIZER_FRAME.match(line)
+    if not frame:
+        return None
+    tail, module = line[frame.end():].rstrip(), None
+    if tail and not tail[0].isspace():  # `0x4011abz`: not an address
+        return None
+    tail = tail.strip()
+    for part in (SANITIZER_BUILD, SANITIZER_MODULE):  # from the end: the build id, then the module
+        start = tail.rfind('(')
+        found = tail.endswith(')') and (start == 0 or start > 0 and tail[start - 1].isspace()) \
+            and tail[:start].rstrip() != 'in' and part.fullmatch(tail, start)  # `in (x+0x1)`: (x+0x1) is the function
+        if found:
+            module = found[1] if part is SANITIZER_MODULE else module
+            tail = tail[:start].rstrip()
+    if tail and not (tail[:2] == 'in' and len(tail) > 2 and tail[2].isspace()):
+        return None
+    rest, func, place = tail[2:].strip() or None, None, None
+    if rest:
+        # a path of a Windows drive starts where a function's name cannot (its name may hold spaces: `operator new(..)`)
+        split = re.search(r'\s(?=[A-Za-z]:[\\/])', rest) or re.search(r'\s(?=\S+$)', rest)
+        located = split and SANITIZER_PLACE.match(rest[split.end():])
+        func, place = (rest[:split.start()].strip(), located) if located else (rest, None)
+    return func, place and place[1], place and place[2], module
+
+
+def sanitizer_report(lines, inputs):
+    """The first report of a sanitizer (AddressSanitizer, LeakSanitizer, MemorySanitizer) as a Failure: the bug's name
+    (`heap-buffer-overflow`), the access that made it (`WRITE of size 4`: a heap write overflow and a heap read overflow
+    are two bugs, and the addresses, the pc and the run's pid are none of it) and the program's innermost frame (a
+    function, not an address; with its place when that is outside the input); None for other output."""
+    for i, line in enumerate(lines):
+        header = SANITIZER.match(line)
+        if not header:
+            continue
+        kind = header[2][:(SANITIZER_KIND_END.search(header[2]) or re.search('$', header[2])).start()].strip()
+        said, access, frames = f'{header[1]}Sanitizer: {kind}', None, []
+        for follow in lines[i + 1:i + 60]:
+            frame = sanitizer_frame(follow)
+            if frame:
+                frames.append(frame)
+            elif frames:  # the stack of the access ends at its first line that is none
+                break
+            else:
+                found = SANITIZER_ACCESS.match(follow) or SANITIZER_SIGNAL.match(follow)
+                leak = SANITIZER_LEAK.match(follow)
+                if found and not access:
+                    access = f'{found[1]} of size {found[2]}' if found.re is SANITIZER_ACCESS \
+                        else f'{found[1]} memory access'
+                if leak and not access:
+                    access = f'{leak[1]} leak'
+        if access:
+            said += ' ' + access
+        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])
+                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]
+        func, path, number, _ = (ours or [frame for frame in frames if frame[0]] or [(None,) * 4])[0]
+        where = [] if not func else [f'{func} ({base_of(path)}:{number})' if path and inputs and not inputs.is_input(path)
+                                      else func]
+        return Failure([said], [], where, [], 'exception')
     return None
 
 
@@ -1088,7 +1187,7 @@ def error_lines(lines):
     goes_on = lines[at].endswith(':')
     while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
         end += 1
-    return lines[at:end], kind
+    return [project_tail(line) for line in lines[at:end]], kind
 
 
 def says_only_error(line):

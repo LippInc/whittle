@@ -146,6 +146,8 @@ class InputFolderTest(unittest.TestCase):
         self.assertEqual(self.scope.normalize('FAILED pkg_b/test_x.py::test_a'), 'FAILED pkg_b/test_x.py::test_a')
         self.assertEqual(self.scope.normalize('FAILED tests/test_other.py::test_a'),
                          'FAILED tests/test_other.py::test_a')
+        for hostile in ['FAILED te\0sts/test_x.py::test_a', 'File "C:\\a\0b\\test_x.py", line 3', 'x/' * 5000 + 'test_x.py']:
+            self.assertEqual(self.scope.normalize(hostile), hostile)  # a NUL in a path, a long one: no crash, kept
 
     def test_an_empty_file_part_is_the_input_only_for_one_input_file(self):
         self.assertEqual(self.scope.normalize("FAILED ::test_a - KeyError: 'IT'"),

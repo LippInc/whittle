@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
-from whittlelib.fingerprint import Lines, strict, whole_alike  # noqa: E402
+from whittlelib.fingerprint import Lines, remains_of, strict, whole_alike  # noqa: E402
 from whittlelib.masking import Source, mask  # noqa: E402
 from whittlelib.output import InputScope  # noqa: E402
 
@@ -328,6 +328,36 @@ class MaskingWordsUnitTest(unittest.TestCase):
             self.assertNotEqual(lines.new([ans]), '', wrong)
 
 
+    def test_a_quoted_name_that_lost_a_word_names_another_thing(self):
+        # item 4: a quoted value of words joined by . / - :: (or all of it 'key: value') is a name; an answer whose copy
+        # dropped one of its letter words names another thing. Data still loses words ('[BAD]' of '[7, BAD]')
+        for part, whole in (('b.c', 'a.b.c'), ('.c', 'a.b.c'), ('http/level', 'log/http/level'), ('/', 'log/http/level'),
+                            ('level', 'log/http/level'), (': on', 'arrow: on'), (':', 'arrow: on'),
+                            ('arrow:', 'arrow: on'), ('load app/main', 'load src/app/main'), ('1.2', 'v1.2')):
+            self.assertFalse(remains_of(part, whole), (part, whole))
+        for part, whole in (('a.b.c', 'a.b.c'), ('arrow:on', 'arrow: on'), ('[BAD]', '[7, BAD]'), (',', '1,50'),
+                            ('n/', 'n/a'), ('13', '2025-13'), ('BAD', 'n1 n2 BAD'), ('load', 'load src/app/main'),
+                            ('v1', 'v1.2'), ('BAD', 'alpha: hello world, culprit: BAD')):
+            self.assertTrue(remains_of(part, whole), (part, whole))
+        said = "ValueError: option {!r} is not supported here\n"
+        src = 'server/port = 80\nlog/http/level = debug\n'
+        orig = strict(said.format('log/http/level'), src)
+        self.assertEqual(orig.echoes, ('log/http/level',))
+        lines = Lines([said.format('log/http/level')], Source(src, is_source=False), self.scope('k.txt', 'k.whittled.txt'))
+        for other in ('/http/level', 'http/level', 'level', '/', 'log'):
+            self.assertFalse(whole_alike(orig, strict(said.format(other), src)), other)
+            self.assertNotEqual(lines.new([said.format(other)]), '', other)
+        self.assertTrue(whole_alike(orig, strict(said.format('log/http/level'), src)))
+        self.assertEqual(lines.new([said.format('log/http/level')]), '')
+        rule = "ValueError: unknown setting {!r}\n"
+        src = 'color: red\narrow: on\n'
+        for other in (': on', ':', 'arrow:'):
+            self.assertFalse(whole_alike(strict(rule.format('arrow: on'), src), strict(rule.format(other), src)), other)
+        self.assertTrue(whole_alike(strict(rule.format('arrow: on'), src), strict(rule.format('arrow:on'), src)))
+        payload = '{"a": 1, "items": [7, BAD]}'
+        self.assertTrue(whole_alike(strict("ValueError: bad '[7, BAD]'\n", payload), strict("ValueError: bad '[BAD]'\n", payload)))
+
+
 class MaskingWordsCliTest(CliTest):
     """End-to-end shrinks confirming no drift on 1-char syntax errors and no bogus second search on unittest."""
 
@@ -507,6 +537,48 @@ class MaskingWordsCliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(read(os.path.join(self.dir, 'rows.whittled.txt')).strip(), b'row=1,3')
+
+
+    def test_shrink_keeps_the_whole_name_a_checker_rejects(self):
+        # item 4 end to end: the checker takes 'http/level' but not 'log/http/level'. 1b47ca9 verified 'log=' and
+        # items 1-3 alone '/=' (both another option): a name that lost a word is another name
+        prog = self.write(
+            'keys.py',
+            'import sys\n'
+            "VALID = {'server/port', 'cache/size', 'http/level'}\n"
+            'for line in open(sys.argv[1]).read().splitlines():\n'
+            "    k, sep, v = line.partition('=')\n"
+            '    if not sep:\n'
+            '        continue\n'
+            '    k = k.strip()\n'
+            '    if k not in VALID:\n'
+            "        raise ValueError(f'option {k!r} is not supported here')\n",
+        )
+        path = self.write('keys.txt', 'server/port = 80\ncache/size = 10\nlog/http/level = debug\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'log/http/level', read(os.path.join(self.dir, 'keys.whittled.txt')))
+
+    def test_shrink_keeps_the_setting_name_before_its_value(self):
+        # item 4, review M-1 end to end: the program skips lines with no value and fails on an unknown name, printing
+        # the whole line. Base and 1b47ca9 verified ':on' (the program then fails on the empty name)
+        prog = self.write(
+            'rules2.py',
+            'import sys\n'
+            "KNOWN = {'color', 'size', 'width'}\n"
+            'for line in open(sys.argv[1]).read().splitlines():\n'
+            "    name, sep, value = line.partition(':')\n"
+            '    if not sep or not value.strip():\n'
+            '        continue\n'
+            '    if name.strip() not in KNOWN:\n'
+            "        raise ValueError(f'unknown setting {line.strip()!r}')\n",
+        )
+        path = self.write('rules2.txt', 'color: red\nsize: 3\narrow: on\nwidth: 10\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'arrow', read(os.path.join(self.dir, 'rules2.whittled.txt')))
 
 
 if __name__ == '__main__':

@@ -6,11 +6,14 @@ Run from the repository root:   python -m unittest tests.test_honest_stops -v
 """
 import os
 import sys
+import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from test_cli import PY, CliTest, read, whittle  # noqa: E402
+from whittlelib import checking, places, text  # noqa: E402
 
 
 COUNT_VALIDATOR = (
@@ -226,6 +229,280 @@ class HonestStopsTest(CliTest):
         self.assertIn('stdin', after)
         self.assertIn('{}', after)
         self.assertIn('diff two folders', after)
+
+    def test_timeout_target_reading_disk_is_not_verified(self):
+        # MED-1: a timeout target must not skip the disk-read check; a hang that depends on the
+        # original file on disk must NOT verify a 0-byte answer.
+        helper_src = 'import time\nwhile True:\n    time.sleep(0.1)\n'
+        self.write('hang/helper.py', helper_src)
+        self.write('hang/main.py', 'import helper\n')
+        hang_dir = os.path.join(self.dir, 'hang')
+        code, out = whittle('shrink', 'helper.py', '--timeout', '0.5', '--runs', '2',
+                            '--', PY, 'main.py', cwd=hang_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertNotIn('\nverified:', out)
+        self.assertNotIn('does not depend on the input', out)
+        self.assertIn('emptying helper.py on disk changed the failure (pass)', out)
+        self.assertIn('; not saved', out)
+        self.assertEqual(read(os.path.join(hang_dir, 'helper.py')), helper_src.encode())
+        self.assertFalse(os.path.exists(os.path.join(hang_dir, 'helper.whittled.py')), out)
+
+    def test_timeout_target_in_stdin_mode_includes_stdin_hint(self):
+        # MED-1 (hint): a timeout target in stdin mode must still mention stdin in hint().
+        path = self.write('hang.txt', 'hello\nworld\n')
+        code, out = whittle('shrink', path, '--timeout', '0.3', '--runs', '2',
+                            '--', PY, '-c', 'import time; time.sleep(5)')
+        self.assertEqual(code, 0, out)
+        self.assertIn('an empty input fails the same way', out)
+        after = out.split('an empty input fails the same way', 1)[1]
+        self.assertIn('raise --timeout', after)
+        self.assertIn('sent candidates on stdin', after)
+        self.assertNotIn('by name from disk', after)  # LOW-2: disk probe passed
+
+        good = self.write('g_hang.txt', 'a\n')
+        bad = self.write('b_hang.txt', 'b\n')
+        code, out = whittle('diff', good, bad, '--timeout', '0.3', '--runs', '2',
+                            '--', PY, '-c', 'import time; time.sleep(5)')
+        self.assertEqual(code, 1, out)
+        self.assertIn('GOOD fails the same way too', out)
+        after = out.split('GOOD fails the same way too', 1)[1]
+        self.assertIn('raise --timeout', after)
+        self.assertIn('on stdin', after)
+
+    def test_stdin_non_empty_answer_depending_on_disk_is_not_verified(self):
+        # MED-2: in stdin mode, run the disk-emptying probe for every verified answer, not only
+        # 0-byte ones. A command reading stdin AND helper.py from disk must NOT verify.
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        self.write('c1/helper.py', helper_src)
+        self.write(
+            'c1/main.py',
+            'import sys\n'
+            's = sys.stdin.read()\n'
+            'if "run" in s:\n'
+            '    import helper\n'
+            '    helper.run_calc()\n',
+        )
+        c1_dir = os.path.join(self.dir, 'c1')
+        code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py', cwd=c1_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertNotIn('\nverified:', out)
+        self.assertIn('emptying helper.py on disk changed the failure', out)
+        self.assertIn('reads helper.py from disk', out)
+        self.assertIn('; not saved', out)
+        self.assertEqual(read(os.path.join(c1_dir, 'helper.py')), helper_src.encode())
+        self.assertFalse(os.path.exists(os.path.join(c1_dir, 'helper.whittled.py')), out)
+
+    def test_diff_clean_revert_cap_says_search_stopped(self):
+        # LOW-1: when diff's clean-revert search hits its internal cap or --max-runs without
+        # accepting a cleaner answer, report that in one true sentence (and still never print
+        # `stopped early`).
+        n = 60
+        good = self.write('g_cr.cfg', ''.join(f'sep_{i}\nf{i}=0\n' for i in range(n)))
+        bad = self.write('b_cr.cfg', ''.join(f'sep_{i}\nf{i}=1\n' for i in range(n)))
+        prog = self.write(
+            'coupled_cr.py',
+            'import sys\n'
+            'lines = set(open(sys.argv[1], encoding="utf-8").read().splitlines())\n'
+            'if "f0=1" in lines:\n'
+            '    raise ValueError("target failure on f0")\n'
+            'if any(f"f{i}=1" in lines for i in range(1, 10)):\n'
+            '    raise RuntimeError("other failure on revert")\n',
+        )
+        code, out = whittle('diff', good, bad, '-j', '4', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 60 changes cause it', out)
+        self.assertIn('BAD - these fails another way', out)
+        self.assertNotIn('stopped early', out)
+        self.assertIn('whittle looked for changes whose revert passes and stopped after', out)
+        self.assertIn('without finding them', out)
+        self.assertNotIn('--max-runs', out)
+
+        # Now hit --max-runs during the clean-revert search (below its 60-run internal cap).
+        # With --runs 2, reserved is 6; main search + checks take ~23 runs; --max-runs 50 leaves
+        # ~21 runs of headroom (>= 2*2+10 = 14) so clean-revert starts and stops at --max-runs 50.
+        code, out = whittle('diff', good, bad, '-j', '1', '--runs', '2', '--max-runs', '50',
+                            '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 60 changes cause it', out)
+        self.assertNotIn('stopped early', out)
+        self.assertIn('whittle looked for changes whose revert passes and stopped at --max-runs 50',
+                      out)
+        self.assertIn('without finding them', out)
+
+    def test_shrink_stdin_hint_drops_disk_advice_after_probe_passes(self):
+        # LOW-2: once the disk probe ran and proved emptying FILE on disk changes nothing, drop the
+        # "if it reads FILE by name from disk" advice and keep only the `pass {}` part.
+        path = self.write('data.txt', 'hello\nworld\n')
+        code, out = whittle('shrink', path, '--runs', '2', '--', PY, '-c',
+                            "import sys; sys.stdin.read(); sys.exit('boom')")
+        self.assertEqual(code, 0, out)
+        self.assertIn('an empty input fails the same way', out)
+        after = out.split('an empty input fails the same way', 1)[1]
+        self.assertIn('sent candidates on stdin', after)
+        self.assertIn('pass `{}`', after)
+        self.assertNotIn('by name from disk', after)
+        self.assertNotIn('whittle diff', after)
+
+    def test_discarded_non_answer_keeps_existing_answer_file_and_says_not_saved(self):
+        # LOW-3: an existing answer file must not be overwritten with a discarded bogus answer nor
+        # reported as saved next to a NOT verified verdict.
+        helper_src = 'def run_calc():\n    return 1 / 0\n'
+        prior = b'# prior answer\n'
+        self.write('t24r/helper.py', helper_src)
+        self.write('t24r/main.py', 'import helper\nprint(helper.run_calc())\n')
+        self.write('t24r/helper.whittled.py', prior.decode())
+        t24r_dir = os.path.join(self.dir, 't24r')
+        code, out = whittle('shrink', 'helper.py', '--runs', '2', '--', PY, 'main.py', cwd=t24r_dir)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified:', out)
+        self.assertIn('; not saved', out)
+        self.assertNotIn('saved to', out)
+        self.assertNotIn('replacing the file', out)
+        self.assertEqual(read(os.path.join(t24r_dir, 'helper.whittled.py')), prior)
+
+    def test_internal_cap_with_match_does_not_suggest_match(self):
+        # LOW-4 + advice hygiene: when the internal cap stops a count-bearing failure, never
+        # suggest --match (which keeps the numbers that vary), and when --match is already given,
+        # suggest --any-failure instead without naming --match in the advice.
+        prog = self.write('validate_m.py', COUNT_VALIDATOR)
+        data = ''.join(f'ok_{i}\n' for i in range(398)) + 'BAD\nBAD\n'
+        path = self.write('rows_m.txt', data)
+        code, out = whittle('shrink', path, '--match', 'rows bad', '-j', '4', '--runs', '2',
+                            '--', PY, prog, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn("NOT verified: the stricter search hit whittle's internal", out)
+        verdict_part = out.split('NOT verified:', 1)[1]
+        self.assertNotIn('--match', verdict_part)
+        self.assertIn('--any-failure instead', verdict_part)
+
+    def test_shrink_empty_answer_hint_explains_stdin_mode(self):
+        # LOW-5: dedicated test for shrink's stdin hint line (checked AFTER the empty-input line so
+        # the start line cannot satisfy it).
+        path = self.write('indep2.txt', 'hello\nworld\n')
+        code, out = whittle('shrink', path, '--runs', '2', '--', PY, '-c', 'import sys; sys.exit(3)')
+        self.assertEqual(code, 0, out)
+        self.assertIn('an empty input fails the same way', out)
+        after = out.split('an empty input fails the same way', 1)[1]
+        self.assertIn('sent candidates on stdin', after)
+        self.assertIn('pass `{}`', after)
+
+    def test_diff_stdin_start_line_and_folder_diff_silent(self):
+        # LOW-5: dedicated test for diff's stdin start line on two single files (and silence on
+        # folder diffs without `{}`).
+        good = self.write('sg.txt', 'ok\n')
+        bad = self.write('sb.txt', 'BAD\n')
+        code, out = whittle('diff', good, bad, '--runs', '2', '--', PY, '-c',
+                            'import sys\nif "BAD" in sys.stdin.read(): raise ValueError("bad")')
+        self.assertEqual(code, 0, out)
+        before_target = out.split('target:', 1)[0]
+        self.assertIn('no `{}` in the command, so whittle sends the input on stdin', before_target)
+
+        # Two folders without `{}` run inside copies of the folders, NOT stdin.
+        gdir = os.path.join(self.dir, 'fg')
+        bdir = os.path.join(self.dir, 'fb')
+        self.write('fg/a.txt', 'ok\n')
+        self.write('fb/a.txt', 'BAD\n')
+        code, out = whittle('diff', gdir, bdir, '--runs', '2', '--', PY, '-c',
+                            'if "BAD" in open("a.txt").read(): raise ValueError("bad")')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('sends the input on stdin', out)
+
+    def test_flaky_advice_never_suggests_useless_or_given_flags(self):
+        # Advice hygiene: never name a flag the user already gave, nor a flag that cannot change
+        # the outcome (when the command sometimes passes or times out, neither --match nor
+        # --any-failure makes it fail steadily).
+        path = self.write('flk.txt', 'x\n')
+        flaky_pass = self.write(
+            'flaky_pass.py',
+            'import sys\n'
+            'n = int(open(sys.argv[2]).read()) + 1\n'
+            'open(sys.argv[2], "w").write(str(n))\n'
+            'if n % 2 == 1:\n'
+            '    raise ValueError("boom")\n',
+        )
+        # (a) pass | exit 1: neither --match nor --any-failure helps
+        c1 = self.write('c1.cnt', '0')
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2',
+                            '--', PY, flaky_pass, '{}', c1)
+        self.assertEqual(code, 1, out)
+        self.assertIn('ends in more than one way:', out)
+        self.assertIn('whittle check', out)
+        self.assertNotIn('--match', out)
+        self.assertNotIn('--any-failure', out)
+
+        # (b) --any-failure already given (pass | failure)
+        c2 = self.write('c2.cnt', '0')
+        code, out = whittle('shrink', path, '--any-failure', '-j', '1', '--runs', '2',
+                            '--', PY, flaky_pass, '{}', c2)
+        self.assertEqual(code, 1, out)
+        self.assertIn('ends in more than one way:', out)
+        self.assertNotIn('--match', out)
+        self.assertNotIn('--any-failure', out)
+
+        # (c) --match already given (no match | output matches)
+        c3 = self.write('c3.cnt', '0')
+        code, out = whittle('shrink', path, '--match', 'boom', '-j', '1', '--runs', '2',
+                            '--', PY, flaky_pass, '{}', c3)
+        self.assertEqual(code, 1, out)
+        self.assertIn('ends in more than one way:', out)
+        self.assertNotIn('--match', out)
+        self.assertNotIn('--any-failure', out)
+
+        # (d) Always fails in two distinct ways (neither flag given): both flags CAN help
+        two_errs = self.write(
+            'two_errs.py',
+            'import sys\n'
+            'n = int(open(sys.argv[2]).read()) + 1\n'
+            'open(sys.argv[2], "w").write(str(n))\n'
+            'if n % 2 == 1:\n'
+            '    raise ValueError("alpha")\n'
+            'raise KeyError("beta")\n',
+        )
+        c4 = self.write('c4.cnt', '0')
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2',
+                            '--', PY, two_errs, '{}', c4)
+        self.assertEqual(code, 1, out)
+        self.assertIn('ends in more than one way:', out)
+        self.assertIn('--match', out)
+        self.assertIn('--any-failure', out)
+
+    def test_singular_counts_use_singular_nouns(self):
+        # Plural hygiene: 1 byte, 1 run, 1 change, 1 file — never "1 bytes", "1 runs",
+        # "all 1 runs", or "1 file(s)".
+        path = self.write('one.txt', 'X')
+        chk = self.write('one_chk.py',
+                         'import sys\nif open(sys.argv[1]).read() == "X": raise ValueError("only X")\n')
+        code, out = whittle('shrink', path, '--runs', '1', '--', PY, chk, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 byte -> 1 byte', out)
+        self.assertIn('1/1 run)', out)
+        self.assertIn('in 1/1 run\n', out)
+        self.assertNotIn('1 bytes', out)
+        self.assertNotIn('1 runs', out)
+
+        # Passing in 1 run
+        code, out = whittle('shrink', path, '--runs', '1', '--', PY, '-c', 'pass', '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('passes in 1 run,', out)
+        self.assertNotIn('1 runs', out)
+
+        # --match missing in 1 run
+        code, out = whittle('shrink', path, '--runs', '1', '--match', 'NOPE', '--', PY, chk, '{}')
+        self.assertEqual(code, 1, out)
+        self.assertIn('in 1 run,', out)
+        self.assertNotIn('1 runs', out)
+
+        # Helpers directly
+        self.assertEqual(text.plural(1, 'byte'), '1 byte')
+        self.assertEqual(text.plural(0, 'byte'), '0 bytes')
+        self.assertEqual(text.plural(2, 'run'), '2 runs')
+        self.assertEqual(text.plural(1, 'change'), '1 change')
+        fake = types.SimpleNamespace(args=types.SimpleNamespace(timeout=None), timeout=1.5)
+        self.assertIn('1 of the 1 run went past', checking.late_runs(['timeout'], fake))
+        self.assertEqual(places.said([os.path.join(self.dir, 'one.txt')]),
+                         f'1 file: {places.shown(os.path.join(self.dir, "one.txt"))}')
 
 
 if __name__ == '__main__':

@@ -781,7 +781,7 @@ class FormatsTest(unittest.TestCase):
         long = PY_TRACE.format(said='ValueError: x\n\n' + 'y 1234 /tmp/a.txt\n' * 20000)
         self.assertTrue(signature(long).startswith('ValueError: x y N <path> y N <path>'))
         strict(long, '')
-        self.assertLess(time.process_time() - start, 1)
+        self.assertLess(time.process_time() - start, 4)  # 0.4 s on a laptop, 1.06 s on an Intel Mac runner
         self.assertLess(sum(len(line) for line in failure(long)[0]), MESSAGE_TAIL + 100)
         for runner in ('\n\nFAILED t.py::test_a - ConfigError: x', '\n\nFAIL: test_a (t.Case)\n'):  # no rule above
             self.assertNotIn('FAIL', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
@@ -1645,7 +1645,8 @@ class LinesTest(unittest.TestCase):
         start = time.process_time()  # 10 answers: 2 s here (the prototype: 30 min)
         for _ in range(10):
             self.assertEqual(original.new([lines[:len(lines) // 2]]), '')
-        self.assertLess(time.process_time() - start, 10)
+        # 3.6 s on a 2025 laptop, 16.3 s on GitHub's Intel Mac with Apple's Python 3.9; a quadratic read takes minutes
+        self.assertLess(time.process_time() - start, 40)
 
 
 class FingerprintTest(unittest.TestCase):

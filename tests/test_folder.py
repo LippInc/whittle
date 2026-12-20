@@ -221,6 +221,8 @@ class FolderTest(Project):
 
     # R2: the bytecode Python writes for whittle's candidates beside the input goes; the user's
     # stays as it was
+    @unittest.skipIf(getattr(sys, 'pycache_prefix', None), 'this Python writes bytecode under its pycache_prefix '
+                     "(Apple's /usr/bin/python3 does), never beside the input")
     def test_bytecode_written_for_whittles_candidates_goes_and_yours_stays(self):
         self.write('run.py', IMPORTER)
         self.write('job.py', JOB)

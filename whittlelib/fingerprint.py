@@ -188,12 +188,25 @@ class Lines:
         again."""
         key = self.keyed.get(plain) or self.other_keys.get(plain)
         if key is None:
-            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000)
+            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000, stems=True)
             key = ENDS.sub('', ' '.join(PLURAL.sub(r'\1', masked).split()))
+            key = Whole(key, masked.echoes)
             if not keep and len(self.other_keys) >= 4096:
                 self.other_keys.clear()
             (self.keyed if keep else self.other_keys)[plain] = key
         return key
+
+    def _echoes_ok(self, ck, echoes):
+        """Does `echoes` (what each `<in>` in this line stands for) remain of one of the original's for this key?"""
+        if not echoes:
+            return True
+        allowed = self.echoes.get(ck)
+        if allowed is None or echoes in allowed:
+            return True
+        norm = tuple(PLURAL.sub(r'\1', e) for e in echoes)
+        return any(len(norm) == len(of)
+                   and all(remains_of(e, PLURAL.sub(r'\1', o)) for e, o in zip(norm, of))
+                   for of in allowed)
 
     def learn(self):
         """The original's side, once: its keys (with the line each was printed as), places,
@@ -203,9 +216,35 @@ class Lines:
                 return
             runs = [self.lines(text, True) for text in self.texts]
             seen = {compact(key): plain for lines, _ in runs for plain, key in lines if key}
-            for lines, _ in (self.lines(text, True) for text in self.others):
+            per_run = []
+            for lines, _ in runs:
+                run_echoes = collections.defaultdict(set)
+                for _, key in lines:
+                    if key:
+                        run_echoes[compact(key)].add(key.echoes)
+                per_run.append(run_echoes)
+            echoes = {}
+            for ck in seen:
+                sets = [run_map[ck] for run_map in per_run if ck in run_map]
+                if len(sets) != len(per_run) or any(s != sets[0] for s in sets[1:]):
+                    echoes[ck] = None  # original's own runs disagree on what <in> stood for
+                else:
+                    merged = set().union(*sets) if sets else set()
+                    echoes[ck] = None if len(merged) > 64 else merged
+            other_runs = [self.lines(text, True) for text in self.others]
+            for lines, _ in other_runs:
                 seen.update((compact(key), plain) for plain, key in lines
                             if key and compact(key) not in seen)
+                for _, key in lines:
+                    if key:
+                        ck = compact(key)
+                        if ck not in echoes:
+                            echoes[ck] = {key.echoes}
+                        elif echoes[ck] is not None:
+                            echoes[ck].add(key.echoes)
+                            if len(echoes[ck]) > 64:
+                                echoes[ck] = None
+            self.echoes = echoes
             self.places = set().union(*(places for _, places in runs))
             keys = [{key for _, key in lines if key} for lines, _ in runs]
             varying = set().union(*keys) - set.intersection(*keys) if keys else set()
@@ -245,6 +284,10 @@ class Lines:
                     return f'prints a line the original never did:\n' \
                            f'  answer:   {cut(plain, 200)}\n' \
                            f'  original: {cut(self.nearest(key), 200)} (its nearest line)'
+                if key and compact(key) in self.seen and not self._echoes_ok(compact(key), key.echoes):
+                    return f'prints a line the original never did:\n' \
+                           f'  answer:   {cut(plain, 200)}\n' \
+                           f'  original: {cut(self.seen[compact(key)], 200)} (its nearest line)'
             for place in sorted(places - self.places):
                 line = next((plain for plain, _ in lines if place.rsplit(':', 1)[0] in plain),
                             place)

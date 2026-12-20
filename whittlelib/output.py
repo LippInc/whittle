@@ -114,9 +114,18 @@ WRAPPER = re.compile(
     r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
     r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error )?Command failed|FAILURE: Build failed'
     r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
-    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit',
+    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit'
+    r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
     re.I,
 )
+# a linker's own errors, which say no `error:` (tester D t22): GNU ld/gold/mold `x.c:(.text+0x1b): undefined
+# reference to `f'`, `multiple definition of`, `cannot find -lm`; Apple's ld `Undefined symbols for architecture
+# arm64:` over `  "_f", referenced from:`; MSVC's `x.obj : error LNK2019: unresolved external symbol f ...`
+LINK_ERROR = re.compile(r'(?:^|:\s)\s*((?:undefined reference to|multiple definition of)\s+\S.*?|cannot find -l\S.*?)'
+                        r'\s*$')
+APPLE_UNDEFINED = re.compile(r'^\s*Undefined symbols for architecture [\w-]+:\s*$')
+APPLE_SYMBOL = re.compile(r'^\s+("[^"\n]+"), referenced from:\s*$')
+MSVC_LINK = re.compile(r'^\s*(?:[A-Za-z]:)?[^:\n]*?\s:\s+((?:fatal )?error LNK\d+):\s+(\S(?:.*\S)?)\s*$')
 # perl's place after its message: an error, whatever its words
 PERL_AT = re.compile(r' at \S+ line \d+[.,]')
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
@@ -201,6 +210,12 @@ def _match_case(sample, replacement):
     return replacement
 
 
+def forms(path):
+    """A path as given and with its links resolved: a program names its own file by the resolved path (macOS: the temp
+    folder /var/... is /private/var/...; a project reached through a link)."""
+    return {os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.realpath(path))}
+
+
 class InputScope:
     """Which file paths belong to the input being changed during a search (their line numbers move as the input
     shrinks or diffs and stay masked); stack frames in any other file belong to the fixed program under test and keep
@@ -211,7 +226,7 @@ class InputScope:
         self.temp = os.path.normcase(os.path.abspath(temp))
         self.real_temp = os.path.normcase(os.path.realpath(temp))
         self.root_name = os.path.basename(self.temp.rstrip('\\/'))
-        self.paths = {os.path.normcase(os.path.abspath(p)) for p in paths if p}
+        self.paths = {form for p in paths if p for form in forms(p)}
         self.names = {os.path.normcase(n) for n in names if n}
         self.raw_names = [n for n in names if n]
         self.relative_is_input = relative_is_input
@@ -232,7 +247,7 @@ class InputScope:
 
     def add_path(self, path):
         if path:
-            self.paths.add(os.path.normcase(os.path.abspath(path)))
+            self.paths |= forms(path)
             base = os.path.basename(path)
             self.names.add(os.path.normcase(base))
             if base not in self.raw_names:
@@ -276,7 +291,8 @@ class InputScope:
                 continue
             lead = r'[/\\]+' if root.startswith(('/', '\\')) else ''
             esc = lead + r'[/\\]+'.join(parts)
-            abs_pats.append(rf'{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
+            # a URL's spelling too (`file:///C:/...`, `file:///tmp/...`): its scheme goes with the folder
+            abs_pats.append(rf'(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}[/\\]+(?:{seg}[/\\]+)?{kept}')
         self._abs_re = re.compile('|'.join(abs_pats), re.I) if abs_pats else None
         # 2. Relative or short/aliased path containing our work root basename + run subdir
         rnames = sorted({os.path.basename(r.rstrip('\\/')) for r in roots if r}, key=len,
@@ -367,11 +383,12 @@ class InputScope:
             return True
         norm = os.path.normcase(os.path.abspath(path)) if is_abs else None
         if norm:
-            try:
-                if os.path.commonpath([self.temp, norm]) == self.temp:
-                    return True
-            except ValueError:
-                pass
+            for root in (self.temp, self.real_temp):
+                try:
+                    if os.path.commonpath([root, norm]) == root:
+                        return True
+                except ValueError:
+                    pass
             if norm in self.paths:
                 return True
         base = os.path.normcase(os.path.basename(path.replace('\\', '/')))
@@ -601,6 +618,12 @@ def single_failure(text, inputs=None):
             head_msg = ([cm[1].strip()] if cm[1].strip() else []) + body
             return Failure(['CMake Error: ' + ' '.join(head_msg) if head_msg else 'CMake Error'],
                            [], [], [], 'diagnostic')
+        link = LINK_ERROR.search(line) or MSVC_LINK.match(line)
+        if link:
+            return Failure([f'{link[1]}: {link[2]}' if link.re is MSVC_LINK else f'error: {link[1]}'],
+                           [], [], [], 'diagnostic')
+        if APPLE_UNDEFINED.match(line) and i + 1 < len(lines) and APPLE_SYMBOL.match(lines[i + 1]):
+            return Failure([f'error: undefined symbol {APPLE_SYMBOL.match(lines[i + 1])[1]}'], [], [], [], 'diagnostic')
         te = TOOL_ERROR.match(line)
         if te and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
             return Failure([f'{te[1]}: {te[2]}'] + notes(lines[i + 1:], inputs),
@@ -926,9 +949,10 @@ def error_lines(lines):
     if len(real) < len(quiet_telling):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
         real = sorted(real + perl)[:1]
+    drivers_only = bool(quiet_telling) and not real  # `make: *** ... Error 1` and no error under it: a weak target
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (real or quiet_telling or erring or located or written)[-1]
-    kind = 'line' if (telling or located) else 'summary' if erring else 'last'
+    kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')
     while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):

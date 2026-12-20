@@ -1,11 +1,14 @@
 """diff GOOD BAD: the fewest changes between two files, trees, git revisions or environment dumps that cause BAD's
 failure, checked both ways (GOOD plus these fails; BAD without these does not, unless other changes cause it too)."""
+import contextlib
 import os
+import sys
 
 from .masking import Source
 from .output import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
+from .places import Original, Watch, names_work_folder, shown
 from .runner import Ran, decoded
 from .rounds import each, nested
 from .search import has_room, reduce, search_cap
@@ -22,11 +25,15 @@ class Changes:
     """What diff searches through: `edits`, the changes from GOOD to BAD; `rounds`, how they are grouped, coarse to
     fine; `attempt(chosen)`, a run of GOOD with the chosen edits; `show(edit, before)`, an edit as the answer shows it;
     `source`, the texts a message may quote from the input; `scope`, which files are the input (InputScope);
-    `in_trees`, whether the command runs inside a copy of each tree."""
+    `in_trees`, whether the command runs inside a copy of each tree. Two single files run where
+    they are first (see InPlace): `first()` runs BAD there before trust(), `settle(target)` decides
+    where the search runs, `put_back()` gives BAD back its own bytes."""
 
     def __init__(self, edits, rounds, attempt, show, source, scope, in_trees):
         self.edits, self.rounds, self.attempt, self.show = edits, rounds, attempt, show
         self.source, self.scope, self.in_trees = source, scope, in_trees
+        self.first = self.settle = self.put_back = lambda *_: None
+        self.where = lambda: 'copy'  # where candidates run (InPlace.where for two single files)
 
 
 def diff(args, runner):
@@ -46,7 +53,10 @@ def diff(args, runner):
         """A candidate's outcome, remembered; GOOD itself (no change chosen) runs again each time: that is how a
         GOOD that starts to fail during the search is caught."""
         key = tuple(number.get(id(edit), -1) for edit in chosen)
-        return attempt(chosen).outcome if not key or -1 in key else ran(key, chosen)
+        # keyed by where candidates run too: one from a copy never stands in for one in BAD's place
+        if not key or -1 in key:
+            return attempt(chosen).outcome
+        return ran((changes.where(), key), chosen)
 
     def search(alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
@@ -67,10 +77,18 @@ def diff(args, runner):
 
     runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
     runner.inputs = changes.scope
+    changes.first()
     target = trust(runner, args, 'BAD', attempt, edits)
+    work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
+    if work:
+        raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so '
+                         'whittle caused it, not BAD (another whittle running at the same time, '
+                         'whose folder the command walked into); run whittle again once it has '
+                         'ended')
     clean = [outcome for outcome, _ in runner.repeat(attempt, [])]
     print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
           f'{compared_by(target)})')
+    changes.settle(target)
     if target.lines is not None:  # what GOOD prints is no new failure either
         target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
                          original=False)
@@ -87,6 +105,7 @@ def diff(args, runner):
                                lambda answer: f'{len(answer)} of {len(edits)} changes')
     answer = checked.answer
     if checked.interrupted:
+        changes.put_back()
         print(f'{len(answer)} of {len(edits)} changes so far ({checked.searched} runs):')
         print(show(answer), end='')
         print(f'not verified: stopped by {runner.why}')
@@ -141,6 +160,7 @@ def diff(args, runner):
         good_again = runner.repeat(attempt, []) if reverted else [attempt([])]
         if any(same_in_full(target, outcome) for outcome, _ in good_again):
             good_failed()
+    changes.put_back()
     print(f'{len(answer)} of {len(edits)} changes cause it ({checked.searched} runs):')
     print(show(answer), end='')
     print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
@@ -239,12 +259,19 @@ def file_changes(args, runner):
                              'keep apart (it ignores case in names); run whittle where names keep their case '
                              '(Linux, WSL)')
 
+    here = single and InPlace(args, runner, good[single], bad[single])
+
     def attempt(chosen):  # trees run inside the candidate folder; `{}` is the candidate (file or folder)
         files = materialize(slots, chosen, good, bad)
         if clash and unbuildable(files, good, clash):
             return Ran(UNBUILDABLE, 0.0)
+        if here and here.where != 'copy':  # two single files, where they are (GOOD = BAD: no slot)
+            return here.run(files.get(single, good[single]), len(chosen) == len(edits))
         folder = runner.workspace.stage(files, good)
-        return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
+        ran = runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
+        if here and here.watch.writes:
+            here.watch.undo()
+        return ran
 
     changed = {path for old, new, _ in slots for path in (old, new) if path}
     source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
@@ -254,4 +281,88 @@ def file_changes(args, runner):
     else:
         scope = InputScope(runner.workspace.root, paths=[p for p in args.inputs[:2] if os.path.isdir(p)],
                            relative_is_input=True)
-    return Changes(edits, rounds, attempt, show, source, scope, in_trees=not single)
+    changes = Changes(edits, rounds, attempt, show, source, scope, in_trees=not single)
+    if here:
+        changes.first, changes.put_back = here.first, here.put_back
+        changes.where = lambda: here.where
+        changes.settle = lambda target: here.settle(target, attempt, edits)
+    return changes
+
+
+class InPlace:
+    """Two single files, run where they are: BAD's runs before the search decide the target, GOOD's
+    are GOOD's own, from the start folder. Then BAD copied alone runs once: when it fails as there,
+    the search runs on copies side by side (`where` is 'copy'), else each candidate is written in
+    BAD's place, one at a time ('place'), BAD kept in BAD.whittle-backup and put back at the end.
+    Runs that write into the folders they run in go one at a time, each undone (Watch)."""
+
+    def __init__(self, args, runner, good, bad):
+        self.runner, self.good_path, self.bad_path = runner, args.inputs[0], args.inputs[1]
+        self.where = 'here'
+        self.place = Original(self.bad_path)
+        if os.path.lexists(self.place.backup):
+            raise SystemExit(f'whittle: {self.place.backup} is there: another whittle is '
+                             f'running candidates in place of {self.bad_path}, or a file of that '
+                             'name is in the way; wait for it to end, or move it')
+
+        def own(path):
+            path = os.path.normcase(path)
+            return path == os.path.normcase(self.place.backup) \
+                or (self.place.taken and path == os.path.normcase(self.place.path))
+        self.watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(self.good_path)),
+                            os.path.dirname(self.place.path)], own, [self.bad_path, self.good_path])
+        for path, data in ((self.bad_path, bad), (self.good_path, good)):  # one rewrites its input
+            with contextlib.suppress(OSError):
+                self.watch.kept[os.path.abspath(path)] = (data, os.stat(path).st_mtime_ns)
+        self.firsts = []
+        runner.workspace.put_back += [lambda: [self.place.put_back()], self.watch.finish]
+
+    def here(self, arg):
+        ran = self.runner.run(arg)
+        if self.watch.writes:
+            self.watch.undo()
+        return ran
+
+    def first(self):
+        self.firsts.append(self.runner.run(self.bad_path))
+        wrote = self.watch.first_run()
+        if wrote:
+            self.runner.fewer_jobs(1)
+            print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
+                  f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and '
+                  'removes what each run wrote before the next')
+
+    def run(self, data, is_bad):
+        if self.where == 'place':
+            self.place.write(data)
+            return self.here(self.bad_path)
+        with contextlib.suppress(IndexError):
+            if is_bad:
+                return self.firsts.pop()
+        return self.here(self.bad_path if is_bad else self.good_path)
+
+    def settle(self, target, attempt, edits):
+        self.where = 'copy'
+        copied = attempt(edits).outcome
+        if same_in_full(target, copied) \
+                and (target.lines is None or not target.lines.new([copied.text or ''])):
+            return
+        name = os.path.basename(self.bad_path)
+        try:
+            self.place.take()
+        except OSError as error:
+            print(f'whittle: copied alone, {name} fails otherwise ({copied}), and whittle '
+                  f'cannot write candidates in its place ({error.strerror or error}: '
+                  f'{error.filename}): the search runs on copies, so its answer may fail '
+                  'otherwise beside BAD')
+            return
+        self.where = 'place'
+        self.runner.fewer_jobs(1)
+        print(f'copied alone, {name} fails otherwise ({copied}), so whittle writes each candidate '
+              f'in its place, one at a time; it is in {shown(self.place.backup)} until whittle '
+              'puts it back')
+
+    def put_back(self):
+        line = self.place.put_back()
+        if line:
+            print(line, file=sys.stderr)

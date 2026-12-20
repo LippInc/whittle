@@ -35,6 +35,8 @@ class Workspace:
         self.staged = {}
         self.modes = {}
         self.latest = {}
+        self.put_back = []  # what remove() puts back first: an input written over, a build's output
+        self.said = []  # what that has to tell the user (it could not put something back)
 
     def stage(self, files, seed=None):
         """Write a candidate's files ({relative path: bytes}, None: absent) into this worker thread's own folder, which
@@ -127,8 +129,16 @@ class Workspace:
         return folder
 
     def remove(self):
-        """Delete every run folder; the runs in them must have ended."""
-        rmtree(self.root)
+        """Put back what runs in the user's folders changed (an input written over, a build's
+        output), then delete every run folder; the runs must have ended. Each step runs even when
+        one before it failed."""
+        try:
+            for put_back in self.put_back:
+                with contextlib.suppress(OSError):
+                    self.said.extend(line for line in put_back() if line)
+        finally:
+            self.put_back = []
+            rmtree(self.root)
 
 
 def survey(folder):

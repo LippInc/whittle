@@ -95,6 +95,13 @@ class CliTest(unittest.TestCase):
     def assertCleanExit(self, out):
         self.assertNotIn('Traceback', out, 'whittle must fail with one sentence, never a traceback')
 
+    def state(self, name, data=None):
+        """A file a test's script keeps its state in from run to run, in a folder of its own:
+        whittle puts back what runs write at the top of the input's folder and start folder."""
+        os.makedirs(os.path.join(self.dir, 'state'), exist_ok=True)
+        return self.write(f'state/{name}', data) if data is not None \
+            else os.path.join(self.dir, 'state', name)
+
 
 class ShrinkTest(CliTest):
     def test_a_different_key_is_a_different_failure(self):
@@ -412,13 +419,14 @@ class ShrinkTest(CliTest):
     def test_an_answer_that_does_not_fail_again_is_not_verified(self):
         # held-out attack: it printed "verified: fails as the target in 0/3 runs". Here BAD fails only the first 3
         # times its exact bytes run: the trust runs; the check of the answer runs them again and passes
-        script, log = self.write('seen.py', SEEN), os.path.join(self.dir, 'seen.log')
+        script, log = self.write('seen.py', SEEN), self.state('seen.log')
         code, out = whittle('shrink', self.write('in.txt', 'BAD'), '-j', '1', '--', PY, script, '{}', log)
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified: the answer fails as the target in 0/3 runs', out)
         self.assertNotIn('\nverified', out)
         good, bad = self.write('g.txt', 'a\nok\nb\n'), self.write('b.txt', 'a\nBAD\nb\n')
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', os.path.join(self.dir, 'seen2.log'))
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}',
+                            self.state('seen2.log'))
         self.assertEqual(code, 1, out)
         self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
         self.assertNotIn('so reverting just these ends this failure', out)
@@ -836,7 +844,7 @@ class FormatShrinkTest(CliTest):
     def test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too(self):
         # three runs can agree by chance (a set's order in a message); whittle runs the original again before its
         # second search, sees the whole error change, and compares fingerprints exactly instead
-        script, log = self.write('order.py', ORDER), os.path.join(self.dir, 'seen.log')
+        script, log = self.write('order.py', ORDER), self.state('seen.log')
         code, out, answer = self.shrink('sheet.txt', 'name=shop\ncurrency=EUR\n', PY, script, '{}', log,
                                         options=('-j', '1'))
         self.assertEqual(code, 0, out)
@@ -846,7 +854,7 @@ class FormatShrinkTest(CliTest):
         self.assertEqual(answer, b'currency=')
 
     def test_an_answer_whose_whole_error_differs_again_is_not_verified(self):
-        script, log = self.write('drifts.py', DRIFTS), os.path.join(self.dir, 'seen.log')
+        script, log = self.write('drifts.py', DRIFTS), self.state('seen.log')
         code, out, _ = self.shrink('in.txt', 'x\nBAD\ny\n', PY, script, '{}', log, options=('--runs', '2', '-j', '1'))
         self.assertEqual(code, 1, out)
         self.assertEqual(out.count('but with another whole error'), 2, out)  # the first answer, then the second one
@@ -1411,16 +1419,20 @@ class DiffTest(CliTest):
                 self.assertEqual(os.listdir(temp), [], out)
 
     def test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next(self):
-        # the same in shrink: a run that leaves a backup beside its input made the next run see two files
+        # the same in shrink: a run that leaves a backup beside its input made the next run see
+        # it. The runs of the original and of the saved answer are in the user's own folder now
+        # (it holds bak.py too), so the script looks for what a run left by name, not by count
         script = self.write('bak.py', 'import os, sys\nfolder = os.path.dirname(sys.argv[1])\n'
-                                      'if len(os.listdir(folder)) != 1:\n    raise RuntimeError("a backup is left")\n'
+                                      'if [n for n in os.listdir(folder)\n'
+                                      '        if n.endswith(".bak") or n == "made"]:\n'
+                                      '    raise RuntimeError("a backup is left")\n'
                                       'open(sys.argv[1] + ".bak", "w").close()\nos.makedirs(os.path.join(folder, "made"))\n'
                                       'if "BAD" in open(sys.argv[1]).read():\n    raise ValueError("bad")\n')
         path = self.write('in.txt', 'a\nb\nBAD\nc\n')
         code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BAD')
-        # the check of the saved answer runs in a run folder too: nothing a run makes lands in the user's folder
+        # what a run makes in the user's folder goes before the next run and when whittle ends
         self.assertEqual(sorted(os.listdir(self.dir)), ['bak.py', 'in.txt', 'in.whittled.txt'], out)
 
     @unittest.skipIf(os.name == 'nt', 'Windows does not keep a program out of a read-only folder')
@@ -1695,7 +1707,7 @@ class DiffTest(CliTest):
 
 class CheckTest(CliTest):
     def test_check_lists_every_outcome(self):
-        counter = os.path.join(self.dir, 'count')
+        counter = self.state('count')
         code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1, out)
         lines = ["2x  exit 1: KeyError: 'session' in <module>", '2x  exit 1: TimeoutError: upstream slow in <module>', '2x  pass']
@@ -1752,15 +1764,17 @@ class HostileTest(CliTest):
         self.assertIn('raise --timeout', out)
 
     def test_good_failing_only_during_the_search_is_called_flaky(self):
-        # GOOD passes its three runs before the search, then fails as the target on the 7th run (whether persistently
-        # or just once): the empty set, the search's first candidate, would be the answer ("0 of 1 changes cause it")
-        # without this check.
+        # GOOD passes its three runs before the search, then fails as the target on the 8th run
+        # (whether persistently or just once): the empty set, the search's first candidate, would be
+        # the answer ("0 of 1 changes cause it") without this check. (The 8th: since 2026-12-19 BAD
+        # runs once more, copied alone, before the search.)
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
         for op in ('>=', '=='):
-            counter = self.write(f'runs_{op == "=="}.txt', '0')
+            counter = self.state(f'runs_{op == "=="}.txt', '0')
             script = self.write(f'flaky_good_{op == "=="}.py', 'import sys\nn = int(open(sys.argv[2]).read()) + 1\n'
                                 'open(sys.argv[2], "w").write(str(n))\n'
-                                f'if "BOOM" in open(sys.argv[1]).read() or n {op} 7:\n    raise ValueError("boom")\n')
+                                f'if "BOOM" in open(sys.argv[1]).read() or n {op} 8:\n'
+                                '    raise ValueError("boom")\n')
             code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
             self.assertEqual(code, 1, (op, out))
             self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
@@ -1776,7 +1790,7 @@ class HostileTest(CliTest):
         good = self.write('g.txt', 'a=1\nb=2\nc=3\nd=4\n')
         bad = self.write('b.txt', 'a=10\nb=20\nc=30\nBOOM\n')
         for extra in ([], ['--max-runs', '18']):
-            counter = self.write(f'runs_{len(extra)}.txt', '0')
+            counter = self.state(f'runs_{len(extra)}.txt', '0')
             code, out = whittle('diff', good, bad, '-j', '1', *extra, '--', PY, script, '{}', counter)
             self.assertEqual(code, 1, (extra, out))
             self.assertIn('GOOD failed as the target during the search', out)
@@ -1787,7 +1801,8 @@ class HostileTest(CliTest):
                              'open(sys.argv[2], "w").write(str(n))\nd = open(sys.argv[1]).read()\n'
                              'if "BOOM" in d or (n >= 11 and "d=40" not in d): raise ValueError("boom")\n')
         bad2 = self.write('b2.txt', 'BOOM\nb=20\nc=30\nd=40\n')
-        code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}', self.write('runs_b2.txt', '0'))
+        code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}',
+                            self.state('runs_b2.txt', '0'))
         self.assertEqual(code, 1, out)
         self.assertIn('GOOD failed as the target during the search', out)
         self.assertNotIn('\nverified:', out)
@@ -2047,7 +2062,7 @@ class HostileTest(CliTest):
         self.assertCleanExit(out)
 
     def test_flaky_input_is_refused(self):
-        counter = os.path.join(self.dir, 'count')
+        counter = self.state('count')
         code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.py'), counter)
         self.assertEqual(code, 1)
         self.assertIn('ends in more than one way', out)
@@ -2205,7 +2220,7 @@ class EveryLineTest(CliTest):
     def test_a_search_again_runs_no_candidate_the_first_search_ran(self):
         # tester E t22, J T04: a search again began from the input and ran again what the first
         # search had run; its check is the first's and more, read from the same outcome
-        log = os.path.join(self.dir, 'seen.log')
+        log = self.state('seen.log')
         logged = self.write('logged.py', 'import runpy, sys\n'
                             'open(%r, "a").write(open(sys.argv[-1], "rb").read().hex() + "\\n")\n'
                             'sys.argv = sys.argv[1:]\n'

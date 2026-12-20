@@ -166,7 +166,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 
 ## Edge cases, and the test behind each
 
-`tests/test_readme.py` fails if any named test is missing, so claims cannot outlive their tests.
+`tests/test_readme.py` fails if a named test is missing.
 
 | Input | What whittle does | Test |
 |---|---|---|
@@ -242,14 +242,15 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | a command that hangs, no `--timeout` | after 10 s, one line: whittle waits; `--timeout` helps | `test_a_run_with_no_timeout_says_it_is_waiting`, `test_short_runs_one_after_another_are_no_hang`, `test_a_run_under_a_timeout_says_nothing` |
 | Ctrl-C (or SIGTERM, SIGHUP) while a run hangs (before or during search) | stops at once, Windows too: exit 130 (signal: its own code), runs killed, folders gone; mid-search keeps the best so far, unchecked | `test_ctrl_c_is_not_held_up_by_a_run_that_hangs`, `test_ctrl_c_in_the_first_runs_exits_130_and_kills_them`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c` |
 | a child left in background (`setsid`, daemon, `start /b`) | killed after each run (macOS: see Limits) | `test_what_a_run_leaves_in_the_background_is_killed`, `test_a_child_that_leaves_its_process_group_is_killed_too` |
-| a run that deletes, rewrites (even within a clock tick), replaces (by folder or link) or adds files | next run gets GOOD's files alone (by size, time, mode, Linux/macOS ctime, else bytes); links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
+| a run that deletes, rewrites (even within a clock tick), replaces (by folder or link) or adds files | next run gets GOOD's files alone; links never followed | `test_a_run_that_changes_its_tree_does_not_leak_into_the_next`, `test_what_a_run_creates_in_its_folder_is_gone_before_the_next`, `test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next`, `test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content`, `test_a_rewrite_out_of_the_latest_tick_is_seen_by_its_size`, `test_a_rewrite_that_keeps_the_old_time_is_seen_by_its_size`, `test_a_same_size_rewrite_that_keeps_the_old_time_is_seen_by_its_change_time`, `test_a_run_that_swaps_a_file_and_a_folder_gets_goods_tree_back` |
 | a run leaving read-only files (git repo), or making GOOD's files or folders read-only | next run gets writable files; work folders go | `test_work_folders_go_even_when_a_run_leaves_read_only_files`, `test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back`, `test_folders_a_run_made_read_only_or_unreadable_still_go`, `test_a_run_that_locks_its_own_folder_gets_a_new_one`, `test_a_run_that_makes_a_file_read_only_does_not_stop_the_search`, `test_a_run_that_makes_a_file_read_only_gets_a_writable_copy_back` |
 | a script named relative to start folder, in a folder diff | hint: command runs inside each copy | `test_a_relative_script_in_a_folder_diff_gets_a_hint` |
 | a command with no `{}` | candidate on stdin | `test_stdin_is_fed_when_there_is_no_placeholder` |
+| an input needing neighbours (import, `conftest.py`) or a command writing its folder | run in place, files put back | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back` |
 | **The search itself** (generated cases) | | |
 | any failure on up to 10 units | 1-minimal: brute force agrees | `test_answer_is_one_minimal_by_brute_force` |
 | same search, one run at a time | runs exactly what textbook ddmin runs | `test_runs_exactly_what_a_sequential_ddmin_runs` |
-| `-j 1` and `-j 8` | same answer | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
+| `-j 1` and `-j 8` | same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
 | any subset of a diff's changes | same files a reference patcher builds | `test_any_subset_of_edits_matches_a_reference_patch` |
 | blocks at every indentation level | lose no byte | `test_blocks_lose_no_byte_at_any_level` |
 | `--max-runs`, or Ctrl-C mid-round | stops with the best so far (Ctrl-C: exit 130, no check); never past `--max-runs` runs, first runs and check included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best` |
@@ -291,7 +292,7 @@ $ python3 tests/real/hostile_survey.py
 - 1-minimal is not minimal: coupled changes both stay. Binary files change whole.
 - Links: files copied; folder/junction links skipped; git links and submodules skipped.
 - First and last 64 KB per stream plus error lines between. Empty folders skipped; scripts run by interpreter (`sh run.sh`).
-- Run outputs are cleared between runs; on Windows same-size rewrites keeping old mtime go unseen. `shrink` stages the file alone; git revisions read the current repo root.
+- On Windows same-size rewrites keeping old mtime go unseen. Inputs needing neighbours, or commands writing their folder, may run one at a time; git revisions read the current repo root.
 - Each indent level is a round; unshrinkable inputs cost about four runs per token (`--max-runs` caps it; `shrink` needs 2x `--runs`, `diff` 5x; `-j` affects partial stops; second search can double runs).
 - macOS lacks subreaper (detached daemons outlive runs); `SIGKILL` leaves a work folder.
 - `KEY=VALUE` breaks multiline values (use `env -0`). `{}` substitutes inside words too. The line check is one-way.

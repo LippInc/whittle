@@ -377,7 +377,8 @@ def runs_as_here(runner, target, copy, side, name, place, siblings):
 
     straight = runner.args.in_place and not any('{}' in word for word in runner.cmd)
     if straight:
-        side, cannot, how = None, '', 'the command has no `{}`, so the program finds it by its name'
+        side, cannot = None, ''
+        how = f'the command has no `{{}}` and the program finds {name} by its name'
     else:
         copied = copy()
         if alike(copied):

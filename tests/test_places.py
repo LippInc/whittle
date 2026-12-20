@@ -440,7 +440,8 @@ class InPlaceOptInTest(CliTest):
         self.assertIn('target: exit 1: ValueError: too many values', out)  # the file's own bug
         self.assertEqual(code, 0, out)
         self.assertNotIn('copied alone', out)  # straight to its place
-        self.assertIn('in its place (--in-place)', out)
+        self.assertIn('the command has no `{}` and the program finds kvparse.py by its name, so '
+                      'whittle writes each candidate in its place (--in-place)', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         answer = read(os.path.join(self.dir, 'src', 'kvparse.whittled.py'))
         self.assertTrue(0 < len(answer) < len(PARSER), answer)

@@ -26,8 +26,7 @@ from .workspace import Workspace
 
 
 KEEP = 65536  # bytes read from each end of a run's stdout and of its stderr (all of a stream up to twice this)
-# bytes of a long output's middle searched for lines that look like an error
-MIDDLE = 16 * 1024 * 1024
+MIDDLE = 16 * 1024 * 1024  # bytes of a long output's middle searched for lines that look like an error
 ERROR_WORD = re.compile(ERRORISH.pattern.encode(), re.I)  # output.ERRORISH in bytes: the middle is searched undecoded
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why

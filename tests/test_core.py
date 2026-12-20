@@ -40,12 +40,19 @@ from whittlelib.shrink import letters  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
 
 
+class FakeRunner(SimpleNamespace):
+    """What ddmin needs from a Runner: options, a pool and a map over it, and the runs made (here: the predicate's
+    calls, which each test appends to `processes`)."""
+
+    @property
+    def run_count(self):
+        return len(self.processes)
+
+
 def fake_runner(jobs=4, max_runs=None):
-    """What ddmin needs from a Runner: options, a pool and a map over it, and the list of runs (here: the
-    predicate's calls)."""
     pool = ThreadPoolExecutor(jobs)
-    return SimpleNamespace(args=SimpleNamespace(jobs=jobs, max_runs=max_runs), pool=pool, runs=[],
-                           map=lambda fn, items: list(pool.map(fn, items)))
+    return FakeRunner(args=SimpleNamespace(jobs=jobs, max_runs=max_runs), pool=pool, processes=[],
+                      map=lambda fn, items: list(pool.map(fn, items)))
 
 
 def search(units, interesting, jobs=4, max_runs=None):
@@ -55,7 +62,7 @@ def search(units, interesting, jobs=4, max_runs=None):
     def fails(candidate):
         with lock:
             calls.append(candidate)
-            runner.runs.append(candidate)
+            runner.processes.append(candidate)
         return interesting({units[i] for i in candidate})
     try:
         answer = ddmin(range(len(units)), fails, runner, better.append)
@@ -156,7 +163,7 @@ class DdminTest(unittest.TestCase):
                 runner = fake_runner(jobs, cap)
 
                 def fails(candidate, runner=runner):
-                    runner.runs.append(candidate)
+                    runner.processes.append(candidate)
                     return {3, 60} <= set(candidate)
                 with self.subTest(jobs=jobs, cap=cap):
                     with self.assertRaises(Stop):
@@ -164,7 +171,7 @@ class DdminTest(unittest.TestCase):
                             ddmin(range(64), fails, runner, lambda _: None)
                         finally:
                             runner.pool.shutdown()
-                    self.assertLessEqual(len(runner.runs), cap)
+                    self.assertLessEqual(runner.run_count, cap)
 
     def test_an_interrupt_keeps_the_best_answer_so_far(self):
         # Ctrl-C arrives as KeyboardInterrupt in the middle of a round (here: raised by the sixth run). The runs still
@@ -174,8 +181,8 @@ class DdminTest(unittest.TestCase):
         runner.progress = SimpleNamespace(show=lambda status=None: None)
 
         def fails_on(units):
-            runner.runs.append(units)
-            if len(runner.runs) == 6:
+            runner.processes.append(units)
+            if runner.run_count == 6:
                 raise KeyboardInterrupt
             return 37 in units
         out = io.StringIO()
@@ -193,7 +200,7 @@ class DdminTest(unittest.TestCase):
         # fix its own bookkeeping took 235 s and 261 MB for 4,000 units (memory grew with the square of the units,
         # time with the cube); a judge's large file that will not shrink looked hung.
         size, runner = 4000, fake_runner(jobs=4)
-        fails = lambda candidate: runner.runs.append(1) or len(candidate) == size
+        fails = lambda candidate: runner.processes.append(1) or len(candidate) == size
         tracemalloc.start()
         start = time.monotonic()
         try:
@@ -203,7 +210,7 @@ class DdminTest(unittest.TestCase):
             tracemalloc.stop()
             runner.pool.shutdown()
         self.assertEqual(len(answer), size)
-        self.assertEqual(len(runner.runs), 4 * size - 5)  # every chunk and every complement at every split, once
+        self.assertEqual(runner.run_count, 4 * size - 5)  # every chunk and every complement at every split, once
         self.assertLess(peak, 30_000_000)  # 2 MB measured
         self.assertLess(time.monotonic() - start, 60)  # 3 s measured (tracemalloc off)
 
@@ -2130,12 +2137,12 @@ class ProgressTest(unittest.TestCase):
         runner, err = self.runner(live=True), io.StringIO()
         with contextlib.redirect_stderr(err):
             runner.progress.show('round 1 of 2: 5 pieces left')
-            runner.runs.extend([None] * 1234)
+            runner.processes.extend([None] * 1234)
             runner.progress.show()  # within a second of the last line: not drawn again
             runner.progress.drawn_at -= 2
             runner.progress.show()
             runner.progress.show('')
-        runner.runs.clear()  # they stood in for runs; close() must not try to stop them
+        runner.processes.clear()  # they stood in for runs; close() must not try to stop them
         self.assertEqual(err.getvalue().split('\r'), ['', '  round 1 of 2: 5 pieces left, 0 runs so far',
                                                        '  round 1 of 2: 5 pieces left, 1,234 runs so far',
                                                        ' ' * 48, ''])
@@ -2144,11 +2151,11 @@ class ProgressTest(unittest.TestCase):
         runner, err = self.runner(live=True), io.StringIO()
         with contextlib.redirect_stderr(err):
             runner.progress.show(f'round 1 of 1: {pieces(1)} left')
-            runner.runs.append(None)
+            runner.processes.append(None)
             runner.progress.drawn_at -= 2
             runner.progress.show()
             runner.progress.show('')
-        runner.runs.clear()
+        runner.processes.clear()
         self.assertEqual(err.getvalue().split('\r')[1:3], ['  round 1 of 1: 1 piece left, 0 runs so far',
                                                           '  round 1 of 1: 1 piece left, 1 run so far '])  # padded over the longer line
         self.assertEqual([pieces(0), pieces(2), pieces(1234)], ['0 pieces', '2 pieces', '1,234 pieces'])
@@ -2257,7 +2264,7 @@ class WaitTest(unittest.TestCase):
         runner.closing = True
         with self.assertRaises(Stop):
             runner.run()
-        self.assertEqual(runner.runs, [])
+        self.assertEqual(runner.processes, [])
 
     def test_a_run_that_starts_while_whittle_closes_is_killed(self):
         # close() lists the runs to kill while a worker thread may be starting one; that run must end itself
@@ -2274,7 +2281,7 @@ class WaitTest(unittest.TestCase):
         with mock.patch.object(subprocess, 'Popen', popen_as_close_begins):
             runner.run()
         self.assertLess(time.monotonic() - start, 30)
-        self.assertIsNotNone(runner.runs[0].poll())
+        self.assertIsNotNone(runner.processes[0].poll())
 
     def test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best(self):
         # Ctrl-C during a hanging search run must stop at once, exit 130, launch no check runs, delete work folders,

@@ -37,7 +37,7 @@ def search_cap(runner):
 
 def has_room(runner, runs):
     """May `runs` more runs start under --max-runs?"""
-    return not runner.args.max_runs or len(runner.runs) + runs <= runner.args.max_runs
+    return not runner.args.max_runs or runner.run_count + runs <= runner.args.max_runs
 
 
 def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2):
@@ -75,9 +75,9 @@ def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2
             if not ahead:
                 return None, None
             cap = search_cap(runner)
-            if cap is not None and len(runner.runs) >= cap:
+            if cap is not None and runner.run_count >= cap:
                 raise Stop
-            room = runner.args.jobs if cap is None else cap - len(runner.runs)
+            room = runner.args.jobs if cap is None else cap - runner.run_count
             batch = {}
             for k, _, candidate in ahead:
                 if k not in cache and len(batch) < min(room, runner.args.jobs):

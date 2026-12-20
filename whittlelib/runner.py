@@ -104,21 +104,21 @@ class Runner:
     No shell: the words after `--` are passed as they are, `{}` becomes the candidate's path, and when there is no
     `{}` a candidate file is fed on stdin. stdout and stderr go to two temp files, of which at most the first and the
     last 64 KB of each are read (`head_and_tail`): a run that floods the terminal cannot fill memory, nor hide an
-    error by printing more after it. Every run is kept in `runs` (list.append is atomic, so worker threads need no
-    lock), which is also the run count. On POSIX each run leads its own process group, and the whole group is
-    killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux what left
-    the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
+    error by printing more after it. Every run's process is kept in `processes` (list.append is atomic, so worker
+    threads need no lock); `run_count` is their number. On POSIX each run leads its own process group, and the whole
+    group is killed when the run ends, so a `server &` it left behind cannot pile up over a thousand runs; on Linux
+    what left the group too (see reap); on Windows each run has a Job Object (see windows_jobs).
     """
 
     def __init__(self, cmd, args, as_program=False):
         self.cmd = [shutil.which(cmd[0]) or cmd[0]] + cmd[1:]  # resolves pytest.exe / npm.cmd on Windows
         self.args = args
         self.timeout = args.timeout
-        self.runs = []
+        self.processes = []  # every run's process, in the order they started
         self.pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         self.matcher = args.match and multiprocessing.get_context('spawn').Pool(1, helper_start)  # see matches()
         self.workspace = Workspace()
-        self.progress = ProgressLine(self.runs)
+        self.progress = ProgressLine(self.processes)
         self.waiting_said = False  # whether the 'no timeout, still waiting' line was shown
         self.closing = False  # set by close(): no new run may start
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
@@ -131,9 +131,28 @@ class Runner:
         self.reaping = as_program and subreaper()  # Linux, as a program only (see reap)
         self.own = children() if self.reaping else set()  # whittle's own helpers (--match's), never reaped
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
-        # the runs a search may reach, under --max-runs: one with every line in its check
-        self.limit = None
+        self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)
         self.watches = []  # places.Watch: the user's folders, looked at around each run
+
+    @property
+    def run_count(self):
+        """How many runs have started: what --max-runs caps."""
+        return len(self.processes)
+
+    @property
+    def runs(self):
+        """`processes` under their older name, still read by shrink.py and diff.py."""
+        return self.processes
+
+    def set_input(self, scope, source=None):
+        """What the fingerprints know of the input: `scope` (InputScope), the files whose stack frame line numbers
+        stay masked; `source` (Source), its text, for the strict fingerprint (None: none is made, as in check)."""
+        self.inputs, self.source = scope, source
+
+    def limit_search(self, more):
+        """Let a search make at most `more` runs from here (None: no such limit; --max-runs still holds). A search
+        with every line in its check takes this on top of --max-runs (see search_cap)."""
+        self.limit = None if more is None else self.run_count + more
 
     def run(self, arg=None, cwd=None, env=None, alias=None):
         """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the
@@ -147,10 +166,8 @@ class Runner:
     def run_once(self, arg, cwd, env, alias):
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
-        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays
-        # empty
-        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1',
-                   **{RUN_MARK: mark})
+        # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays empty
+        env = dict(os.environ if env is None else env, PYTHONDONTWRITEBYTECODE='1', **{RUN_MARK: mark})
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err, \
                 open(arg if feed else os.devnull, 'rb') as stdin:
             if self.closing:
@@ -165,7 +182,7 @@ class Runner:
                     proc.job = job
                 proc.started, proc.mark = start, mark  # for the notice in map(); for reap()
                 self.alive.add(proc)
-                self.runs.append(proc)
+                self.processes.append(proc)
             if self.closing:  # close() began while it started: it may have missed this run, so it ends here
                 kill_tree(proc)
             self.progress.show()
@@ -275,7 +292,7 @@ class Runner:
         results = self.map(lambda _: attempt(candidate), range(self.args.runs))
         late = [i for i, ran in enumerate(results) if ran.outcome == 'timeout']
         if late and self.args.timeout is None and self.timeout is not None and not self.interrupted \
-                and (not self.args.max_runs or len(self.runs) + len(late) <= self.args.max_runs):
+                and (not self.args.max_runs or self.run_count + len(late) <= self.args.max_runs):
             own, self.timeout = self.timeout, self.timeout * PATIENCE
             try:
                 again = self.map(lambda _: attempt(candidate), late)
@@ -318,7 +335,7 @@ class Runner:
     def oldest_run(self):
         """How many seconds the longest-running run still going has run (0 when none is): many short runs one
         after another add up to no hang."""
-        return max((time.monotonic() - proc.started for proc in self.runs if proc.poll() is None), default=0)
+        return max((time.monotonic() - proc.started for proc in self.processes if proc.poll() is None), default=0)
 
     def stop_search(self, interrupted):
         """Ctrl-C (`interrupted`) or --max-runs ended the search: nothing more is searched, and what still runs is
@@ -330,7 +347,7 @@ class Runner:
 
     def stop_all(self):
         """Ctrl-C or --max-runs: kill every run still alive, so no orphan keeps the machine busy."""
-        for proc in [p for p in self.runs if p.poll() is None]:
+        for proc in [p for p in self.processes if p.poll() is None]:
             kill_tree(proc)
 
     def close(self):
@@ -353,8 +370,8 @@ class ProgressLine:
     """One line on the terminal that says what the search is doing and how many runs it has made, so a long search
     is visibly alive. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
 
-    def __init__(self, runs):
-        self.runs = runs  # the runner's list of runs: its length is the count shown
+    def __init__(self, processes):
+        self.processes = processes  # the runner's runs, as processes: their number is the count shown
         self.live = bool(sys.stderr) and sys.stderr.isatty()
         self.status = ''  # what the search is doing
         self.drawn_at = 0.0  # when the line was last drawn
@@ -371,7 +388,7 @@ class ProgressLine:
             elif time.monotonic() - self.drawn_at < 1:
                 return
             self.drawn_at = time.monotonic()
-            count = len(self.runs)
+            count = len(self.processes)
             line = f'  {self.status}, {count:,} run{"" if count == 1 else "s"} so far' if self.status else ''
             if line or self.width:
                 sys.stderr.write('\r' + line.ljust(self.width) + ('' if line else '\r'))

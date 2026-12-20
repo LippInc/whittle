@@ -92,11 +92,12 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
     count when alike(target, outcome); `check(answer, strict)`: the outcomes of the answer's check runs, and whether
     the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the original again (see
     steady); `what(answer)`: the answer's size, as search_again says it."""
-    lined, runs_before, first_runs, set_aside = False, len(runner.runs), None, None
+    lined, runs_before, first_runs, set_aside = False, runner.run_count, None, None
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = search(alike)
-        searched, runner.limit = len(runner.runs), None
+        searched = runner.run_count
+        runner.limit_search(None)
         first_runs = searched - runs_before if first_runs is None else first_runs  # the first search's runs
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
@@ -113,7 +114,7 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
             # a search with every line in its check takes at most twice the first's runs (LINED_RUNS at least): where
             # each run prints a line the original never did, it tries every candidate
             lined = True
-            runner.limit = len(runner.runs) + max(2 * first_runs, LINED_RUNS)
+            runner.limit_search(max(2 * first_runs, LINED_RUNS))
             continue
         if done or strict:  # the mode is done with it, or whole errors were compared already: NOT verified
             return checked
@@ -121,7 +122,7 @@ def search_and_check(runner, target, strict, search, check, attempt, original, w
             return checked  # no second search would help, or there is no room for one (see search_again)
         set_aside = (what(answer), checked.how_it_differs())
         strict = True  # once: a second answer that fails otherwise is NOT verified
-        runner.limit = len(runner.runs) + max(2 * first_runs, LINED_RUNS) if lined else None
+        runner.limit_search(max(2 * first_runs, LINED_RUNS) if lined else None)
 
 
 class Outcomes:
@@ -157,7 +158,7 @@ def search_lined(runner, attempt, original, target, checked, what):
     did: run the original again (it may print that too, now and then) and, if the answer still does,
     say so and whether there is room under --max-runs for a search with that check inside it."""
     cap = search_cap(runner)
-    if runner.stopped or (cap is not None and len(runner.runs) + runner.args.runs + 1 > cap):
+    if runner.stopped or (cap is not None and runner.run_count + runner.args.runs + 1 > cap):
         return False
     again = [outcome for outcome, _ in runner.repeat(attempt, original)]
     target.lines.add([outcome.text for outcome in again if outcome.text is not None])
@@ -228,7 +229,7 @@ def search_again(runner, attempt, original, target, ended, what):
     exactly: an answer that matched only through same()'s <str> is searched again too."""
     other = fails_otherwise(target, ended)
     cap = search_cap(runner)  # the original's runs again and one search run must fit under it
-    if other is None or runner.stopped or (cap is not None and len(runner.runs) + runner.args.runs + 1 > cap):
+    if other is None or runner.stopped or (cap is not None and runner.run_count + runner.args.runs + 1 > cap):
         return None
     if steady(runner, attempt, original, target):
         print(f'{what} fail as the target by its fingerprint, but with another whole error:\n'

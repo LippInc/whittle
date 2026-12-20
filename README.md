@@ -261,7 +261,7 @@ thin layer per mode (`shrink.py`, `diff.py`, `check.py`). `whittle.py` runs the 
 | `-j 1` and `-j 8` | same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs` |
 | any subset of a diff's changes | same files a reference patcher builds | `test_any_subset_of_edits_matches_a_reference_patch` |
 | blocks at every indentation level | lose no byte | `test_blocks_lose_no_byte_at_any_level` |
-| `--max-runs`, or Ctrl-C mid-round | stops with the best so far (Ctrl-C: exit 130, no check); never past `--max-runs` runs, first runs and check included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best` |
+| `--max-runs`, or Ctrl-C mid-round | stops with the best so far (Ctrl-C: exit 130, no check; a search still going after a minute says so once, on its own line); never past `--max-runs` runs, first runs and check included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case` |
 
 Each bad input below ends in one sentence, no traceback:
 
@@ -300,6 +300,7 @@ $ python3 tests/real/hostile_survey.py
 - Two bugs sharing exception, masked message and innermost frame, or differing only in input text, are one (`--match` pins one). Unquoted input echoes keep 120 characters.
 - Quoted keys up to 40 characters (missing keys: any length) stay; one varying per run looks flaky (`--match` pins it). Slash prose (`int/float`) stays distinct.
 - 1-minimal is not minimal: coupled changes both stay. Binary files change whole.
+- The same whole error is not the same cause: a Jest test cut from `"2h30m"` to `"2h"` still fails with the same Expected and Received values, now because the expectation is wrong, not the parser. Read the answer before you fix from it.
 - Links: files copied; folder/junction links skipped; git links and submodules skipped.
 - First and last 64 KB per stream plus error lines between. Empty folders skipped; scripts run by interpreter (`sh run.sh`).
 - On Windows same-size rewrites keeping old mtime go unseen. Inputs needing neighbours, or commands writing their folder, may run one at a time; git revisions read the current repo root.

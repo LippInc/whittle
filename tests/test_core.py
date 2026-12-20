@@ -34,7 +34,7 @@ from whittlelib.masking import mask, Source, Whole  # noqa: E402
 from whittlelib.output import InputScope, MESSAGE_TAIL  # noqa: E402
 from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
-from whittlelib.runner import decoded, head_and_tail, Runner, Stop  # noqa: E402
+from whittlelib.runner import decoded, head_and_tail, HINT, HINT_AFTER, Runner, Stop  # noqa: E402
 from whittlelib.search import ddmin, pieces, reduce  # noqa: E402
 from whittlelib.shrink import letters  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
@@ -2175,6 +2175,30 @@ class ProgressTest(unittest.TestCase):
         self.assertEqual(err.getvalue().split('\r')[1:3], ['  round 1 of 1: 1 piece left, 0 runs so far',
                                                           '  round 1 of 1: 1 piece left, 1 run so far '])  # padded over the longer line
         self.assertEqual([pieces(0), pieces(2), pieces(1234)], ['0 pieces', '2 pieces', '1,234 pieces'])
+
+    def test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case(self):
+        # a slow test runner (Jest, about a second a run) can keep a search going for minutes; after a minute the
+        # terminal is told, on a line of its own and only once, that Ctrl-C keeps the smallest failing case so far
+        runner, err = self.runner(live=True), io.StringIO()
+        progress = runner.progress
+        with contextlib.redirect_stderr(err):
+            progress.show('round 1 of 2: 5 pieces left')
+            progress.began -= HINT_AFTER - 1  # a second short of the minute: not yet
+            progress.drawn_at -= 2
+            progress.show()
+            self.assertNotIn('Ctrl-C', err.getvalue())
+            progress.began -= 2  # past the minute
+            progress.drawn_at -= 2
+            progress.show()
+            progress.show('round 2 of 2: 3 pieces left')
+            progress.drawn_at -= 2
+            progress.show()
+            progress.show('')
+        text = err.getvalue()
+        self.assertEqual(text.count('Ctrl-C'), 1)
+        line = '  round 1 of 2: 5 pieces left, 0 runs so far'
+        self.assertIn('\r' + ' ' * len(line) + '\r' + HINT + '\n\r' + line, text)  # the line cleared, the hint, the line
+        self.assertIn('smallest failing case found so far', HINT)
 
     def test_a_log_or_a_pipe_gets_nothing(self):
         runner, err = self.runner(live=False), io.StringIO()

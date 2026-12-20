@@ -452,9 +452,15 @@ class Runner:
         self.workspace.remove()
 
 
+HINT_AFTER = 60  # seconds into the search after which the progress line says, once, what Ctrl-C does
+HINT = '  a long search: Ctrl-C stops it and keeps the smallest failing case found so far (not checked)'
+
+
 class ProgressLine:
     """One line on the terminal that says what the search is doing and how many runs it has made, so a long search
-    is visibly alive. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
+    is visibly alive. A search still going after HINT_AFTER seconds says once, on a line of its own, that Ctrl-C
+    keeps what it has: with a slow test runner (Jest: about a second a run) a search can take minutes, and the
+    smallest case so far is already saved. Only on a terminal (`live`): a log, a pipe or a test sees nothing."""
 
     def __init__(self, processes):
         self.processes = processes  # the runner's runs, as processes: their number is the count shown
@@ -462,6 +468,8 @@ class ProgressLine:
         self.status = ''  # what the search is doing
         self.drawn_at = 0.0  # when the line was last drawn
         self.width = 0  # its length then, so a shorter line can cover it
+        self.began = None  # when the first status was drawn (the search's start), for the Ctrl-C line
+        self.hinted = False  # whether the Ctrl-C line was shown
         self.lock = threading.Lock()
 
     def show(self, status=None):
@@ -473,7 +481,13 @@ class ProgressLine:
                 self.status = status
             elif time.monotonic() - self.drawn_at < 1:
                 return
-            self.drawn_at = time.monotonic()
+            now = self.drawn_at = time.monotonic()
+            if self.status and self.began is None:
+                self.began = now
+            if self.status and not self.hinted and now - self.began >= HINT_AFTER:
+                self.hinted = True  # once: the line stays above the progress line
+                sys.stderr.write('\r' + ' ' * self.width + '\r' + HINT + '\n')
+                self.width = 0
             count = len(self.processes)
             line = f'  {self.status}, {count:,} run{"" if count == 1 else "s"} so far' if self.status else ''
             if line or self.width:

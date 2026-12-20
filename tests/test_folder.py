@@ -72,11 +72,49 @@ APP = ('import os\n\n\ndef run(x):\n    y = x + 1\n    logger.info(y)\n    retur
        'def other():\n    return os.getcwd()\n')
 
 
+# needs a neighbour `marker` and its own name (WANT, default data.txt), so copies and siblings fail
+# otherwise and candidates run in the input's place; sleeps SLOW s; ValueError when it holds BUG
+CHK = ('import os, sys, time\np = sys.argv[1]\nd = os.path.dirname(os.path.abspath(p))\n'
+       'if not os.path.exists(os.path.join(d, "marker")):\n    print("no marker"); sys.exit(3)\n'
+       'if os.path.basename(p) != os.environ.get("WANT", "data.txt"):\n'
+       '    print("wrong name"); sys.exit(2)\ndata = open(p, "rb").read()\n'
+       'time.sleep(float(os.environ.get("SLOW", "0")))\n'
+       'if b"BUG" in data:\n    raise ValueError("bug here")\n')
+# sleeps SLOW s (default 2), then exits 1 when the input holds BUG
+SLOW = ('import os, sys, time\ntime.sleep(float(os.environ.get("SLOW", "2")))\n'
+        'sys.exit(1 if b"BUG" in open(sys.argv[1], "rb").read() else 0)\n')
+# a test runner of its own: imports the file by its module name beside a neighbour it needs (as
+# pytest with a conftest.py), runs its test_ functions
+RUNNER = ('import importlib, os, sys\npath = os.path.abspath(sys.argv[1])\n'
+          'sys.path.insert(0, os.path.dirname(path))\nimport helper\n'
+          'mod = importlib.import_module(os.path.splitext(os.path.basename(path))[0])\n'
+          'for name in sorted(dir(mod)):\n    if name.startswith("test_"):\n'
+          '        getattr(mod, name)()\nprint("all passed")\n')
+
+
 class Project(CliTest):
     """test_places' helpers, without its tests (a subclass of PlacesTest would run them again)."""
+    def setUp(self):
+        super().setUp()
+        test_places.isolated(self)
+
     run_here = test_places.PlacesTest.run_here
     slow_project = test_places.PlacesTest.slow_project
     wait_for = test_places.PlacesTest.wait_for
+
+    def start(self, *args, env=None):
+        log = open(os.path.join(tempfile.mkdtemp(prefix='whittle-log-'), 'log'), 'w+b')
+        self.addCleanup(lambda: remove(os.path.dirname(log.name)))
+        self.addCleanup(log.close)
+        proc = subprocess.Popen([PY, WHITTLE, *args], cwd=self.dir, stdout=log,
+                                stderr=subprocess.STDOUT, env=env or self.env)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        return proc, log
+
+    def finish(self, proc, log):
+        proc.wait(600)
+        log.seek(0)
+        return log.read().decode('utf-8', 'replace').replace('\r\n', '\n')
 
 
 class FolderTest(Project):
@@ -85,20 +123,6 @@ class FolderTest(Project):
         folder = tempfile.mkdtemp(prefix='whittle-count-')
         self.addCleanup(remove, folder)
         return os.path.join(folder, 'count')
-
-    def start(self, *args, env=None):
-        log = open(os.path.join(tempfile.mkdtemp(prefix='whittle-log-'), 'log'), 'w+b')
-        self.addCleanup(lambda: remove(os.path.dirname(log.name)))
-        self.addCleanup(log.close)
-        proc = subprocess.Popen([PY, WHITTLE, *args], cwd=self.dir, stdout=log,
-                                stderr=subprocess.STDOUT, env=env)
-        self.addCleanup(lambda: proc.poll() is None and proc.kill())
-        return proc, log
-
-    def finish(self, proc, log):
-        proc.wait(600)
-        log.seek(0)
-        return log.read().decode('utf-8', 'replace').replace('\r\n', '\n')
 
     def wait_runs(self, counter, proc, n):
         deadline = time.monotonic() + 120
@@ -117,7 +141,7 @@ class FolderTest(Project):
             self.write(name, data)
         counter = self.counter()
         proc, log = self.start('shrink', 'data.txt', '--max-runs', '400', '--', PY, 'prog.py', '{}',
-                               env=dict(os.environ, WT_COUNTER=counter))
+                               env=dict(self.env, WT_COUNTER=counter))
         self.wait_runs(counter, proc, 10)
         for name, data in files.items():
             self.write(name, data)
@@ -142,7 +166,7 @@ class FolderTest(Project):
         self.assertNotIn('passes in all 3 runs', out)
         # as after 3 runs of yours
         self.assertEqual(read(os.path.join(self.dir, 'counter.txt')), b'3', out)
-        self.assertIn('your command made: counter.txt; left as its runs left them', out)
+        self.assertIn('counter.txt changed while whittle ran', out)
 
     # (b1) a lock file the first run leaves makes the user's second run fail otherwise
     def test_a_lock_file_a_run_leaves_is_seen_by_the_next_and_never_verified_away(self):
@@ -172,7 +196,7 @@ class FolderTest(Project):
     # (c) 1: a user's file made mid-run, with the name of one the first run made
     def test_a_file_you_make_while_whittle_runs_is_kept_though_a_run_made_one_of_that_name(self):
         out = self.made_later({'summary.txt': b"MY OWN NOTES, not the program's\n"})
-        self.assertIn('your command made: summary.txt', out)
+        self.assertIn('summary.txt changed while whittle ran', out)
 
     # (c) 2: user files made mid-run whose names start with the answer's name
     def test_a_file_you_make_while_whittle_runs_named_like_its_answer_is_kept(self):
@@ -186,7 +210,7 @@ class FolderTest(Project):
         self.write('settings.ini', '[main]\ncolor=blue\n')
         counter = self.counter()
         proc, log = self.start('shrink', 'data.txt', '--max-runs', '400', '--', PY, 'prog.py', '{}',
-                               env=dict(os.environ, WT_COUNTER=counter))
+                               env=dict(self.env, WT_COUNTER=counter))
         self.wait_runs(counter, proc, 10)
         path = os.path.join(self.dir, 'settings.ini')
         mine = read(path) + b'user_added=1\n'
@@ -197,20 +221,22 @@ class FolderTest(Project):
         self.assertEqual(read(path), mine, out)
         self.assertIn('settings.ini', out)  # named: changed since a run last wrote it, left
 
-    # R2's other half: a file that was there before, rewritten by the runs and not touched since,
-    # goes back to its bytes from before whittle; what the command made stays
-    def test_a_file_the_runs_rewrote_goes_back_and_what_they_made_stays(self):
+    # the lead's rule (loc-fix): whittle never writes a file that was there before back; what the
+    # runs rewrote or made stays as they left it, as after the user's own runs, and is named
+    def test_a_file_the_runs_rewrote_or_made_is_left_as_they_left_it_and_named(self):
         self.write('prog.py', PROG)
         self.write('data.txt', INPUT)
         self.write('settings.ini', '[main]\ncolor=blue\n')
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'data.txt', '--', PY, 'prog.py', '{}')
         self.assertEqual(code, 0, out)
-        after = snapshot(self.dir, {'data.whittled.txt', 'summary.txt'})
-        self.assertEqual(after, before, out)  # settings.ini put back
+        after = snapshot(self.dir, {'data.whittled.txt', 'summary.txt', 'settings.ini'})
+        self.assertEqual(after, {k: v for k, v in before.items() if k != 'settings.ini'}, out)
+        settings = read(os.path.join(self.dir, 'settings.ini')).replace(b'\r\n', b'\n')
+        self.assertTrue(settings.startswith(b'[main]\ncolor=blue\nlast_run=prog\n'), settings)
         made = read(os.path.join(self.dir, 'summary.txt')).replace(b'\r\n', b'\n')
         self.assertEqual(made, b'made by prog\n')
-        self.assertIn('your command made: summary.txt; left as its runs left them', out)
+        self.assertIn('2 file(s): settings.ini, summary.txt changed while whittle ran', out)
 
     # R2: the bytecode Python writes for whittle's candidates beside the input goes; the user's
     # stays as it was
@@ -237,7 +263,7 @@ class FolderTest(Project):
         with open(out_path, 'wb') as out:
             code = subprocess.run([PY, WHITTLE, 'shrink', 'data.txt', '--', PY, 'prog.py', '{}'],
                                   cwd=self.dir, stdout=out, stderr=subprocess.STDOUT,
-                                  env=dict(os.environ, PYTHONUNBUFFERED='1'),  # each line as said
+                                  env=dict(self.env, PYTHONUNBUFFERED='1'),  # each line as said
                                   timeout=600).returncode
         said = read(out_path).decode('utf-8', 'replace')
         self.assertEqual(code, 0, said)
@@ -256,6 +282,174 @@ class FolderTest(Project):
         self.assertNotIn('beside it', out)
 
 
+class ReviewTest(Project):
+    """The fresh review of the location build (review-loc-r8-opus.md): one test per finding."""
+
+    def lines(self, n, bug_at):
+        return ''.join(f'row {i} of the data file{" BUG" if i == bug_at else ""}\n'
+                       for i in range(n))
+
+    def wait_until(self, proc, done, seconds=60):
+        deadline = time.monotonic() + seconds
+        while not done() and time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.05)
+        self.assertTrue(done(), 'never happened')
+
+    # HIGH-1: a save while the first run goes was taken for the command's and written back over
+    def test_your_edit_saved_while_the_first_run_goes_is_kept(self):
+        self.write('slow.py', SLOW)
+        self.write('a.txt', self.lines(6, 3))
+        self.write('notes.txt', 'my notes v1\n')
+        proc, log = self.start('shrink', 'a.txt', '--', PY, 'slow.py', '{}')
+        time.sleep(1.2)  # whittle's first run sleeps 2 s
+        self.write('notes.txt', 'my notes v2 - important edit\n')
+        out = self.finish(proc, log)
+        self.assertEqual(read(os.path.join(self.dir, 'notes.txt')),
+                         b'my notes v2 - important edit\n', out)
+        self.assertIn('notes.txt changed while whittle ran', out)
+
+    # HIGH-2: another whittle's candidate, copied at this whittle's start, was written back over
+    # the original that other whittle had put back
+    def test_another_whittles_candidates_are_never_written_back(self):
+        self.write('chk.py', CHK)
+        self.write('slow.py', SLOW)
+        self.write('marker', '')
+        self.write('a.txt', self.lines(8, 5))
+        original = self.lines(30, 17).encode()
+        self.write('b.txt', original)
+        other, other_log = self.start('shrink', 'b.txt', '--', PY, 'chk.py', '{}',
+                                      env=dict(self.env, WANT='b.txt', SLOW='0.4'))
+        backup = os.path.join(self.dir, 'b.txt.whittle-backup')
+        self.wait_until(other, lambda: os.path.exists(backup))
+        time.sleep(1)
+        this = self.run_here('shrink', 'a.txt', '--', PY, 'slow.py', '{}')[1]
+        theirs = self.finish(other, other_log)
+        self.assertEqual(read(os.path.join(self.dir, 'b.txt')), original, this + theirs)
+        self.assertFalse(os.path.exists(backup))
+
+    # MED-1: in place mode, a save to the input was overwritten by the next candidate or the end
+    def test_your_edit_to_the_input_while_candidates_run_in_its_place_is_kept(self):
+        self.write('chk.py', CHK)
+        self.write('marker', '')
+        original = self.lines(40, 21).encode()
+        self.write('data.txt', original)
+        proc, log = self.start('shrink', 'data.txt', '--', PY, 'chk.py', '{}',
+                               env=dict(self.env, SLOW='0.3'))
+        backup = os.path.join(self.dir, 'data.txt.whittle-backup')
+        self.wait_until(proc, lambda: os.path.exists(backup))
+        time.sleep(1.5)
+        self.write('data.txt', 'USER FIX: line two fixed\n')
+        out = self.finish(proc, log)
+        self.assertEqual(proc.returncode, 1, out)
+        self.assertEqual(read(os.path.join(self.dir, 'data.txt')), b'USER FIX: line two fixed\n',
+                         out)
+        self.assertEqual(read(backup), original, out)
+        self.assertIn('data.txt changed while whittle ran', out)
+
+    def dead_session(self, name, folder, held, original, written):
+        """A session of a whittle killed with FILE holding `held` and its original in the backup."""
+        path = os.path.join(folder, 'f.txt')
+        with open(path, 'wb') as f:
+            f.write(held)
+        with open(path + '.whittle-backup', 'wb') as f:
+            f.write(original)
+        dead = subprocess.Popen([PY, '-c', 'pass'])
+        dead.wait()
+        os.makedirs(self.sessions, exist_ok=True)
+        with open(os.path.join(self.sessions, name), 'w') as f:
+            json.dump({'input': path, 'backup': path + '.whittle-backup',
+                       'written': [hashlib.sha256(w).hexdigest() for w in written],
+                       'pid': dead.pid}, f)
+        return path
+
+    # MED-2: one killed session whittle could not put back stopped every recovery, silently; the
+    # user's next whittle on that file read "another whittle is running"
+    def test_a_killed_session_that_cannot_be_put_back_is_said_and_the_others_recovered(self):
+        held_folder = os.path.join(self.dir, 'held')
+        other_folder = os.path.join(self.dir, 'other')
+        os.makedirs(held_folder)
+        os.makedirs(other_folder)
+        held = self.dead_session('a.json', held_folder, b'my edit\n', b'ORIGINAL A\n',
+                                 [b'cand'])
+        other = self.dead_session('zzz.json', other_folder, b'cand', b'ORIGINAL B\n', [b'cand'])
+        if os.name == 'nt':  # an editor holds it open: it cannot be moved aside
+            holder = open(held, 'rb')
+            self.addCleanup(holder.close)
+        else:  # a folder whittle cannot rename in
+            os.chmod(held_folder, 0o555)
+            self.addCleanup(os.chmod, held_folder, 0o755)
+        code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(other), b'ORIGINAL B\n', out)  # the other session: recovered
+        self.assertIn('could not be put back', out)
+        self.assertIn('f.txt.whittle-backup', out)
+        self.write('held/data.txt', 'x\n')
+        code, out = self.run_here('shrink', held, '--', PY, '-c', 'pass')
+        self.assertEqual(code, 1, out)
+        self.assertNotIn('another whittle is running', out)
+        self.assertIn('could not be put back', out)
+        self.assertEqual(read(held), b'my edit\n')  # never written over
+
+    # LOW-1: the lock on a dead session is held while its input is put back, so a second start
+    # cannot recover it too
+    def test_a_dead_session_stays_locked_while_it_is_recovered(self):
+        self.dead_session('a.json', self.dir, b'cand', b'ORIGINAL\n', [b'cand'])
+        seen = []
+        restore = places.restore
+
+        def checked(*args):
+            with open(os.path.join(self.sessions, 'a.json'), 'r+b') as f:
+                try:
+                    places.lock(f)
+                    seen.append('free')
+                except OSError:
+                    seen.append('locked')
+            return restore(*args)
+        sessions, places.SESSIONS, places.restore = places.SESSIONS, self.sessions, checked
+        try:
+            places.recover()
+        finally:
+            places.SESSIONS, places.restore = sessions, restore
+        self.assertEqual(seen, ['locked'])
+        self.assertEqual(read(os.path.join(self.dir, 'f.txt')), b'ORIGINAL\n')
+
+    # LOW-2: the sessions folder stayed, empty, after a start recovered the last session
+    def test_the_sessions_folder_goes_with_the_last_session_a_start_recovers(self):
+        self.dead_session('a.json', self.dir, b'cand', b'ORIGINAL\n', [b'cand'])
+        code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')
+        self.assertIn('back as it was', out)
+        self.assertFalse(os.path.exists(self.sessions), out)
+
+    # LOW-3: whittle run again on a test file left its answers under several names a test
+    # runner collects
+    def test_a_test_file_gets_one_answer_name_however_often_whittle_runs(self):
+        self.write('runner.py', RUNNER)
+        self.write('helper.py', 'LIMIT = 3\n')
+        self.write('test_x.py', 'import helper\n\ndef test_a():\n    assert helper.LIMIT == 3\n\n'
+                                'def test_b():\n    items = [1, 2, 3, 4]\n'
+                                '    assert len(items) <= helper.LIMIT, "too many items"\n')
+        before = set(snapshot(self.dir))
+        outs = [self.run_here('shrink', 'test_x.py', '--', PY, 'runner.py', '{}')[1]
+                for _ in range(2)]
+        answers = sorted(name for name in snapshot(self.dir) if name not in before)
+        self.assertEqual(answers, ['test_x_whittled.py'], outs)
+        for out in outs:
+            self.assertIn('verified: fails as the target', out)
+            self.assertIn('named like a test file', out)
+
+    # LOW-5: diff in place printed GOOD's outcome from GOOD's own path, which its search never ran
+    def test_diff_in_place_says_how_good_ends_where_its_search_runs_it(self):
+        self.write('chk.py', CHK)
+        self.write('marker', '')
+        self.write('good.txt', 'one\ntwo\nthree\n')
+        self.write('bad.txt', 'one\ntwo BUG\nthree\n')
+        code, out = self.run_here('diff', 'good.txt', 'bad.txt', '--', PY, 'chk.py', '{}',
+                                  env=dict(self.env, WANT='bad.txt'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle writes each candidate in its place', out)
+        self.assertIn('GOOD: pass', out)
+
+
 @unittest.skipUnless(os.name == 'nt' and shutil.which('conhost.exe'), 'a Windows console window')
 class ConsoleWindowTest(Project):
     """whittle in its own console window, candidates written in the original's place; the window
@@ -272,7 +466,7 @@ class ConsoleWindowTest(Project):
         with open(script, 'w') as f:
             f.write(f'@title {title}\r\n@cd /d "{self.dir}"\r\n'
                     f'@"{PY}" "{WHITTLE}" shrink job.py -- "{PY}" {{}} > "{log}" 2>&1\r\n')
-        console = subprocess.Popen(['conhost.exe', 'cmd.exe', '/c', script])
+        console = subprocess.Popen(['conhost.exe', 'cmd.exe', '/c', script], env=self.env)
         self.addCleanup(lambda: console.poll() is None and subprocess.run(
             ['taskkill', '/F', '/T', '/PID', str(console.pid)], capture_output=True))
         self.wait_for(console, 'job.py' + places.BACKUP)
@@ -284,7 +478,7 @@ class ConsoleWindowTest(Project):
             self.assertTrue(window, 'no console window titled ' + title)
             ctypes.windll.user32.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
         else:  # whittle first: with the console gone first, whittle hears CTRL_CLOSE_EVENT
-            subprocess.run(['taskkill', '/F', '/PID', str(session_pid(backup))],
+            subprocess.run(['taskkill', '/F', '/PID', str(session_pid(self.sessions, backup))],
                            capture_output=True)
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(console.pid)], capture_output=True)
         console.wait(60)
@@ -299,7 +493,7 @@ class ConsoleWindowTest(Project):
         self.assertIn('the console window closed: what whittle wrote in your folders is put back',
                       said)
         self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before, said)
-        self.assertEqual(places.recover(), [], 'nothing left for the next start')
+        self.assertFalse(os.path.exists(self.sessions), 'nothing left for the next start')
 
     def test_a_killed_console_leaves_the_backup_for_the_next_start(self):
         before, backup, said = self.in_console('kill')
@@ -315,7 +509,8 @@ class KilledTest(Project):
     def test_a_copy_left_by_a_killed_whittle_and_edited_since_is_kept_and_named(self):
         before = self.slow_project(own_name=False)
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '-j', '2', '--', PY, '{}'],
-                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'jw2.py')
         proc.kill()
@@ -337,7 +532,7 @@ class HangupTest(Project):
         before = self.slow_project()
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                start_new_session=True, env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.send_signal(signal.SIGHUP)
@@ -347,11 +542,11 @@ class HangupTest(Project):
         self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
 
 
-def session_pid(backup):
-    """The process id of the whittle whose session names `backup`."""
-    for name in os.listdir(places.SESSIONS):
+def session_pid(sessions, backup):
+    """The process id of the whittle whose session (in the folder `sessions`) names `backup`."""
+    for name in os.listdir(sessions):
         try:
-            with open(os.path.join(places.SESSIONS, name), 'rb') as f:
+            with open(os.path.join(sessions, name), 'rb') as f:
                 info = json.loads(f.read().decode() or '{}')
         except (OSError, ValueError):
             continue

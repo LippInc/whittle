@@ -10,7 +10,7 @@ from .masking import Source
 from .output import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import Original, Siblings, Watch, names_work_folder, same_length, shown
+from .places import Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown
 from .runner import decoded
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
@@ -50,6 +50,7 @@ CLAUSE_SPLIT = re.compile(
     rb'"(?:\\.|[^"\\\r\n])*"|\'(?:\\.|[^\'\\\r\n])*\'|'
     rb'[ \t]*(?:&&|\|\||[+*,-])[ \t]*[^;{}\r\n+*,&|]*'
 )
+TEST_FILE = re.compile(r'test_.*\.py|.*_test\.py', re.I)  # what pytest and unittest collect
 
 
 def strip_dangling_outside_strings(data):
@@ -133,10 +134,8 @@ def shrink(args, runner):
     siblings = Siblings(path)
     beside = []  # set once the candidates run as siblings of the original
     if os.path.lexists(place.backup):
-        raise SystemExit(f'whittle: {place.backup} is there: another whittle is running candidates '
-                         f'in place of {path}, or a file of that name is in the way; wait for it '
-                         'to end, or move it')
-    watch = watched(runner, path, original, place, saved, siblings)
+        raise SystemExit(in_the_way(path, place.backup))
+    watch = watched(runner, path, place, saved, siblings)
 
     def glue(units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
@@ -341,7 +340,7 @@ def shrink(args, runner):
         print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
-    return 0 if checked.verified and not saved.error else 1
+    return 0 if checked.verified and not saved.error and not place.changed else 1
 
 
 def runs_as_here(runner, target, copied, side, name, place, siblings):
@@ -379,12 +378,12 @@ def runs_as_here(runner, target, copied, side, name, place, siblings):
     return True
 
 
-def watched(runner, path, original, place, saved, siblings):
+def watched(runner, path, place, saved, siblings):
     """The start folder and the input's folder, watched for what runs write there (see Watch),
     whittle's own files left out: the answer (and its folder, when it keeps the original's name),
     the backup, the siblings, and the input while whittle writes candidates in its place. The input
-    is watched otherwise, as any file there before: a command that rewrites it (a formatter) gets
-    the original back at the end. Its put-backs run when whittle ends, however it ends."""
+    is watched otherwise, as any file there before. The original's put-back, the siblings' removal
+    and what the end says run when whittle ends, however it ends."""
     def own(candidate):
         answer = os.path.abspath(saved.stem)
         mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
@@ -395,9 +394,6 @@ def watched(runner, path, original, place, saved, siblings):
             or siblings.own(candidate)
 
     watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own)
-    with contextlib.suppress(OSError):
-        watch.kept[place.path] = (original, os.stat(path).st_mtime_ns)
-    runner.watches.append(watch)
     runner.workspace.put_back += [lambda: [place.put_back()], siblings.remove, watch.finish]
     return watch
 
@@ -505,30 +501,32 @@ class AnswerFile:
         """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`
         for `x_test.py`), when candidates ran beside the original under such names: a test runner
         imports `test_x.whittled.py` as a package `test_x`, and in a folder of its own the answer
-        loses the conftest.py beside the original. FILE.whittled.EXT goes unless a file was there
-        before whittle. False when it cannot be written there (or a file of that name is there)."""
+        loses the conftest.py beside the original. One name per input: a file of that name (an
+        earlier whittle's answer) is replaced, as FILE.whittled.EXT is. The answer file whittle
+        moves from goes unless it was there before whittle. False when it cannot be written."""
         stem, ext = os.path.splitext(self.name)
         new = f'{stem[:-5]}_whittled_test' if stem.endswith('_test') and stem != '_test' \
             else f'{stem}_whittled'
         new = same_length(stem, 'wd') if as_long else new
         path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
-        if not new or path.exists():
+        if not new or (path.exists() and not path.is_file()):
             return False
+        replaced = ' (replacing the file that was there)' if path.exists() else ''
         try:
             write_file(path, data)
         except OSError:
             return False
-        if not self.replaced or self.alias:
+        if not self.replaced:
             with contextlib.suppress(OSError):
                 self.path.unlink()
-        self.path, self.replaced, self.alias = path, '', (new, stem)
+        self.path, self.replaced, self.alias = path, replaced, (new, stem)
         return True
 
     def move_to_original_name(self, data):
         """Save the answer as STEM.whittled/FILE instead (STEM.whittled.d/FILE when a file has that folder's name),
         and remove FILE.whittled.EXT unless a file was there before whittle. False, with the reason kept in `error`,
         when it cannot be written there."""
-        if not self.replaced or self.alias:
+        if not self.replaced:
             with contextlib.suppress(OSError):
                 self.path.unlink()
         self.alias = None
@@ -550,4 +548,7 @@ class AnswerFile:
         """Where the answer went, for the report."""
         if self.error:
             return '; not saved'
-        return f"; saved to {self.path}{' (kept original name)' if self.kept_name else ''}{self.replaced}"
+        test = ' (named like a test file: a test runner run on this folder collects it too)' \
+            if TEST_FILE.fullmatch(self.path.name) else ''
+        kept = ' (kept original name)' if self.kept_name else ''
+        return f'; saved to {self.path}{kept}{self.replaced}{test}'

@@ -17,7 +17,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from test_cli import PY, WHITTLE, CliTest, fixture, read  # noqa: E402
+from test_cli import PY, WHITTLE, CliTest, fixture, read, remove  # noqa: E402
 from whittlelib import places  # noqa: E402
 
 
@@ -43,11 +43,26 @@ HELPERS = 'def parse(s):\n    return int(s)\n'
 PYTEST = [PY, '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
 
 
+def isolated(test):
+    """A temp folder of the test's own for its whittles (TEMP, TMP, TMPDIR): their sessions
+    (whittle.sessions) and work folders go there, so no other whittle on the machine (another
+    suite) recovers a session the test killed, nor this test's whittles another's. Sets
+    `test.temp` and `test.env`."""
+    test.temp = tempfile.mkdtemp(prefix='whittle-temp-')
+    test.addCleanup(remove, test.temp)
+    test.env = dict(os.environ, TEMP=test.temp, TMP=test.temp, TMPDIR=test.temp)
+    test.sessions = os.path.join(test.temp, 'whittle.sessions')
+
+
 class PlacesTest(CliTest):
-    def run_here(self, *args, timeout=600):
+    def setUp(self):
+        super().setUp()
+        isolated(self)
+
+    def run_here(self, *args, timeout=600, env=None):
         """whittle run from the project folder, as a user would."""
         done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=self.dir,
-                              timeout=timeout)
+                              timeout=timeout, env=env or self.env)
         return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace') \
             .replace('\r\n', '\n')
 
@@ -152,13 +167,17 @@ class PlacesTest(CliTest):
         self.write('calc.py', 'exprs = ["(1)", "((3))", "7"]\n'
                               'total = sum(e.count("(") for e in exprs)\n'
                               'assert total < 3, "nesting budget exceeded"\n')
-        self.write('built_prog.py', 'print("an old build of the user\'s")\n')  # must stay as is
+        # an old build of the user's: the build rewrites it, as the user's own run does, and
+        # whittle leaves it as the last run left it and names it (the lead's rule, loc-fix)
+        self.write('built_prog.py', 'print("an old build of the user\'s")\n')
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'calc.py', '-j', '4', '--', PY, 'build.py', '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('the command writes into the folder it runs in (built_prog.py)', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
-        self.assertEqual(snapshot(self.dir, {'calc.whittled.py'}), before)  # the old build too
+        self.assertIn('built_prog.py changed while whittle ran', out)
+        self.assertEqual(snapshot(self.dir, {'calc.whittled.py', 'built_prog.py'}),
+                         {k: v for k, v in before.items() if k != 'built_prog.py'})
         exit_code, said = self.answer_runs(PY, 'build.py', 'calc.whittled.py')
         self.assertEqual(exit_code, 1, said)
         self.assertIn('nesting budget exceeded', said)
@@ -176,7 +195,7 @@ class PlacesTest(CliTest):
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'in.py', '--', PY, 'make.py', '{}')
         self.assertIn('one at a time', out)
-        self.assertIn('your command made: prog.py; left as its runs left them', out)
+        self.assertIn('prog.py changed while whittle ran', out)
         self.assertEqual(snapshot(self.dir, {'in.whittled.py', 'prog.py'}), before)
         exit_code, said = self.answer_runs(PY, 'make.py', 'in.whittled.py')
         if code == 0:  # verified: the user's next run fails as the target too
@@ -219,7 +238,7 @@ class PlacesTest(CliTest):
     def test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back(self):
         before = self.slow_project()
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.kill()  # TerminateProcess on Windows, SIGKILL elsewhere: no clean-up runs
@@ -236,7 +255,8 @@ class PlacesTest(CliTest):
     def test_a_hard_kill_leaves_copies_beside_the_input_that_the_next_start_removes(self):
         before = self.slow_project(own_name=False)
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '-j', '2', '--', PY, '{}'],
-                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                env=self.env)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'jw2.py')
         proc.kill()
@@ -252,7 +272,8 @@ class PlacesTest(CliTest):
         how = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' \
             else {'start_new_session': True}
         proc = subprocess.Popen([PY, WHITTLE, 'shrink', 'job.py', '--', PY, '{}'], cwd=self.dir,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **how)
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
+                                **how)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         self.wait_for(proc, 'job.py' + places.BACKUP)
         proc.send_signal(signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGINT)
@@ -266,14 +287,15 @@ class PlacesTest(CliTest):
         # whittle wrote it
         path = os.path.abspath(self.write('job.py', 'edited by hand after the kill\n'))
         self.write('job.py' + places.BACKUP, JOB)
-        said = places.restore(path, path + places.BACKUP, ['0' * 64])
+        said, done = places.restore(path, path + places.BACKUP, ['0' * 64])
+        self.assertTrue(done)
         self.assertIn('is back as it was; what it held since is kept in', said)
         self.assertEqual(read(path).decode(), JOB)
         self.assertEqual(read(path + '.whittle-killed'), b'edited by hand after the kill\n')
         self.assertFalse(os.path.exists(path + places.BACKUP))
         self.write('job.py', 'candidate')  # one whittle wrote: no copy kept
         self.write('job.py' + places.BACKUP, JOB)
-        said = places.restore(path, path + places.BACKUP, [places.digest(b'candidate')])
+        said, _ = places.restore(path, path + places.BACKUP, [places.digest(b'candidate')])
         self.assertNotIn('kept', said)
         self.assertEqual(read(path).decode(), JOB)
 

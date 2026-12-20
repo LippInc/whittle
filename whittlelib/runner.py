@@ -134,18 +134,10 @@ class Runner:
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
         # the runs a search may reach, under --max-runs: one with every line in its check
         self.limit = None
-        self.watches = []  # places.Watch: the user's folders, looked at around each run
 
     def run(self, arg=None, cwd=None, env=None, alias=None):
         """Run the command once: a Ran. `alias`: (the candidate file's name, the original's): the
-        first is read as the second in the output (a candidate beside the original, named apart).
-        Each of `watches` (places.Watch) lists the user's folders right before and after it."""
-        with contextlib.ExitStack() as watching:
-            for watch in self.watches:
-                watching.enter_context(watch.run())
-            return self.run_once(arg, cwd, env, alias)
-
-    def run_once(self, arg, cwd, env, alias):
+        first is read as the second in the output (a candidate beside the original, named apart)."""
         feed = arg and os.path.isfile(arg) and not any('{}' in word for word in self.cmd)
         mark = str(uuid.uuid4())  # a uuid: masked in any message that prints the environment
         # a stale .pyc must never hide a candidate's edit; an empty environment (diff --env) stays

@@ -109,8 +109,9 @@ GENERIC_WORDS = frozenset((
     'suites command commands process pipeline script scripts compile compiling compilation lint linting linter '
     'validation validate validating validator verification verify verifying deploy deployment release publish '
     'install installation setup workflow action operation execution program application app tool exit exited code '
-    'codes returned return finished done stopped not see above below log logs output details more info the a an has '
-    'have had was were is are be been with of in during while some all one or and there found due to for at'.split()))
+    'codes returned return finished done stopped see above below log logs details more info the a an has '
+    'have had was were is are be been with of in during while some all one or and there due to for at'.split()))
+# (no `not`, `found`, `output`: `Error: Not Found` names a lookup that missed, `output error` an I/O failure)
 CAUSE_MARK = re.compile(r'["\'`\u2018\u2019\u201c\u201d]|\w[./\\:]\w|\w\(\d')
 
 
@@ -698,6 +699,16 @@ def error_lines(lines):
     # lines indented under it say more (`check failed` over `  price must be positive`)
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])
                and not (names_no_cause(lines[i]) and not detailed(lines, i))]
+    # the last line that names no cause (`RESULT: FAILED`, `Build failed`, `Error: 1 test failed`) closes the failure: a
+    # line above it that looks like an error may be noise (`connection error, using cached prices`), and an answer
+    # that prints that one alone was verified. Only what follows it is the target; else the target is weak, and the
+    # weak-basis guards keep every line the original printed (a compiler's error or an exception is read before this).
+    # A driver's line over its child's error (gradle's `> Task :run FAILED`, `error: Command failed`) leaves the child's
+    # error the target, as before; a summary (`Build failed`) does not
+    closing = [i for i in erring if names_no_cause(lines[i]) and not detailed(lines, i)
+               and (SUMMARY.search(lines[i]) or not WRAPPER.search(lines[i]))]
+    after = closing[-1] if closing else -1
+    telling = [i for i in telling if i > after]
     quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling
     # a driver's line over the errors is none: the first of them is the error
     # (perl -c: `Global symbol ... at x.pl line 21.`)
@@ -706,7 +717,7 @@ def error_lines(lines):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
         real = sorted(real + perl)[:1]
     drivers_only = bool(quiet_telling) and not real  # `make: *** ... Error 1` and no error under it: a weak target
-    located = [i for i in written if LOCATED.match(lines[i])][:1]
+    located = [i for i in written if LOCATED.match(lines[i]) and i > after][:1]
     at = (real or quiet_telling or erring or located or written)[-1]
     kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1

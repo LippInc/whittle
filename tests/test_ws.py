@@ -82,6 +82,8 @@ SPECIFIC = [
     'fatal: config x.cfg unreadable\n',
     'Error: cannot open orders.csv\n',
     'check failed for invoice_42\n',
+    'Error: Not Found\n',  # a lookup that missed (review M3)
+    'error: test not found\n',
     # a line that names no cause, with its cause under it: indented, or after its colon
     'check step failed\n  price must be positive\n',
     'ERROR: deploy aborted:\nfailed to apply migration 0042: relation "orders" does not exist\n',
@@ -107,6 +109,20 @@ DRIVER_ONLY = {
     'make': 'python check.py x\nmake: *** [Makefile:2: check] Error 1\n',
     'shell wrapper': 'step 2 of 3\nstep failed\n',
 }
+# lines that look like an error and are none (review H1's nine, and a located one)
+NOISE = [
+    'connection error, using cached prices',
+    'retry 1 after timeout error',
+    'ignoring errors in optional section',
+    'loaded error codes table',
+    'INFO error budget: 3 left',
+    'DEBUG: on_error handler installed',
+    'warning: deprecated field, will fail in v3',
+    'npm warn deprecated foo@1: error-prone',
+    '2024-01-01 12:00:00 ERROR telemetry: upload failed',
+    'Using fallback: telemetry upload failed',
+    'cache.py:12: info: cache error, refetching',
+]
 CHILD = 'price check failed: row 4 is zero'
 DRIVER_AND_CHILD = {
     'msbuild exec': MSBUILD.replace('row 4: price is zero', CHILD),
@@ -121,6 +137,16 @@ class ReadTest(unittest.TestCase):
         for text in GENERIC_LAST:
             with self.subTest(text=text):
                 self.assertIn(failure(text).form, WEAK, render(failure(text)))
+
+    def test_noise_above_a_no_cause_line_is_no_target(self):
+        # review H1: with the last line out of `telling`, a line above it that only looks like an error became the
+        # strong target, and an answer printing that line alone was verified
+        for noise in NOISE:
+            for last in ('RESULT: FAILED', 'check step failed', 'Build failed', 'Error: 1 test failed'):
+                with self.subTest(noise=noise, last=last):
+                    parsed = failure(f'start\n{noise}\nchecking rows\n{last}\n')
+                    self.assertIn(parsed.form, WEAK, render(parsed))
+                    self.assertNotIn(render(failure(noise + '\n')), render(parsed))
 
     def test_short_specific_lines_are_not_weak(self):
         for text in SPECIFIC:
@@ -175,6 +201,9 @@ class LostTest(unittest.TestCase):
         # the answer holds alpha and beta, yet printed no `ok` line: another path of the program
         self.assertEqual(self.lost('ok alpha\nok beta\ncheck failed\n', b'alpha\nbeta\nbad_x', 'check failed\n'),
                          ['ok alpha'])
+        # the answer holds alpha and beta (gamma went) and printed no `ok` line: every item must be gone (review M2)
+        self.assertEqual(self.lost('ok alpha\nok beta\nok gamma\ncheck failed\n', b'alpha\nbeta\nbad_x',
+                                   'check failed\n'), ['ok alpha'])
         # an empty answer
         self.assertEqual(self.lost('ok alpha\nok beta\ncheck failed\n', b'', 'check failed\n'), ['ok alpha'])
         # one item's line alone is no loop's
@@ -362,6 +391,41 @@ def py_progress_empty(folder):
     return ['shrink', 'names.txt', '--', PY, 'loop.py', '{}']
 
 
+def noise_above_result(folder):
+    """Review H1: `connection error, using cached prices` on every run, then `RESULT: FAILED` on a negative price; a
+    row with no value exits 1 silently."""
+    write(folder, 'chk.py', (
+        'import sys\n'
+        'print("connection error, using cached prices")\n'
+        'for row in open(sys.argv[1], encoding="utf-8").read().splitlines():\n'
+        '    name, eq, v = row.partition("=")\n'
+        '    if not eq:\n'
+        '        continue\n'
+        '    if v == "":\n'
+        '        sys.exit(1)\n'
+        '    if float(v) < 0:\n'
+        '        print("RESULT: FAILED")\n'
+        '        sys.exit(1)\n'
+    ))
+    write(folder, 'data.txt', 'item=1\nitem=2\nprice=-5\nitem=3\n')
+    return ['shrink', 'data.txt', '--', PY, 'chk.py', '{}']
+
+
+def not_found_lookup(folder):
+    """Review M3: a lookup prints `<name> -> N` per hit and `Error: Not Found` on a miss."""
+    write(folder, 'look.py', (
+        'import sys\n'
+        'table = {"alpha": 1, "beta": 2, "gamma": 3}\n'
+        'for name in open(sys.argv[1], encoding="utf-8").read().split():\n'
+        '    if name not in table:\n'
+        '        print("Error: Not Found")\n'
+        '        sys.exit(1)\n'
+        '    print(f"{name} -> {table[name]}")\n'
+    ))
+    write(folder, 'names.txt', 'alpha\nbeta\nzeta\ngamma\n')
+    return ['shrink', 'names.txt', '--', PY, 'look.py', '{}']
+
+
 class RunTest(unittest.TestCase):
     def run_project(self, build, *options):
         folder = tempfile.mkdtemp(prefix='whittle-ws-case-')
@@ -418,6 +482,18 @@ class RunTest(unittest.TestCase):
         code, out, folder = self.run_project(msbuild_exec, '--timeout', '120')
         self.assertWeakTarget(out)
         self.assertRefused(code, out, ['row 3: price is zero'], r'row \d+: price is zero')
+
+    def test_noise_above_result_failed_is_no_target(self):
+        code, out, folder = self.run_project(noise_above_result)
+        self.assertVerifiedWeak(code, out)
+        self.assertIn('target: exit 1: RESULT: FAILED', out)
+        self.assertIn(b'-5', read(os.path.join(folder, 'data.whittled.txt')), out)
+
+    def test_not_found_names_its_cause(self):
+        code, out, folder = self.run_project(not_found_lookup)
+        self.assertEqual(code, 0, out)
+        self.assertIn('\nverified: fails as the target in 2/2 runs', out)
+        self.assertEqual(read(os.path.join(folder, 'names.whittled.txt')).strip(), b'zeta', out)
 
     # ---- item 4: progress about dropped items neither refuses nor is pinned; a lost diagnostic still refuses ----
 

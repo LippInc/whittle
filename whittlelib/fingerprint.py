@@ -429,12 +429,13 @@ class Lines:
         return []
 
     def dropped(self, answer):
-        """The keys of the original's progress lines (self.progress) about an input item `answer` no longer holds."""
+        """The keys of the original's progress lines (self.progress) about input items `answer` no longer holds, every
+        one of them: an answer that still holds one and printed no such line went another way."""
         if not answer or not isinstance(answer, (bytes, str)):
             return set()
         held = (answer.decode('utf-8', 'replace') if isinstance(answer, bytes) else answer).lower()
         return {ck for ck, echoes in self.progress.items()
-                if any(not all(echo.lower() in held for echo in item) for item in echoes)}
+                if all(not all(echo.lower() in held for echo in item) for item in echoes)}
 
     def pin_line(self, gone):
         """The line of `gone` (lost's) for a --match pattern to hold on to: the last that is no progress about an input

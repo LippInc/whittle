@@ -150,8 +150,10 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    last line only) say so on `target:` and `verified:`.
 3. **Search** (`search.py`, `rounds.py`; runs: `runner.py`, `workspace.py`, `processes.py`). Units (blocks, lines,
    tokens, changes, variables) split into chunks; chunks and complements are tried; a matching candidate becomes
-   the new set, else chunks halve to single units (1-minimal). At `10` units or fewer, pairs are tried too (a
-   rename and its import go together).
+   the new set, else chunks halve to single units. Rounds go from coarse to fine; in `shrink` the last two repeat
+   until no one token, and no one byte of a long run, can go. At `10` units or fewer, pairs are tried too (a rename
+   and its import go together). A line under the verdict counts the candidates that failed another way and were not
+   taken.
 4. **Check, strictly** (`checking.py`). An answer is `verified` only if every check run fails as the target did.
    Its fingerprint and its *whole* error must match: up to 2,000 characters, with paths, ids and numbers masked, and
    copies of the input matching the original's.
@@ -249,7 +251,7 @@ a relative script path in a folder diff | a hint: the command runs inside each c
 a command with no `{}` | the candidate on stdin | `test_stdin_is_fed_when_there_is_no_placeholder`
 an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs in place (see How it works) | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_closing_the_console_window_puts_the_original_back`
 **The search itself** (generated cases) | |
-any failure on up to 10 units | 1-minimal: brute force agrees | `test_answer_is_one_minimal_by_brute_force`
+any failure on up to 10 units; a token that can go only once a long word shrinks | no one unit can go, as brute force finds; in `shrink`, no one token, and no one byte of a long run | `test_answer_is_one_minimal_by_brute_force`, `test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too`
 one run at a time | before the pair step, exactly the runs of textbook ddmin | `test_runs_exactly_what_a_sequential_ddmin_runs`
 the whole search, up to 12 units | no unit, and at 10 or fewer no pair, can go: brute force agrees | `test_whole_search_ends_where_no_unit_or_pair_can_go`
 `-j 1` and `-j 8` | the same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs`
@@ -293,8 +295,8 @@ $ python3 tests/real/hostile_survey.py
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
 - Text from a slash on is masked as a path, so `expected int/float` and `expected int/str` read as one.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
-- An answer is 1-minimal (no single unit can go), and at `10` units or fewer no pair can go; it is not always the
-  smallest.
+- No one token (or byte of a long run) can go from a `shrink` answer, nor at `10` units or fewer a pair; a line or
+  block kept by an earlier round is not tried whole again, so an answer is not always the smallest.
 - Bytes are tried one by one only inside runs of more than `16` letters, digits or blanks.
 - Brackets and comma items get rounds for the `12` shallowest nesting depths only.
 - `diff` never splits a binary file.

@@ -1,10 +1,15 @@
 """check: run the command --runs times and show every way it ended."""
 import collections
+import itertools
+import re
 
-from .fingerprint import Lines, compact
+from .fingerprint import ERROR_START, Lines, canon_sets, compact
 from .masking import Source
 from .scope import InputScope
 from .text import cut
+
+# `ERR 0x1A`, `E101:` (masked: `EN:`): an error's code with no word ERROR_START knows
+ERR_WORD = re.compile(r'(?i:\berr\b)|\b[A-Z]N\b')
 
 
 def check(args, runner):
@@ -21,7 +26,8 @@ def check(args, runner):
     bases = sorted({outcome.basis for outcome, _ in results if outcome.basis and outcome.text is not None})
     if bases:
         print(f'  no error message was read ({", ".join(bases)}): runs that end alike are also told apart by a '
-              'line that some print and others do not, each in two runs or more')
+              'line that some print and others do not, each in two runs or more (not by one word that changes, '
+              'such as a name)')
     return 0 if len(counts) == 1 else 1
 
 
@@ -39,16 +45,19 @@ def told_apart(outcomes, inputs):
             groups[outcome].append(at)
     reader = Lines([], Source(''), inputs)
     for outcome, runs in groups.items():
-        printed, keys = {}, []
+        printed, spaced, keys = {}, {}, []
         for at in runs:
-            seen = []
+            seen = {}  # a dict keeps the order the run printed them in
             for plain, key in reader.lines(outcomes[at].text)[0]:
+                key = canon_sets(key)  # a set printed in another order is the same line (Lines.learn reads it so)
                 if key and compact(key) not in seen:
-                    seen.append(compact(key))
+                    seen[compact(key)] = True
                     printed.setdefault(compact(key), plain)
-            keys.append(seen)
+                    spaced.setdefault(compact(key), key)
+            keys.append(list(seen))
         counted = collections.Counter(key for seen in keys for key in seen)
         telling = {key for key, count in counted.items() if 2 <= count < len(runs)}
+        telling -= one_slot(telling, spaced)
         if not telling:
             continue
         for at, seen in zip(runs, keys):
@@ -56,3 +65,17 @@ def told_apart(outcomes, inputs):
             ways[at] = (f'{outcome}  (also printed: {cut(" / ".join(own), 200)})' if own
                         else f'{outcome}  (none of the lines the others print)')
     return ways
+
+
+def one_slot(telling, spaced):
+    """The telling lines that differ from another one in a single word, none of them saying anything went wrong
+    (`worker alpha started`, `worker bravo started`): one line whose word changes from run to run, such as a name,
+    which with enough runs recurs in two of them; it tells no failure apart. Lines that differ in more words, or say
+    something went wrong (`ERR bad header`, `ERR bad checksum`), still do."""
+    words = {key: spaced[key].split(' ') for key in telling if not ERROR_START.search(spaced[key])
+             and not ERR_WORD.search(spaced[key])}
+    alike = set()
+    for a, b in itertools.combinations(sorted(words), 2):
+        if len(words[a]) == len(words[b]) and sum(x != y for x, y in zip(words[a], words[b])) == 1:
+            alike.update((a, b))
+    return alike

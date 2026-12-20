@@ -8,7 +8,7 @@ from .text import plural
 from .refusals import FileProblem, Refused
 from .masking import Source
 from .scope import InputScope
-from .fingerprint import Outcome, same, same_in_full
+from .fingerprint import Outcome, pointed_alike, same, same_in_full
 from .files import ignores_case
 from .places import (Original, Watch, first_run_said, in_the_way, names_work_folder, running_on, shown, told,
                      tool_caches)
@@ -211,6 +211,13 @@ def diff(args, runner):
     return 0 if checked.verified and not left else 1
 
 
+def told_from(target, outcome):
+    """For an outcome listed as failing `another way` that reads as the target does: what tells it apart."""
+    if outcome != target:
+        return ''
+    return ' (at another line)' if not pointed_alike(target, outcome) else ' (with another whole error)'
+
+
 def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
@@ -240,7 +247,7 @@ def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     if checked.verified:
         if reverted:
             return 'other changes cause it too'
-        other = sorted({str(o) for o in reverted_runs if o != 'pass'})
+        other = sorted({str(o) + told_from(checked.target, o) for o in reverted_runs if o != 'pass'})
         if other:
             return ('so reverting just these ends this failure, though BAD - these fails '
                     f'another way: {" | ".join(other)}' + revert_note)

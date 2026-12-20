@@ -645,6 +645,29 @@ class ShrinkTest(CliTest):
         self.assertLess(len(answer), 40, out)
         self.assertIn(b'qty', answer, out)  # the word after the missing comma, where json stopped
 
+    def test_a_line_the_message_names_that_counts_no_input_does_not_pin_the_answer(self):
+        # review of 92f256a: a program that names a line of its own settings failed the same for every input, but the
+        # input's line 3 was kept as the place, so the answer was 3 lines and not "does not depend on the input"
+        script = self.write('load.py', 'import sys\nopen(sys.argv[1]).read()\n'
+                                       'raise ValueError("bad setting (at line 3, column 1)")\n')
+        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\ndelta four\necho five\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('does not depend on the input', out)
+        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')), b'', out)
+
+    def test_diff_says_what_tells_apart_an_error_that_reads_as_the_target(self):
+        # review of 92f256a: BAD minus the answer (`ttl`'s duplicate) fails at the other duplicate key, a message that
+        # reads as the target's; the verdict listed it as failing "another way" with the target's own words
+        loader = self.write('load.py', self.DUPLICATE_KEYS)
+        good = '# settings\ntitle = "inventory"\n\n[cache]\nenabled = true\nttl = 60\n\n[database]\npool = 5\n'
+        bad = good.replace('ttl = 60\n', 'ttl = 60\nttl = 120\n').replace('pool = 5\n', 'pool = 5\npool = 10\n')
+        code, out = whittle('diff', self.write('good.toml', good), self.write('bad.toml', bad), '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('+ ttl = 120', out)
+        self.assertRegex(out, r'BAD - these fails another way: exit 1: ValueError: Cannot overwrite a value \(at line N, '
+                              r'column N\) in <module> \(load\.py:\d+\) \(at another line\)')
+
     @unittest.skipIf(os.name == 'nt', 'on Windows only a run that hangs has its tree killed')
     def test_what_a_run_leaves_in_the_background_is_killed(self):
         mark = os.path.join(self.dir, 'mark')
@@ -1974,18 +1997,50 @@ class CheckTest(CliTest):
         self.assertIn('no error message was read (exit code and summary line only)', out)
 
     def test_check_splits_no_weak_failure_on_a_line_only_one_run_prints(self):
-        # the known-bad for the split above: each run names another word the masking keeps; no two runs share it, so
-        # it tells nothing, and the runs are one way of ending
+        # the known-bad for the split above: each run prints another line the masking keeps (lines that differ in more
+        # than one word, so not one changing word); no two runs share one, so it tells nothing, and the runs are one
+        # way of ending
         counter = self.state('count')
         script = self.write('one_way.py', 'import sys\n'
                             'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
                             'open(sys.argv[1], "w").write(str(n + 1))\n'
-                            'print("worker", ["alpha", "bravo", "charlie", "delta"][n % 4], "started")\n'
+                            'print(["worker alpha started", "job bravo queued", "task charlie ran", "step delta began"]'
+                            '[n % 4])\n'
                             'print("FAILED")\nsys.exit(1)\n')
         code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, counter)
         self.assertEqual(code, 0, out)
         self.assertIn('4x  exit 1: FAILED  (', out)
         self.assertNotIn('also printed', out)
+
+    def cycling(self, name, lines):
+        """A script that prints lines[n % len(lines)] (n counts its runs), then FAILED, and exits 1: a weak basis."""
+        return self.write(name, 'import sys\n'
+                          'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                          'open(sys.argv[1], "w").write(str(n + 1))\n'
+                          f'print({lines!r}[n % {len(lines)}])\nprint("FAILED")\nsys.exit(1)\n')
+
+    def test_check_splits_no_weak_failure_on_one_word_that_changes(self):
+        # review of 3af477f: with 8 runs each of the four names recurs twice, and a stable failure read as four ways
+        script = self.cycling('names.py', ['worker alpha started', 'worker bravo started', 'worker charlie started',
+                                           'worker delta started'])
+        code, out = whittle('check', '--runs', '8', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('8x  exit 1: FAILED  (', out)
+
+    def test_check_splits_no_weak_failure_on_a_set_printed_in_another_order(self):
+        # review of 3af477f: a set of unquoted items prints in hash order, which changes from process to process
+        script = self.cycling('sets.py', ['missing: {Color.RED, Color.BLUE}', 'missing: {Color.BLUE, Color.RED}'])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('4x  exit 1: FAILED  (', out)
+
+    def test_check_tells_apart_errors_that_differ_in_one_word(self):
+        # the known-bad for the two above: one changing word that says what went wrong still tells failures apart
+        script = self.cycling('errs.py', ['upload failed: disk full', 'upload failed: quota full'])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 1, out)
+        for said in ('upload failed: disk full', 'upload failed: quota full'):
+            self.assertIn(f'2x  exit 1: FAILED  (also printed: {said})  (', out)
 
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')

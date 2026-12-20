@@ -319,8 +319,9 @@ class Runner:
 
     def with_text(self, outcome, text):
         """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every
-        line (Lines); in check (`keep_text`), to tell runs apart that were compared on a weak basis."""
-        if self.source is not None or self.keep_text:
+        line (Lines); in check (`keep_text`), to tell runs apart that were compared on a weak basis: only those keep
+        it, so `check --runs 5000` of a chatty command holds no output it never reads."""
+        if self.source is not None or (self.keep_text and outcome.basis):
             outcome.text = text
         return outcome
 

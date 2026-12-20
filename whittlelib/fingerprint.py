@@ -684,9 +684,13 @@ class Outcome(str):
 # a place in what was read, as a message gives it with no file's name before it: `(at line 13, column 10)`, `line 3
 # column 5 (char 20)`; not a frame's `File "x.py", line 3` nor `in "<string>", line 3`, nor `line 3 of x.js`
 POSITION = re.compile(r'(?<!", )(?<!\', )(?<!",)(?<!\',)\bline (\d+)\b(?! of )', re.I)
-WORD = re.compile(r'[A-Za-z_]\w*')
-# a file a message names (`x.py`, `rules/a.txt`), whose lines a `line N` beside it may count instead of the input's
+WORD = re.compile(r'[^\W\d]\w*')  # a word that starts with a letter (any script) or _
+# a file a message names (`x.py`, `rules/a.txt`), whose lines a `line N` in it may count instead of the input's
 FILE_NAMED = re.compile(r'(?:[\w.~-]*[/\\])+[\w.-]+|\b[\w-]+\.[a-z][a-z0-9]{0,4}\b(?!\.)')
+# pointed_at: the `line N` a message gives is past the end of the file run, so N counts some other text's lines (the
+# program's own settings, a line of its script): it pins nothing in the input, and an input-free failure still shrinks
+# to nothing
+PAST_END = 'past the end'
 
 
 def pointed_at(said, path, inputs=None):
@@ -694,29 +698,33 @@ def pointed_at(said, path, inputs=None):
     column 10)`, tomllib's duplicate key, which names no key): the words of that line of the file at `path`, the input
     or a candidate of it, as a frozenset. The masked message reads alike wherever it happened, so the strict check
     compares these too (same_in_full): an answer's line keeps some of the original's words as it shrinks; another
-    place, such as a second duplicate key, has others. None when no such line is said, the message also names a file
-    that is not the input (`inputs`, an InputScope: its line may be that file's), `path` is no file, or the line holds
-    no word."""
-    found = next(((line, match) for line in said for match in [POSITION.search(line)] if match), None)
+    place, such as a second duplicate key, has others. PAST_END when the file has no line N. None when no such line is
+    said, a line of the message names a file that is not the input (`inputs`, an InputScope: N may count that file's
+    lines; configparser names it a line above `[line 13]`), `path` is no file, or the line holds no word. The file is
+    read a line at a time, so a big input is never held whole."""
+    found = next((match for line in said for match in [POSITION.search(line)] if match), None)
     if found is None or not path or not os.path.isfile(path):
         return None
-    line, found = found
-    if any(inputs is None or not inputs.is_input(name) for name in FILE_NAMED.findall(line)):
+    if any(inputs is None or not inputs.is_input(name) for line in said for name in FILE_NAMED.findall(line)):
         return None
+    number, count, raw = int(found[1]), 0, b''
     try:
         with open(path, 'rb') as handle:
-            lines = handle.read().decode('utf-8', 'replace').replace('\r\n', '\n').split('\n')
+            for count, raw in enumerate(handle, 1):
+                if count == number:
+                    break
     except OSError:
         return None
-    number = int(found[1])
-    words = frozenset(WORD.findall(lines[number - 1])) if 1 <= number <= len(lines) else frozenset()
-    return words or None
+    if count != number:  # past the lines read; after a final line end (or in an empty file) one empty line is left
+        return None if number == count + 1 and (count == 0 or raw.endswith(b'\n')) else PAST_END
+    return frozenset(WORD.findall(raw.rstrip(b'\n').rstrip(b'\r').decode('utf-8', 'replace'))) or None
 
 
 def pointed_alike(target, outcome):
     """Does an answer point at a line whose words the target's line holds (pointed_at)? True where the target's
-    message points at no such line."""
-    return target.pointed is None or (outcome.pointed is not None and outcome.pointed <= target.pointed)
+    message points at no such line, or the answer's at a line past its end (the number is not its lines')."""
+    return (target.pointed in (None, PAST_END) or outcome.pointed == PAST_END
+            or (outcome.pointed is not None and outcome.pointed <= target.pointed))
 
 
 def failure(text, inputs=None):

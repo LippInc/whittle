@@ -62,6 +62,8 @@ def trust(runner, args, what, attempt, candidate):
             target.sig_re, target.sig_exact_re = pat[1], pat[2]
     else:
         target = outcomes.pop()
+    if len({outcome.pointed for outcome, _ in results}) > 1:
+        target.pointed = None  # its runs point at other lines (one of two places, in hash order): no line pins it
     slowest = max(seconds for _, seconds in results)
     if runner.timeout is None:
         runner.timeout = 3 * slowest + 1  # later runs: 3x the slowest, plus 1 s
@@ -318,6 +320,8 @@ def steady(runner, attempt, candidate, target):
     if target.lines is not None:
         target.lines.add([outcome.text for outcome in again if outcome.text is not None])
     matching = [o for o in again if same(target, o)]
+    if any(o.pointed != target.pointed for o in matching):
+        target.pointed = None  # as in trust(): runs of the original that point at other lines pin none
     if all(in_full(outcome) == in_full(target) for outcome in matching):
         return True
     if target.full_re is not None and target.full is not None and all(

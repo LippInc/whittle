@@ -313,7 +313,12 @@ class ShrinkTest(CliTest):
         # (dict(), not {}: whittle puts the candidate's path in place of every {} in the command, as find -exec does)
         code, out = whittle('shrink', path, '--', PY, '-c', script, '{}')
         self.assertEqual(code, 0, out)
-        self.assertIn(b'(1,)', read(os.path.join(self.dir, 'values.whittled.py')))
+        # the pair pass may drop ( and ) together (x=1, is still a tuple); the comma that makes the tuple must stay
+        answer = read(os.path.join(self.dir, 'values.whittled.py'))
+        self.assertIn(b'1,', answer)
+        ns = dict()
+        exec(answer, ns)
+        self.assertIs(type(ns['x']), tuple, answer)
 
     def test_a_culprit_inside_a_long_word_shrinks_to_itself(self):
         # letters, digits and _ used to be one token, so the answer kept the whole line around the culprit

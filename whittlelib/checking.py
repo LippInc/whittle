@@ -51,9 +51,9 @@ def trust(runner, args, what, attempt, candidate):
     else:
         target = outcomes.pop()
     slowest = max(seconds for _, seconds in results)
-    if runner.timeout is None:  # no --timeout: later runs get 3x the slowest, plus 1 s; a search run past it times
-        runner.timeout = 3 * slowest + 1  # the original again (Runner.again)
-        runner.timed = (slowest, runner.timeout)
+    if runner.timeout is None:
+        runner.timeout = 3 * slowest + 1  # later runs: 3x the slowest, plus 1 s
+        runner.timed = (slowest, runner.timeout)  # a search run past it times the original again (Runner.again)
     if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
         target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:

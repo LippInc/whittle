@@ -5,7 +5,7 @@ import os
 import sys
 
 from .masking import Source
-from .output import InputScope
+from .scope import InputScope
 from .fingerprint import Outcome, same, same_in_full
 from .files import ignores_case
 from .places import Original, Watch, names_work_folder, shown

@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
 from whittlelib.fingerprint import Lines, signature  # noqa: E402
 from whittlelib.masking import Source  # noqa: E402
-from whittlelib.output import InputScope  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
 
 
 # pytest in small, its report as pytest 9 prints it on Windows and Linux: the file part of a test's id is the path

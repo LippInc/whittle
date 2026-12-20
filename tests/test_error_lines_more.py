@@ -17,7 +17,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from whittlelib.fingerprint import Lines, as_printed, failing_tests, failure, kept_tests, signature, strict  # noqa: E402
 from whittlelib.masking import Source  # noqa: E402
-from whittlelib.output import InputScope, notes  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
+from whittlelib.errors import notes  # noqa: E402
 from whittlelib.suites import test_failures  # noqa: E402
 
 

@@ -5,7 +5,9 @@ searching and checking are shared. The modules, from the bottom up (each imports
 
     text         two small helpers for lines of text: cut, indent
     masking      blanks out what changes from run to run in a message (ids, paths, numbers, quoted values)
-    output       reads what one run's output says went wrong: an exception chain, a compiler error, else a line
+    scope        which paths belong to the changing input, path/saved-name normalization, and work-folder checks
+    traces       stack frames, exception chains, aggregates, Valgrind/sanitizer crash readers, and log-noise filter
+    errors       chooses what one run's output says went wrong: launcher peel, stack headers, diagnostics, error lines
     suites       reads a test runner's report (pytest, jest, go test, ...) into one failure per failing test
     fingerprint  names a failure from those: the signature the search compares, the strict one the check compares
     processes    starts and ends whole process trees: Windows Job Objects, Linux's subreaper, POSIX groups

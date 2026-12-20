@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from whittlelib.fingerprint import signature, strict  # noqa: E402
-from whittlelib.output import InputScope  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
 
 SCOPE = InputScope('/tmp/wcap', names=['input.c'])
 

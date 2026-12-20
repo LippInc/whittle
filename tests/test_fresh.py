@@ -20,7 +20,7 @@ try:  # not in 340d5ef, where these tests are first run to see them fail
 except ImportError:
     def sorted_maps(text):
         return text
-from whittlelib.output import InputScope  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
 
 
 # Go's own output, as `go run` printed it on GitHub's Linux runner (q41fresh/out/ci/c36-go-panic-same-line.pre.txt

@@ -31,7 +31,8 @@ from whittlelib.files import rmtree, write_file  # noqa: E402
 from whittlelib.fingerprint import fails_otherwise, failure, Lines, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
 from whittlelib.inputs import escapes, load, read_env  # noqa: E402
 from whittlelib.masking import mask, Source, Whole  # noqa: E402
-from whittlelib.output import InputScope, MESSAGE_TAIL  # noqa: E402
+from whittlelib.scope import InputScope  # noqa: E402
+from whittlelib.traces import MESSAGE_TAIL  # noqa: E402
 from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
 from whittlelib.runner import decoded, head_and_tail, HINT, HINT_AFTER, Runner, Stop  # noqa: E402

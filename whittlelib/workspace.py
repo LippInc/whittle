@@ -11,9 +11,11 @@ from typing import NamedTuple
 
 from .files import delete, linked, rmtree
 from .places import alive, lock
+from .scope import WORK_FOLDER
 
 OWNER = '.whittle-owner'  # in a work folder: its whittle's process id, locked while that whittle runs (see sweep)
-WORK_NAME = re.compile(r'whittle-[a-z0-9_]{8}', re.I)  # tempfile.mkdtemp(prefix='whittle-')
+# no boundaries: used with fullmatch() on temp-folder entry names created by tempfile.mkdtemp(prefix='whittle-')
+WORK_NAME = re.compile(WORK_FOLDER, re.I)
 
 
 def sweep():

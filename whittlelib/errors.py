@@ -279,7 +279,8 @@ def frames_under(lines, statement, inputs):
 
 # node's trailer under an uncaught value that is no Error (`throw 'no rate'`, `throw {code: 1}`): no stack was printed
 NODE_THROWN = re.compile(r'^\(Use `node --trace-uncaught\b[^\n]*\)\s*$')
-NODE_HEADER = re.compile(r'^((?:[A-Za-z]:)?[^\s:][^:\n]*?\.[cm]?[jt]sx?):(\d+)\s*$')  # `C:\app\prog.js:4` above the line
+# `C:\app\prog.js:4` above the line; under ES modules node's own `node:internal/modules/run_main:107` (no place)
+NODE_HEADER = re.compile(r'^((?:[A-Za-z]:)?[^\s:][^:\n]*?\.[cm]?[jt]sx?|node:[\w./-]+):(\d+)\s*$')
 NODE_VERSION = re.compile(r'^Node\.js v\d')
 
 
@@ -302,7 +303,8 @@ def node_thrown(lines, inputs):
     head = start >= 3 and CARET_LINE.match(lines[start - 1]) and NODE_HEADER.match(lines[start - 3])
     if not said or not head or any(FRAME_LINE.match(line) for line in lines[start:end]):
         return None
-    place = [f'{base_of(head[1])}:{head[2]}'] if inputs is not None and not inputs.is_input(head[1]) else []
+    own = inputs is not None and not head[1].startswith('node:') and not inputs.is_input(head[1])
+    place = [f'{base_of(head[1])}:{head[2]}'] if own else []  # node's own line is no place of the program's
     return Failure(said, [], place, [], 'exception')
 
 
@@ -397,16 +399,33 @@ def strip_launcher_blocks(lines):
     return [line for k, line in enumerate(lines) if not drop[k]]
 
 
+# a panic while main already panicked: old and new runtimes' own words for it
+DOUBLE_PANIC = re.compile(r'panic in a destructor during cleanup|thread caused non-unwinding panic|'
+                          r'panicked while processing panic|thread panicked while panicking', re.M)
+RUST_HINT = re.compile(r'^note: run with `RUST_BACKTRACE=1`', re.M)
+
+
 def ending_panic(text):
-    """(start, end) in `text` of the Rust panic that ended the run when more than one thread panicked: the main
-    thread's first (a later one of main's is a panic while it unwound), else the last; up to the next panic. Another
-    thread's panic, printed before or after it, is none of the failure (class FM: read with it, the message was the
-    worker's and the place main's, and the row that made the worker panic had to stay). None for one panic or none."""
+    """(start, end) in `text` of the Rust panic that ended the run when more than one panic was printed: main's last,
+    unless that one is a panic while main was already panicking (a destructor's during unwinding: the runtime's own
+    words for it, DOUBLE_PANIC, or a backtrace the runtime forced where an earlier panic printed only the hint to set
+    RUST_BACKTRACE); then the one before. A main panic before the last was caught (`catch_unwind`; the hook prints it
+    all the same). With no main panic, the last. Up to the next panic. Another thread's panic, printed before or
+    after it, is none of the failure (class FM: read with it, the message was the worker's and the place main's, and
+    the row that made the worker panic had to stay). None for one panic or none."""
     panics = list(RUST_PANIC_LOC.finditer(text))
     if len(panics) < 2:
         return None
-    n = next((n for n, found in enumerate(panics) if found[0].startswith("thread 'main'")), len(panics) - 1)
-    return panics[n].start(), (panics[n + 1].start() if n + 1 < len(panics) else len(text))
+    ends = [found.start() for found in panics[1:]] + [len(text)]
+    hinted = RUST_HINT.search(text, 0, panics[-1].start())
+
+    def double(n):
+        block = text[panics[n].start():ends[n]]
+        return bool(DOUBLE_PANIC.search(block) or (n and RUST_BACKTRACE.search(block) and hinted
+                                                   and hinted.start() < panics[n].start()))
+    main = [n for n, found in enumerate(panics) if found[0].startswith("thread 'main'")]
+    n = next((n for n in reversed(main) if not double(n)), main[0] if main else len(panics) - 1)
+    return panics[n].start(), ends[n]
 
 
 def rust_panic(lines, place):

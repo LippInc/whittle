@@ -506,6 +506,12 @@ MUTANTS = [
     ("a failure read as a line has no place to start the first error", "form not in ('exception', 'line')", "form != 'exception'", 'test_an_answer_that_drops_the_decoy_is_accepted_by_every_line'),
     # review 4 LOW-1 (test only): a plant in the shape of the review's P3, the place taken from the logged traceback
     ("the logged traceback is the launcher's place", "        return Failure(said, causes, frames or place, tests, 'exception')", "        planted = extract_frames(text[:text.find('Traceback', text.find('Traceback') + 1)], inputs) if 'ConnectionError' in text else []\n        return Failure(said, causes, planted or frames or place, tests, 'exception')", 'test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception'),
+    # FM fix round 2 (review of the FM round, MED-1 and MED-2; tests/test_fm.py FixRound2Test)
+    ("node's ES-module header not read", r"|node:[\w./-]+):(\d+)\s*$')", r"):(\d+)\s*$')", 'test_a_value_thrown_under_es_modules_ends_the_run'),
+    ("node's own line taken as the place", "    own = inputs is not None and not head[1].startswith('node:') and", "    own = inputs is not None and", 'test_a_value_thrown_under_es_modules_ends_the_run'),
+    ("main's first panic ends the run", '    n = next((n for n in reversed(main) if not double(n))', '    n = next((n for n in main if not double(n))', 'test_a_panic_main_caught_is_not_the_failure'),
+    ("a forced backtrace not read as a panic while panicking", '(n and RUST_BACKTRACE.search(block) and hinted', '(False and RUST_BACKTRACE.search(block) and hinted', 'test_a_panic_main_caught_is_not_the_failure'),
+    ("the runtime's words for a double panic not read", '        return bool(DOUBLE_PANIC.search(block) or (', '        return bool(False or (', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

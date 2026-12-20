@@ -501,6 +501,79 @@ class EndingFailureWithNoStackOfItsOwnTest(unittest.TestCase):
         self.assertIn('no rate for XXX', signature(no_main, SCOPE))  # no main thread: the last panic
 
 
+# --- fix round 2 (review of the FM round, MED-1 and MED-2): real captures, node 24 and rustc 1.94 on Windows (node
+# writes its uncaught block with CRLF there), paths cut to C:\repro, a forced backtrace cut to three frames
+ESM_THROWN = (  # an ES module (.mjs): console.error(err) of the handled row, then `throw `no rate for ${code}``
+    'TypeError: not a number: x\n'
+    '    at parseAmount (file:///C:/repro/esm.mjs:8:34)\n'
+    '    at file:///C:/repro/esm.mjs:15:31\n'
+    '    at ModuleJob.run (node:internal/modules/esm/module_job:430:25)\n'
+    '    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:661:26)\n'
+    '    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)\n'
+    '\r\nnode:internal/modules/run_main:107\r\n    triggerUncaughtException(\r\n    ^\r\n'
+    'no rate for XXX\r\n(Use `node --trace-uncaught ...` to show where the exception was thrown)\r\n\r\n'
+    'Node.js v24.14.0\r\n')
+ESM_THROWN_ALONE = ESM_THROWN[ESM_THROWN.index('\r\nnode:internal'):]
+ESM_OBJECT = ESM_THROWN.replace('no rate for XXX\r\n(Use `node --trace-uncaught ...` to show where the exception was '
+                                'thrown)\r\n', "{ code: 'E_RATE', currency: 'XXX' }\r\n")
+ESM_OBJECT_ALONE = ESM_OBJECT[ESM_OBJECT.index('\r\nnode:internal'):]
+FORCED = ('stack backtrace:\n'
+          '   0:     0x7ff77ff406d2 - std::backtrace_rs::backtrace::win64::trace\n'
+          '                               at /rustc/4a4ef493e3a1488c6e321570238084b38948f6db/library\\std\\src\\..\\..\\'
+          'backtrace\\src\\backtrace\\win64.rs:85\n'
+          '  14:     0x7ff77ff325d5 - cu::main::h0976bd290e3b1278\n'
+          '  53:     0x7ffaadd79c6c - RtlUserThreadStart\n')
+RUST_CAUGHT = (  # main catches the bad row's panic (catch_unwind; the hook prints it), then panics uncaught
+    "\nthread 'main' (16600) panicked at cu.rs:16:65:\n"
+    'row is malformed: ParseIntError { kind: InvalidDigit }\n'
+    'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n'
+    'row skipped\n'
+    "\nthread 'main' (16600) panicked at cu.rs:23:81:\nno rate for XXX\n")
+RUST_CAUGHT_ALONE = ("\nthread 'main' (31532) panicked at cu.rs:23:81:\nno rate for XXX\n"
+                     'note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n')
+DESTRUCTOR = "\nthread 'main' (40716) panicked at cu.rs:5:46:\nflush failed while unwinding\n" + FORCED  # while unwinding
+RUST_CAUGHT_DOUBLE = RUST_CAUGHT.replace('(16600)', '(40716)') + DESTRUCTOR
+RUST_DOUBLE_ALONE = RUST_CAUGHT_ALONE + DESTRUCTOR
+
+
+class FixRound2Test(unittest.TestCase):
+    """Review of the FM round: MED-1 (node under ES modules names its own line, not the program's, above a value
+    thrown) and MED-2 (a panic main caught is printed by the hook all the same: main's last panic ends the run)."""
+
+    def test_a_value_thrown_under_es_modules_ends_the_run(self):
+        # on f1ef598: `TypeError: not a number: x in parseAmount (esm.mjs:8)` (the handled error), and the decoy-free
+        # run read `(Use <str> to show where the exception was thrown)` / `triggerUncaughtException(`
+        for text, alone, head in ((ESM_THROWN, ESM_THROWN_ALONE, 'no rate for XXX'),
+                                  (ESM_OBJECT, ESM_OBJECT_ALONE, "{ code: 'E_RATE', currency: 'XXX' }")):
+            with self.subTest(head=head):
+                self.assertEqual(signature(text, SCOPE), head)  # node's own line is no place
+                self.assertEqual(signature(alone, SCOPE), head)
+                self.assertEqual(signature(text), signature(alone))
+                self.assertEqual(Lines([text], Source(SOURCE), SCOPE).new([alone]), '')
+        self.assertNotEqual(signature(ESM_THROWN, SCOPE),
+                            signature(ESM_THROWN.replace('no rate for XXX', 'negative amount -7'), SCOPE))
+        self.assertNotEqual(Lines([ESM_THROWN], Source(SOURCE), SCOPE).new(
+            [ESM_THROWN_ALONE.replace('no rate for XXX', 'negative amount -7')]), '')
+        self.assertNotEqual(strict(ESM_THROWN[:ESM_THROWN.index('\r\nnode:')], SOURCE, SCOPE), strict(ESM_THROWN, SOURCE, SCOPE))
+
+    def test_a_panic_main_caught_is_not_the_failure(self):
+        # on f1ef598: `ParseIntError in cu.rs:16` (main's first panic, the one it caught: message and place)
+        head = "thread 'main' (N) panicked at cu.rs:N:N: no rate for XXX at cu.rs:23"
+        for text, alone in ((RUST_CAUGHT, RUST_CAUGHT_ALONE), (RUST_CAUGHT_DOUBLE, RUST_DOUBLE_ALONE)):
+            with self.subTest(destructor=text is RUST_CAUGHT_DOUBLE):
+                self.assertEqual(signature(text, SCOPE), head)
+                self.assertEqual(signature(alone, SCOPE), head)
+                self.assertEqual(signature(text), signature(alone))
+                self.assertEqual(Lines([text], Source(SOURCE), SCOPE).new([alone]), '')
+                self.assertNotEqual(signature(text, SCOPE), signature(text.replace('no rate for XXX', 'negative amount -7'), SCOPE))
+        # a destructor's panic while main unwound (the runtime forced its backtrace) is not the failure; one panic
+        # alone, or a forced backtrace under the panic of a run that set RUST_BACKTRACE, reads as before
+        self.assertNotIn('flush failed', signature(RUST_DOUBLE_ALONE, SCOPE))
+        self.assertEqual(signature(RUST_CAUGHT_ALONE, SCOPE), head)
+        traced = RUST_CAUGHT.replace('note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n', FORCED)
+        self.assertEqual(signature(traced + FORCED, SCOPE), head)  # RUST_BACKTRACE=1: every panic prints one
+
+
 # --- the programs the end-to-end runs use (the fixtures above are their real captures)
 PY_PROG = '''import sys, logging
 logging.basicConfig(level=logging.INFO, format='%(levelname)s:%(name)s:%(message)s')

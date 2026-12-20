@@ -2313,11 +2313,13 @@ class HostileTest(CliTest):
 
     def test_an_unwritable_answer_file_still_prints_the_answer(self):
         # held-out attack: when saving fails (a folder appears at the answer path mid-search, or another program holds
-        # the file open on Windows), whittle never loses the answer: it prints it, says why it could not write, exit 4 (no file holds the answer)
+        # the file open on Windows), whittle never loses the answer: it prints it, says why it could not write, exit 4 (no file holds the answer).
+        # The folder sits at the checkpoint's path too: a smaller failing case the search cannot keep never ends it.
         path = self.write('mid.txt', 'a\nb\nBOOM\nc\n')
-        answer = os.path.join(self.dir, 'mid.whittled.txt')
+        answer, unverified = (os.path.join(self.dir, f'mid.{word}.txt') for word in ('whittled', 'unverified'))
         script = self.write('block.py', 'import os, sys\n'
                                         f'os.makedirs({answer!r}, exist_ok=True)\n'
+                                        f'os.makedirs({unverified!r}, exist_ok=True)\n'
                                         'if "BOOM" in open(sys.argv[1]).read(): sys.exit("ERROR_42")\n')
         code, out = whittle('shrink', path, '--', PY, script, '{}')
         self.assertEqual(code, 4, out)

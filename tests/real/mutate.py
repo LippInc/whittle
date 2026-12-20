@@ -467,6 +467,8 @@ MUTANTS = [
     ('single flaky probe pass blames disk', "    if alike(run_answer().outcome):\n        return True, None, probe, None", "    if False:\n        return True, None, probe, None", 'test_flaky_disk_probe_does_not_blame_disk'),
     ('disk probe blames disk without confirming original', "    if alike(run_answer().outcome):\n        return True, probe, None, None", "    if True:\n        return True, probe, None, None", 'test_flaky_disk_probe_does_not_blame_disk'),
     ('non-empty disk refusal says emptying', '            if checked.answer:\n                return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "\n                        f"but putting the answer in place of {name} on disk changed the failure "', '            if False:\n                return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "\n                        f"but putting the answer in place of {name} on disk changed the failure "', 'test_unwritable_answer_disk_probe_message_matches_action'),
+    # a hard kill mid-write leaves an empty input place (tests/test_places.py)
+    ('an empty file left by a kill kept as an edit', '    if held and not same and digest(held) not in written:', '    if held is not None and not same and digest(held) not in written:', 'test_an_empty_file_left_by_a_kill_mid_write_is_not_kept'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

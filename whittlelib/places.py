@@ -433,7 +433,9 @@ def restore(path, backup, written):
     except OSError:
         same = False
     kept = ''
-    if held is not None and not same and digest(held) not in written:  # someone wrote it since
+    # an empty file is what a kill between write_file's open('wb') and its close leaves of whittle's own write (as
+    # for copies beside the input, below), and keeping one would save nothing: only content someone wrote is kept
+    if held and not same and digest(held) not in written:
         kept = path + '.whittle-killed'
         n = 1
         while os.path.lexists(kept):

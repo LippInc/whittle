@@ -8,6 +8,7 @@ from .masking import mask
 from .scope import base_of
 from .traces import (
     BETWEEN_FRAMES,
+    CHAINED,
     DIAG_ERR,
     ERRORISH,
     EXCEPTION,
@@ -25,6 +26,7 @@ from .traces import (
     TRACEBACK,
     Failure,
     aggregate,
+    at_frames_with_loc,
     code_frame,
     extract_frames,
     go_panic,
@@ -100,7 +102,21 @@ LAUNCHER_TYPE = re.compile(
     r'|ShellCommandFailed|CommandFailed(?:Error|Exception)'
     r'|ExitError|UnexpectedExit|ErrorReturnCode(?:_\d+)?)\b'
 )
-LAUNCHER_HEAD = re.compile(r'(?:^|(?<![\w.$])Error:\s+)Command failed:|\bCommand failed with (?:exit code|status)\b')
+# `Command failed with exit code 1` (execa, yarn, pnpm) and `Command failed with status (2)` (Rake), those two forms
+# only: an application's own `WorkflowError: Command failed with status FAILED: payment declined` and
+# `CommandRejectedException: Command failed with status REJECTED: ...` say a business status in those words
+LAUNCHER_HEAD = re.compile(r'(?:^|(?<![\w.$])Error:\s+)Command failed:|\bCommand failed with (?:exit code \d+|status \(\d+\))')
+# Node's `Error: Command failed:` alone: also an application's own error can say it (`Command failed: PlaceOrder
+# rejected`), so it is a launcher only where the output shows node's child_process
+NODE_BARE_HEAD = re.compile(r'^(?:Error:\s+)?Command failed:')
+NODE_CHILD_PROCESS = re.compile(r'\bnode:child_process\b|\bChildProcess\.exithandler\b|^\s+(?:status: \d+,|cmd: [\'"])', re.M)
+# a logger's record header right above a traceback or an exception line: an exception the program caught and logged
+# (Python's `ERROR:name: message`, JUL's `WARNING: message`, log4j's `10:00:01 [main] ERROR com.app.Run - ...`), then
+# went on from, so it is not what failed the run
+LOGGED_EXCEPTION = re.compile(
+    r'^(?:(?:ERROR|CRITICAL|WARNING|EXCEPTION|INFO|DEBUG|TRACE|FINE|FINER|FINEST|CONFIG):[\w.]+:.*'
+    r'|(?=\S).*\b(?:ERROR|CRITICAL|FATAL|SEVERE|WARN(?:ING)?)\b.*)\n'
+    r'(?:Traceback \(most recent call last\):|(?:[\w$]+\.)*[A-Z][\w$]*(?:Error|Exception)\b)', re.M)
 WARNING_LINE = re.compile(r'\w*Warning:|\b(?:warning|WARNING):')
 RUST_PANIC_END = re.compile(
     r"^\s*(?:note: run with `RUST_BACKTRACE=|error:\s+process didn't exit successfully\b"
@@ -112,6 +128,7 @@ DRIVER_TRAILER = re.compile(
     r'|(?:error:?\s+)?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)',
     re.I,
 )
+PAYLOAD_TRAILER = re.compile(r'^\s*(?:npm (?:ERR!|error)|(?:error:?\s+)?Command failed)', re.I)
 NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
 NODE_THROW_LOC = re.compile(r'^\s*(?:node:[^\s:]+|[^\s:]+\.[cm]?js):\d+\s*$')
 # a runtime's stack header printed directly under its error message (GHC CallStack, Lua, Julia, generic Backtrace)
@@ -119,7 +136,11 @@ STACK_HEADER = re.compile(
     r'^\s*(?:CallStack \(from [^)\n]+\)|stack traceback|Stacktrace|Stack trace|Backtrace):\s*$',
     re.I,
 )
+RLANG_HEAD = re.compile(r'^(?:Error in |Caused by error|! )')
 GENERIC_STACK_HEADER = re.compile(r'^\s*(?:Stack trace|Backtrace):\s*$', re.I)
+HAS_WORD = re.compile(r'\w')
+# `ledger.c:40` in a frame line of no known form
+FRAME_PLACE = re.compile(r'((?:[A-Za-z]:)?[^\s:"\'(),\[\]<>|]*\.[A-Za-z]\w{0,5}):\d+')
 # a program/file prefix before the message on a runtime error line (`Main.hs: msg`, `<interactive>: msg`,
 # `lua: app.lua:12: msg`), never a module.function name like `Prelude.head:` or `ERROR:`
 STACK_MSG_PREFIX = re.compile(
@@ -158,6 +179,64 @@ def is_launcher_error(statement):
     in the program itself?"""
     head = ' '.join(line.strip() for line in statement[:3] if line.strip())[:2000]
     return bool(LAUNCHER_TYPE.search(head) or LAUNCHER_HEAD.search(head))
+
+
+def launcher_only(said, causes, text):
+    """Is the failure only a launcher's, a statement that says a child command exited non-zero and nothing of its own,
+    so the child's own failure in the output (`text`) should be read instead? Node's bare `Error: Command failed:` is
+    one only where the output shows node's child_process (its frames, the error's `status:` or `cmd:` line): an
+    application's own error can say the same words."""
+    if not all(is_launcher_error(s) for s in [said] + causes):
+        return False
+    return bool(NODE_CHILD_PROCESS.search(text)) or not all(
+        NODE_BARE_HEAD.match(s[0].strip()) and not LAUNCHER_TYPE.search(s[0]) for s in [said] + causes)
+
+
+def logged_exception(lines, statement):
+    """Is the exception read from `lines`, whose statement lines are `statement`, one a logger printed for the program
+    (`LOGGED_EXCEPTION`: its record header right above the traceback, or above the exception line)? The program caught
+    that one and went on, so it is not the failure. One logged earlier elsewhere in `lines` does not count: the child's
+    own failure after it still leads. A statement that is not found in `lines` as it stands (a sanitizer's report, an
+    aggregate's) is one if `lines` holds any such block."""
+    whole = '\n'.join(lines)
+    if not statement or not isinstance(statement[0], str):
+        return bool(LOGGED_EXCEPTION.search(whole))
+    mine = [i for i, line in enumerate(lines) if line.strip() == statement[0].strip()]
+    if not mine:
+        return bool(LOGGED_EXCEPTION.search(whole))
+    top = mine[-1]
+    k = top
+    while k and lines[k - 1][:1].isspace():  # the frames of its traceback
+        k -= 1
+    if k and lines[k - 1].rstrip() == TRACEBACK:
+        top = k - 1
+    # a chain: each traceback above the last one follows Python's `The above exception was the direct cause of ...`
+    while top and lines[top].rstrip() == TRACEBACK:
+        k = top - 1
+        while k >= 0 and not lines[k].strip():
+            k -= 1
+        if k < 0 or not CHAINED.match(lines[k]):
+            break
+        while k >= 0 and lines[k].rstrip() != TRACEBACK:
+            k -= 1
+        if k < 0:
+            break
+        top = k
+    return bool(top and LOGGED_EXCEPTION.search('\n'.join(lines[top - 1:top + 1])))
+
+
+def frames_under(lines, statement, inputs):
+    """The frames printed under a statement (errors printed above their frames, as Java, JavaScript and C# do), when the
+    statement is found in `lines`: those of its own stack, not of one printed earlier, an exception the program caught
+    and logged with its frames. [] for any other layout (Python prints the frames above the error) or when the
+    statement is not found."""
+    if not statement or not isinstance(statement[0], str):
+        return []
+    at = [i for i, line in enumerate(lines) if line.strip() == statement[0].strip()]
+    if not at:
+        return []
+    rest = '\n'.join(lines[at[-1]:])
+    return extract_frames(rest, inputs) if at_frames_with_loc(rest) else []
 
 
 def strip_launcher_blocks(lines):
@@ -329,11 +408,31 @@ def stack_header_failure(lines, inputs=None):
         first = STACK_MSG_PREFIX.sub('', raw_said[0], count=1).strip()
         said = [first or raw_said[0]] + raw_said[1:]
         frames = _stack_header_frames(below, inputs)
-        # under a generic Backtrace:/Stack trace: header with no parsed frames, defer so multi-line headings and frames stay intact
         if not frames and GENERIC_STACK_HEADER.match(lines[i]):
-            return None
+            block = lines[max(0, i - 40):i]
+            # under a generic Backtrace:/Stack trace: header with no frame of a known form, an R/rlang heading above
+            # (`Error in f():`, `Caused by error`, `! msg`) or a compiler diagnostic: defer, the other readers read
+            # those whole (their headings and frames told `mutate` from `filter`)
+            if any(RLANG_HEAD.match(line) or DIAGNOSTIC.search(line) for line in block):
+                return None
+            # otherwise the message is the failure, with the first frame line that has a word as its place: read by its
+            # last line, two different messages over the same frames were one failure
+            frames = [generic_frame(line.strip(), inputs) for line in below if HAS_WORD.search(line)][:1]
         return Failure(said, [], frames, [], 'exception')
     return None
+
+
+def generic_frame(line, inputs):
+    """A frame line of no known form (`#0 ledger_check at ledger.c:40`, `0: abort_on_error`) as a place: masked as a
+    message is, so an address or a frame number does not split one failure; the line number stays only of a file that
+    is not the input, since the input's lines move as it shrinks."""
+    out, at = [], 0
+    for found in FRAME_PLACE.finditer(line):
+        out.append(mask(line[at:found.start()]))
+        out.append(found[0] if inputs is not None and not inputs.is_input(found[1]) else found[1])
+        at = found.end()
+    out.append(mask(line[at:]))
+    return ''.join(out)
 
 
 def single_failure(text, inputs=None, _peeled=False):
@@ -355,7 +454,8 @@ def single_failure(text, inputs=None, _peeled=False):
         return headed
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
-    chain = python_chain(lines) or stacked_chain(lines)
+    chained = python_chain(lines)  # Python prints the frames above the error
+    chain = chained or stacked_chain(lines)
     if not chain:  # no traceback: the last `Name: message`, else pytest E assert lines, else the last name alone
         messages = list(SAID.finditer(text))
         # those at a line's start: pytest's E line, not its summary's `FAILED x.py::t - Name: message`
@@ -370,15 +470,22 @@ def single_failure(text, inputs=None, _peeled=False):
             else:
                 chain = [exc]
     said, causes = (aggregate(lines) or chain[0]), chain[1:]
+    # an error printed above its frames (Java, JavaScript, C#): its frames are the ones under its own statement, not
+    # of a stack printed earlier, an exception the program caught and a logger printed with its frames (logged in some
+    # runs only, the others read as another failure)
+    if said and not chained:
+        frames = frames_under(lines, said, inputs) or frames
     # where a Rust panic happened
     place = panic_place(text, trace, inputs) if panic and inputs is not None else []
     if said or frames or tests:
-        if not _peeled and said and not tests and all(is_launcher_error(s) for s in [said] + causes):
+        if not _peeled and said and not tests and launcher_only(said, causes, text):
             peeled = strip_launcher_blocks(lines)
             if peeled != lines:
                 inner = single_failure('\n'.join(peeled), inputs, _peeled=True)
-                if inner.form == 'exception':
-                    # keep the launcher statement (and its exit status) as a cause so an earlier handled exception never hides a different child exit
+                # an exception the program caught and logged before it ran the child is not taken: a retry logged in
+                # some runs only made one failure read as two, and shrink refused to start
+                if inner.form == 'exception' and not logged_exception(peeled, inner.said):
+                    # keep the launcher statement (and its exit status) as a cause: another child exit is another failure
                     return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)
                 if inner.form == 'diagnostic' or (
                         inner.form == 'line' and inner.said and not is_log_noise(inner.said[0])
@@ -544,7 +651,8 @@ def error_lines(lines):
     goes_on = lines[at].endswith(':')
     base = indent(lines[at])
     while end < len(lines) and lines[end].strip() \
-            and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])) \
+            and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])
+                     and not (end == at + 1 and PAYLOAD_TRAILER.match(lines[end]))) \
             and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind

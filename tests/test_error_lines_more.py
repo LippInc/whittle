@@ -7,6 +7,15 @@
 - Unicode box-drawing gutters (`│`, `╵`, `┃`, `║`, `·`) are read as source echo/markers like ASCII `|`;
 - `bun test` failure blocks (`(fail) suite > test` after their body) are read as a test suite.
 
+Round 4 (review 3): an earlier logged, handled exception is never the failure — Python's logging
+record header above its traceback (ERROR/INFO alike), a log4j record line, or a stack logged earlier
+where errors are printed above their frames (Java, JavaScript, C#) is noise, never head or place;
+`Command failed with status FAILED:`/`status (<n>)` split a business status from a launcher's;
+a colon head's `command failed`/`npm error` continuation line is payload; a bare Node
+`Error: Command failed:` is a launcher only with child_process evidence in the output; a generic
+`Stack trace:`/`Backtrace:` with no frames of a known form and no R/rlang heading above keeps the
+message, with the first frame line that has a word as its place.
+
 Run from the repository root:   python -m unittest tests.test_error_lines_more -v
 """
 import os
@@ -449,7 +458,10 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertNotEqual(signature(cc_warn + cpe_23), signature(cc_warn + cpe_12))
 
     def test_launcher_peel_keeps_launcher_cause_over_earlier_logged_exception(self):
-        # An earlier logged and handled exception above a silent child's launcher exception keeps the launcher cause
+        # An earlier logged and handled exception above a launcher's traceback is never the failure (the
+        # program caught it and went on), so the launcher's own statement names the run's failure — round 3
+        # kept the logged ConnectionError as the head with the launcher statement as its cause; review 3's
+        # HIGH-1: a retry logged in some runs only made one stable failure read as two, and shrink refused to start.
         logged = (
             'ERROR:root:upload attempt 1 failed, retrying\n'
             'Traceback (most recent call last):\n'
@@ -468,12 +480,174 @@ class LauncherExceptionTest(unittest.TestCase):
         cpe_12 = cpe_23.replace('exit status 23.', 'exit status 12.')
         sig_a = signature(logged + cpe_23)
         sig_b = signature(logged + cpe_12)
-        self.assertIn('ConnectionError: Connection reset by peer', sig_a)
-        self.assertIn('CalledProcessError', sig_a)
+        self.assertNotIn('ConnectionError', sig_a)  # the logged, handled exception never leads
+        self.assertNotIn('upload attempt', sig_a)
+        self.assertIn('CalledProcessError', sig_a)  # the launcher's own failure is still named
         self.assertIn('exit status 23', sig_a)
         self.assertIn('exit status 12', sig_b)
-        self.assertNotEqual(sig_a, sig_b)
+        self.assertNotEqual(sig_a, sig_b)  # N30: another child exit is another failure
         self.assertNotEqual(strict(logged + cpe_23, ''), strict(logged + cpe_12, ''))
+
+        # A child that printed its own failure still leads, with the launcher statement kept as its cause —
+        # the one `(from ...)` target left (LOW-3: the logged exception is neither its head nor its place)
+        child_tb = (
+            'Traceback (most recent call last):\n'
+            '  File "/app/child.py", line 4, in parse\n'
+            '    raise ValueError("invalid rate")\n'
+            'ValueError: invalid rate\n'
+        )
+        mixed = signature(logged + child_tb + cpe_23.replace(
+            "['rsync', '-a', 'src/', 'host:/srv']", "['python', 'child.py']").replace(
+            '"/app/deploy.py", line 12', '"/app/runner.py", line 8'))
+        self.assertIn('ValueError: invalid rate', mixed)
+        self.assertIn('(from CalledProcessError', mixed)
+        self.assertNotIn('ConnectionError', mixed)
+        self.assertNotIn('sync.py', mixed)
+
+    def test_logged_exception_above_a_silent_child_is_not_the_failure(self):
+        # The launcher's own statement is the failure whatever the run logged before it (review 3, HIGH-1):
+        # a retry logged in only some runs, another exception type, or another retry count is noise, and
+        # one stable failure must never read as two (shrink refuses to start on two).
+        logged_retry = (
+            'ERROR:root:upload attempt 1 failed, retrying\n'
+            'Traceback (most recent call last):\n'
+            '  File "/app/sync.py", line 20, in upload\n'
+            '    s3.put(obj)\n'
+            'ConnectionError: Connection reset by peer\n'
+        )
+        cpe_23 = (
+            'Traceback (most recent call last):\n'
+            '  File "/app/deploy.py", line 12, in <module>\n'
+            '    subprocess.run(cmd, check=True, capture_output=True)\n'
+            '  File "/usr/lib/python3.12/subprocess.py", line 571, in run\n'
+            '    raise CalledProcessError(retcode, process.args,\n'
+            "subprocess.CalledProcessError: Command '['rsync', '-a', 'src/', 'host:/srv']' returned non-zero exit status 23.\n"
+        )
+        plain = signature(cpe_23)
+        self.assertEqual(signature(logged_retry + cpe_23), plain)  # S-13: the retry logged in A only
+        other_type = logged_retry.replace('ConnectionError: Connection reset by peer', 'TimeoutError: timed out')
+        self.assertEqual(signature(other_type + cpe_23), plain)  # S-12: the logged exception's type varies
+        twice = logged_retry + logged_retry.replace('attempt 1', 'attempt 2')
+        self.assertEqual(signature(twice + cpe_23), plain)  # S-13b: the retry count varies
+        log4j = logged_retry.replace(
+            'ERROR:root:upload attempt 1 failed, retrying',
+            '2026-12-20 10:00:01,123 ERROR root upload attempt 1 failed, retrying')
+        self.assertEqual(signature(log4j + cpe_23), plain)  # a log4j record header is a logger's line too
+        info = logged_retry.replace('ERROR:root:', 'INFO:root:')
+        self.assertEqual(signature(info + cpe_23), plain)  # so is an INFO record: nothing failed there
+
+        # The same rule where the error is printed above its frames (Node, Java, C#): a stack logged
+        # earlier — an exception the program caught — is not the place of the error below it, or one
+        # failure reads as two whenever the log shows up (its frames are the ones under its statement)
+        node_log = (
+            '2026-12-20T10:00:01.123Z ERROR cache stale, rebuilding\n'
+            'TypeError: cache stale\n'
+            '    at readCache (/app/cache.js:5:11)\n\n'
+        )
+        child_js = (
+            '/app/child.js:9\n'
+            "    throw new TypeError('unsupported currency: ZZZ');\n"
+            '    ^\n\n'
+            'TypeError: unsupported currency: ZZZ\n'
+            '    at checkCurrency (/app/child.js:9:11)\n\n'
+            'Node.js v20.11.0\n'
+        )
+        self.assertEqual(signature(node_log + child_js), signature(child_js))
+        self.assertIn('checkCurrency', signature(child_js))
+        self.assertNotIn('readCache', signature(child_js))
+
+    def test_application_status_exception_is_not_a_launcher(self):
+        # `Command failed with status FAILED: ...` — a business status in those words — is the application's
+        # own exception, not a launcher: the launcher heads are `Command failed with exit code <n>` (execa,
+        # yarn, pnpm) and `Command failed with status (<n>)` (Rake) only (review 3, HIGH-2; Rake stays covered
+        # by the lane test above).
+        py_status = (
+            'ERROR:root:cache warmup failed, continuing\n'
+            'Traceback (most recent call last):\n'
+            '  File "/app/flow.py", line 40, in run\n'
+            '    raise WorkflowError(f"Command failed with status {st}: {why}")\n'
+            'app.errors.WorkflowError: Command failed with status FAILED: payment declined\n'
+        )
+        sig_a = signature(py_status)
+        self.assertIn('WorkflowError: Command failed with status FAILED: payment declined', sig_a)
+        self.assertNotIn('cache warmup', sig_a)  # the logged, handled exception above is not taken
+        self.assertNotEqual(sig_a, signature(py_status.replace('payment declined', 'address invalid')))
+        # Java's CommandRejectedException keeps its own message and its own frame under it — not the frame
+        # of the SocketTimeoutException the program caught and logged above (review 3, D-02)
+        java_status = (
+            'Dec 20, 2026 10:00:01 AM com.example.Retry attempt\n'
+            'WARNING: attempt 1 failed, retrying\n'
+            'java.net.SocketTimeoutException: Read timed out\n'
+            '\tat com.example.Retry.attempt(Retry.java:14)\n\n'
+            'Exception in thread "main" com.example.bus.CommandRejectedException: '
+            'Command failed with status REJECTED: insufficient stock\n'
+            '\tat com.example.bus.Bus.dispatch(Bus.java:30)\n'
+            '\tat com.example.App.main(App.java:21)\n'
+        )
+        java_sig = signature(java_status)
+        self.assertIn('CommandRejectedException: Command failed with status REJECTED: insufficient stock', java_sig)
+        self.assertIn('Bus.dispatch', java_sig)  # its own frame, under its own statement
+        self.assertNotIn('SocketTimeoutException', java_sig)  # the logged one is neither its head nor its place
+        self.assertNotIn('Retry.attempt', java_sig)
+        self.assertNotEqual(java_sig, signature(java_status.replace('insufficient stock', 'card declined')))
+
+    def test_colon_error_keeps_command_failed_and_npm_payload_lines(self):
+        # The first line under a colon head is payload, however much it looks like a driver's own
+        # `command failed` / `npm error` trailer (review 3, HIGH-3): two different failures stay two.
+        colon_a = signature(
+            'ERROR: release aborted:\n'
+            'command failed: docker push registry.example.com/app:1.2: '
+            'denied: requested access to the resource is denied\n')
+        self.assertIn('command failed: docker push', colon_a)
+        self.assertIn('denied: requested access to the resource is denied', colon_a)
+        self.assertNotEqual(colon_a, signature(
+            'ERROR: release aborted:\n'
+            'command failed: docker push registry.example.com/app:1.2: '
+            'unauthorized: authentication required\n'))
+        # an `npm error` line under a hook's colon error is payload too (review 3, D-15)
+        npm_a = signature('Error: hook "pre-push" failed:\nnpm error Missing script: "lint"\n')
+        self.assertIn('npm error Missing script: "lint"', npm_a)
+        self.assertNotEqual(npm_a, signature(
+            'Error: hook "pre-push" failed:\nnpm error Missing script: "test"\n'))
+
+    def test_node_apps_own_command_failed_error_is_not_a_launcher(self):
+        # A Node app's own `Error: Command failed: ...` (a CQRS bus here) is a launcher statement only where
+        # the output shows node's child_process — its frames, or the error's `status:`/`cmd:` property line;
+        # a `console.error` line above is never the failure either way (review 3, MED-1).
+        node_a = (
+            'Error reading fixture cache, rebuilding\n'
+            '/app/bus.js:30\n'
+            '    throw new Error(`Command failed: ${cmd.type} rejected, ${reason}`);\n'
+            '    ^\n\n'
+            'Error: Command failed: PlaceOrder rejected, insufficient stock\n'
+            '    at Bus.dispatch (/app/bus.js:30:11)\n'
+            '    at main (/app/index.js:12:7)\n\n'
+            'Node.js v20.11.0\n'
+        )
+        sig_a = signature(node_a)
+        self.assertIn('Error: Command failed: PlaceOrder rejected, insufficient stock', sig_a)
+        self.assertIn('Bus.dispatch', sig_a)
+        self.assertNotIn('fixture cache', sig_a)
+        self.assertNotEqual(sig_a, signature(node_a.replace('insufficient stock', 'card declined')))
+        # the real execSync launcher (node's own `at checkExecSyncError (node:child_process:...)` frames and
+        # `status:` properties) still peels to the child's own error (review 3's D-05 control)
+        exec_sync = (
+            'node:child_process:966\n'
+            '    throw err;\n'
+            '    ^\n\n'
+            'Error: Command failed: node child.js\n'
+            '/app/child.js:9\n'
+            "    throw new TypeError('unsupported currency: ZZZ');\n"
+            '    ^\n\n'
+            'TypeError: unsupported currency: ZZZ\n'
+            '    at checkCurrency (/app/child.js:9:11)\n'
+            '    at Object.<anonymous> (/app/child.js:20:1)\n\n'
+            'Node.js v20.11.0\n'
+        )
+        exec_sig = signature(exec_sync)
+        self.assertIn('TypeError: unsupported currency: ZZZ', exec_sig)
+        self.assertIn('checkCurrency', exec_sig)
+        self.assertNotIn('Command failed', exec_sig)
 
 
 class StackHeaderTest(unittest.TestCase):
@@ -558,6 +732,55 @@ class StackHeaderTest(unittest.TestCase):
             '   at Demo.Validator.CheckSku(String sku) in C:\\proj\\Validator.cs:line 12\n'
         )
         self.assertIn('in Demo.Validator.CheckSku', signature(csharp_st, self.data_scope))
+
+        # A generic `Backtrace:` with no frames of a known form keeps the message above it, with the first
+        # frame line that has a word as its place (round 2 pinned this and round 3 deferred it away, losing
+        # the message; review 3, MED-2 restores it: the message is the failure, the frame may be in the target)
+        bt_a = (
+            'Loaded 10 records\n'
+            'budget underflow for account A42\n'
+            'Backtrace:\n'
+            '  0: abort_on_error\n'
+        )
+        bt_sig = signature(bt_a, self.data_scope)
+        self.assertIn('budget underflow for account', bt_sig)
+        self.assertIn('abort_on_error', bt_sig)  # the first frame line is the place, in the target
+        self.assertNotEqual(bt_sig, signature(bt_a.replace('underflow', 'overflow'), self.data_scope))
+
+    def test_generic_stack_trace_keeps_message_and_first_frame_as_place(self):
+        # `Stack trace:` with `#0 func at file.c:NN` frames of no known form and no R/rlang heading above:
+        # the message is the failure and the first frame line that has a word is its place (review 3,
+        # MED-2) — read by its last line alone, two different messages over the same frames were one failure.
+        st_a = (
+            'starting ledger check\n'
+            'ledger mismatch: debit 40 != credit 41\n'
+            'Stack trace:\n'
+            '  #0 ledger_check at ledger.c:40\n'
+            '  #1 main at main.c:12\n'
+        )
+        sig = signature(st_a, self.data_scope)
+        self.assertIn('ledger mismatch: debit', sig)
+        self.assertIn('#N ledger_check at ledger.c:40', sig)  # the place: first frame, its numbers masked
+        self.assertNotEqual(sig, signature(
+            st_a.replace('ledger mismatch: debit 40 != credit 41', 'ledger mismatch: account A42 missing'),
+            self.data_scope))
+        # the input file's own line number moves as the input shrinks, so it is not kept; another file's stays
+        ledger_scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test03'), names=['ledger.c'])
+        input_sig = signature(st_a, ledger_scope)
+        self.assertNotIn('ledger.c:40', input_sig)
+        moved = signature(
+            st_a.replace('  #0 ledger_check at ledger.c:40', '  #0 ledger_check at ledger.c:17'), ledger_scope)
+        self.assertEqual(input_sig, moved)  # a moving line number does not split one failure
+        # an address in the frame is masked: two runs that crashed at different addresses are one failure
+        addr_a = (
+            'Loaded 10 records\n'
+            'ledger mismatch: debit 40 != credit 41\n'
+            'Stack trace:\n'
+            '  #0  0x0000556468a2b1c9 in ledger_check /app/ledger.c:40\n'
+            '  #1  0x0000556468a2a1e0 in main /app/main.c:12\n'
+        )
+        self.assertEqual(signature(addr_a, self.data_scope), signature(
+            addr_a.replace('0x0000556468a2b1c9', '0x00007f1a3c9d2e40'), self.data_scope))
 
     def test_generic_backtrace_with_unparsed_frames_defers_to_base_reader(self):
         # R/rlang error above a generic `Backtrace:` defers so its heading and frames distinguish failures

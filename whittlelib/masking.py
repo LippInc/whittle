@@ -51,7 +51,7 @@ ESCAPE = (
 PATH_CHAR = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|])'
 PATH_SEG = r'(?:<(?:uuid|hex|tmp)>|[^\s:"\'<>|/])'
 PATH = re.compile(
-    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'
+    rf'(?:(?:[A-Za-z]:[\\/]|(?<![\w./-])\.{{1,2}}/|(?<![\w.\\-])[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|(?<![\w])/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'
     rf'{PATH_CHAR}+'
     rf'|(?<![\w./-])[\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
 )  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*); a / glued to a

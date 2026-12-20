@@ -368,6 +368,24 @@ class PlacesTest(CliTest):
         self.assertFalse(os.path.exists(place.copy), said)
         self.assertFalse(os.path.isdir(self.sessions) and os.listdir(self.sessions), said)
 
+    def test_a_session_file_holding_other_json_never_stops_a_start(self):
+        # every start reads the whole sessions folder: a file there holding a list, a string, a number or null
+        # (another program's, a hand edit) was an internal error, exit 70, on every whittle until removed
+        def plant():
+            os.makedirs(self.sessions, exist_ok=True)
+            for name, junk in (('0-list.json', b'[1, 2]'), ('0-text.json', b'"text"'),
+                               ('0-number.json', b'3'), ('0-null.json', b'null')):
+                with open(os.path.join(self.sessions, name), 'wb') as f:
+                    f.write(junk)
+        plant()
+        self.assertEqual(places.recover(), [])
+        self.assertFalse(os.path.isdir(self.sessions) and os.listdir(self.sessions))
+        plant()
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        code, out = self.run_here('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('internal error', out)
+
     def test_an_input_brought_back_after_a_run_deleted_it_has_its_own_mode(self):
         original = b'row 1\nrow 2 BUG\n'
         path = os.path.abspath(self.write('in.txt', original))

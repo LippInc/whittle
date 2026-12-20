@@ -280,7 +280,8 @@ $ python3 tests/real/hostile_survey.py
 
 ## Limits
 
-- A rare flake can pass all the first runs; raise `--runs` to catch it.
+- A rare flake can pass all the first runs, or agree in them by chance (the answer is then NOT verified, at times
+  blamed on its file name); raise `--runs` to catch it.
 - Errors differing only in masked text (paths, numbers, ids, long quoted values) or copied input read as one failure; `--match` can pin one.
 - A short value an error copies from the input may keep its neighbours (`z` of `x y z` keeps `x z`) or match the
   same character elsewhere (`.` of `1.5`).
@@ -304,6 +305,8 @@ $ python3 tests/real/hostile_survey.py
   `FILE.whittle-original`.
 - A hard kill of `diff` in the first run of a command that rewrites BAD can lose BAD.
 - Under a tight `--max-runs`, the check that the command reads `{}` or stdin can be skipped.
+- A runner that prints the candidate's path in quotes where it did not quote the original's (`bun run` on Windows)
+  makes copies fail otherwise: whittle stops and asks for `--in-place`.
 - A hard kill (`kill -9`, Task Manager) leaves the best so far as `FILE.unverified.EXT`, unchecked.
 - Where nothing can go, a search costs about four runs per token, and the pair step up to `45` more; `--max-runs`
   caps it.
@@ -312,7 +315,10 @@ $ python3 tests/real/hostile_survey.py
 - An environment dump of `KEY=VALUE` lines cannot hold a value over several lines; use `env -0`.
 - `{}` is replaced inside words too, so a command cannot receive a literal `{}`.
 - An answer may print fewer lines than the original if it keeps the first error; on a weak fallback (exit code, summary or last line only), a lost line or an empty answer is NOT verified.
-- Held-out tries still end wrong but called verified in these cases: {{HELDOUT-LIMITS}}.
+- Held-out tries still end wrong but called verified in these cases: a test's own expected value cut short (a Perl
+  `is()`, a doctest: like the Jest line above); a missing file's path taken for any path (node's ENOENT; `--match`
+  pins it); and `cargo check --message-format json`, whose error whittle reads from the closing "For more
+  information" line, so `diff` names a second change.
 
 ## How we know the tests catch bugs
 

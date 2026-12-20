@@ -797,6 +797,8 @@ def recover():
                 info = json.loads(f.read().decode() or '{}')
             except (ValueError, OSError):
                 info = {}
+            if not isinstance(info, dict):  # not a session of whittle's (a list, a string, null): as unreadable
+                info = {}
             if not taken_over(f, info.get('pid')):
                 continue  # its whittle still runs
             if info.get('copy') and not os.path.lexists(info.get('backup') or ''):

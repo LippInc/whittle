@@ -310,7 +310,8 @@ class InPlace:
         def own(path):
             path = os.path.normcase(path)
             return path == os.path.normcase(self.place.backup) \
-                or (self.place.taken and path == os.path.normcase(self.place.path))
+                or ((self.place.taken or self.place.changed)
+                    and path == os.path.normcase(self.place.path))
         self.watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(self.good_path)),
                             os.path.dirname(self.place.path)], own)
         self.firsts = []

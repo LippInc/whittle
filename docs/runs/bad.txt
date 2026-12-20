@@ -5,9 +5,9 @@ $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures
 the command writes into the folder it runs in (counter.txt), so whittle runs it one at a time; each run sees what the runs before it left, as yours do
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> (flaky.py:10) | exit 1: TimeoutError: upstream slow in <module> (flaky.py:12) | pass
 see `whittle check` for how often each happens, or use --match or --any-failure
-whittle: your command made: counter.txt; left as its runs left them
-[0.8 s, exit 1]
+whittle: 1 file(s): counter.txt changed while whittle ran (by its runs, by you or by another program); whittle left each as it is
+[0.7 s, exit 1]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
 git says: fatal: Not a valid object name v0.1
-[0.6 s, exit 1]
+[0.4 s, exit 1]

@@ -388,7 +388,7 @@ def watched(runner, path, place, saved, siblings):
         answer = os.path.abspath(saved.stem)
         mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
                 answer + '.whittled.d'}
-        if place.taken:
+        if place.taken or place.changed:  # changed: said once, by place
             mine.add(place.path)
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)

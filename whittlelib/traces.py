@@ -63,6 +63,21 @@ FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? 
 # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s `--- End of inner exception ...`: part of a stack only
 # right under a frame (a log's `  --- checking ---` is not)
 BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')
+# .NET's separator between the frames of one stack: `--- End of stack trace from previous location ---` at the margin
+# (the exception crossed an await or a thread), `   --- End of inner exception stack trace ---` indented. Never a
+# statement of its own nor part of one: read as the statement of the frames under it, it was the target message of
+# every such crash
+STACK_END = re.compile(r'\s*--- End of [^\n]*?---\s*$')
+# Java's uncaught exception of the main thread (`Exception in thread "main" java.lang.IllegalStateException: ...`).
+# It ended the run wherever it was printed: a worker's own trace printed after it (its thread died while the JVM was
+# closing) is not the failure, nor one of its causes
+MAIN_THREAD = re.compile(r'^Exception in thread "main" ')
+PY_FRAME_LINE = re.compile(r'^\s*File "[^"\n]*", line \d+(?:, in \S+)?\s*$')  # a Python frame alone on its line
+# a frame alone on its line, stricter than FRAME_LINE (which also takes a Go test's own `cart_test.go:12: Total = N`):
+# `at f (x.js:3)`, `at A.b(A.java:4)`, `at x.rs:30`, C#'s `at P.M(String s) in C:\p\P.cs:line 12`, Ruby's `from x.rb:3:in
+# 'f'`, Elixir's `(elixir 1.15) lib/x.ex:8: Mod.f/1`. Never a message (frame_only())
+FRAME_ONLY = re.compile(r'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at (?:async )?\S+:\d+(?::\d+)?\s*$'
+                        r'|from \S+:\d+:in |(?:\([^)\n]+\)\s+)?[^\s:()]+\.[A-Za-z]\w*:\d+:\s+(?:[A-Z][\w.]*/\d+|\(file\)))')
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
 # a thread's or a task's traceback, printed before the program's own: its error is part of the failure (a worker's
@@ -208,6 +223,25 @@ def is_log_noise(line):
     if GO_LOG.match(s) and not ERRORISH.search(s):
         return True
     return False
+
+
+def frame_only(lines):
+    """Which of `lines` say only where a stack was: a frame (`at x.y(File:1)`, `  File "x.py", line 3`, Ruby's
+    `from x.rb:3:in`), a separator between frames (.NET's `--- End of stack trace from previous location ---`), or
+    the source line Python copies under one of its frames with its `^^^` marks. Never a message (errors.error_lines
+    reads none of them as the error, nor as the last line): two crashes that differ only in what they printed of a
+    stack they handled read alike by it, and a wrong input was taken for the failure."""
+    out, under = [], 0
+    for line in lines:
+        if PY_FRAME_LINE.match(line):
+            under = indent(line)
+            out.append(True)
+        elif under and line.strip() and indent(line) > under:
+            out.append(True)
+        else:
+            under = 0
+            out.append(bool(FRAME_ONLY.match(line) or STACK_END.match(line)))
+    return out
 
 
 def is_runtime_frame(func, file_path):
@@ -538,7 +572,10 @@ def stacked_chain(lines):
     line that names something (`Name: `), so log lines printed just before it stay out. The last one not marked
     as a cause (`Caused by:`, Node's `[cause]:`) is the failure; the cause blocks after it are its causes. A block
     starts at a frame: an indented `... done` or `--- checking ---` in a log read as one, so the log line above it was
-    taken for the error, and the real one below was never looked at."""
+    taken for the error, and the real one below was never looked at. .NET's `--- End of stack trace ... ---` (at the
+    margin, it reads as the statement of the frames under it) is never a statement. Java's `Exception in thread
+    "main"` is the failure wherever another thread's trace was printed around it: a thread's death does not end the
+    run."""
     stack = []  # is each line part of a stack: a frame, or a line between frames right under one
     for i, line in enumerate(lines):
         stack.append(bool(FRAME_LINE.match(line) or i and stack[i - 1] and BETWEEN_FRAMES.match(line)))
@@ -564,13 +601,18 @@ def stacked_chain(lines):
                     if names_an_error or not named_at:
                         statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]
                         first = 0
+            # a separator between frames (.NET's) sits above the frames of the block it closes: never the statement
+            statement = [l for l in statement[first:] if not STACK_END.match(l)]
             if statement:
-                statements.append(statement[first:])
+                statements.append(statement)
     errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]
     if errors and all((DIAG_ERR.match(statements[n][0]) or NOTE_LINE.match(statements[n][0]))
                       and not any(ASSERT_LINE.match(l) for l in statements[n])
                       for n in errors):
         return []  # compiler `error:`/`note:` blocks (bun build): let DIAGNOSTIC pick first error
+    main = [n for n in errors if MAIN_THREAD.match(statements[n][0])]
+    if main and main[-1] != errors[-1]:  # printed after main's own: another thread's trace, or one a shutdown hook logged
+        return statements[main[-1]:next((n for n in errors if n > main[-1]), len(statements))]
     return statements[errors[-1]:] if errors else []
 
 

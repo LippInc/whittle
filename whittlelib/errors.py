@@ -29,6 +29,7 @@ from .traces import (
     at_frames_with_loc,
     code_frame,
     extract_frames,
+    frame_only,
     go_panic,
     head_above,
     is_log_noise,
@@ -250,6 +251,15 @@ def raised_in_child(lines, statement, launcher):
         k += 1
     command = ' '.join(launcher)
     return any(re.search(r'(?<![\w.-])' + re.escape(base_of(f)) + r'(?![\w.-])', command) for f in files)
+
+
+def chain_of(lines):
+    """Do `lines` hold what single_failure() reads an exception from: a traceback, or an error printed above its
+    frames (Java, JavaScript, C#, Ruby)? fingerprint.Lines reads an output's first error from that failure on when
+    so (ends_run()): what the program printed before it is no error of the run. False for a report read another way
+    (valgrind's first error, a sanitizer's, a Rust panic's), a bare error line, a test runner's: the first error
+    there is still the output's first line that looks like one."""
+    return bool(python_chain(lines) or stacked_chain(lines))
 
 
 def frames_under(lines, statement, inputs):
@@ -655,12 +665,14 @@ def notes(lines, inputs=None):
 
 def error_lines(lines):
     """For output with no exception and no compiler diagnostic: (lines, kind) where `kind` is `'line'` for a telling
-    error line or localized diagnostic, `'code'` for `(no output)`, `'summary'` for only a count/bare error line, or
-    `'last'` when whittle read no error-looking line at all and fell back to the last line."""
+    error line or localized diagnostic, `'code'` for `(no output)` or for a stack alone (`(only a stack trace)`:
+    a frame or a separator between frames is never the error line, nor the last line), `'summary'` for only a
+    count/bare error line, or `'last'` when whittle read no error-looking line at all and fell back to the last line."""
     lines = [line.rstrip() for line in lines]
-    written = [i for i, line in enumerate(lines) if line.strip()]
+    where = frame_only(lines)
+    written = [i for i, line in enumerate(lines) if line.strip() and not where[i]]
     if not written:
-        return ['(no output)'], 'code'
+        return ['(no output)' if not any(line.strip() for line in lines) else '(only a stack trace)'], 'code'
     masked = {i: mask(lines[i]) for i in written if ERRORISH.search(lines[i])}  # once per line: mask is the slow part
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
@@ -678,7 +690,8 @@ def error_lines(lines):
     end = at + 1
     goes_on = lines[at].endswith(':')
     base = indent(lines[at])
-    while end < len(lines) and lines[end].strip() \
+    # the lines under it (indented, or after one ending in a colon), never a frame or a separator right under it
+    while end < len(lines) and lines[end].strip() and not where[end] \
             and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])
                      and not (end == at + 1 and PAYLOAD_TRAILER.match(lines[end]))) \
             and (goes_on or indent(lines[end]) > base):

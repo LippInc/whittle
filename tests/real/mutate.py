@@ -481,12 +481,21 @@ MUTANTS = [
     ('a blamed disk discards a right answer', '    if checked.ignored_input is not None and not data:', '    if checked.ignored_input is not None:', 'test_disk_blamed_on_flaky_probe_runs_keeps_a_non_empty_answer'),  # LOW-1: only an empty answer is bogus
     ('probe write failure says verified', "        place.write(data)\n    except OSError as error:\n        return False, None, None, f'could not write {name}: {error.strerror or error}'\n    probe = run_once().outcome", "        place.write(data)\n    except OSError as error:\n        return True, None, None, None\n    probe = run_once().outcome", 'test_disk_probe_cannot_write_in_place_is_not_verified'),  # LOW-2's write arm, covered by fault injection (no CLI way to fail that one write)
     # Lane A round 4 (review 3): one per new rule (tests/test_error_lines_more.py)
-    ('logged exception taken as the failure', "                if inner.form == 'exception' and not logged_exception(peeled, inner.said):", "                if inner.form == 'exception':", 'test_logged_exception_above_a_silent_child_is_not_the_failure'),
+    # re-pointed 2026-12-20 fm: review 4's HIGH-1 fix (raised_in_child) wrapped the guard in parentheses
+    ('logged exception taken as the failure', "                if inner.form == 'exception' and (not logged_exception(peeled, inner.said)\n", "                if inner.form == 'exception' and (True\n", 'test_logged_exception_above_a_silent_child_is_not_the_failure'),
     ('a stack logged earlier is the place', '        frames = frames_under(lines, said, inputs) or frames', '        pass', 'test_logged_exception_above_a_silent_child_is_not_the_failure'),
     ('payload under a colon read as a trailer', "PAYLOAD_TRAILER = re.compile(r'^\\s*(?:npm (?:ERR!|error)|(?:error:?\\s+)?Command failed)', re.I)", "PAYLOAD_TRAILER = re.compile(r'(?!x)x', re.I)", 'test_colon_error_keeps_command_failed_and_npm_payload_lines'),
     ('a bare Node head always a launcher', '    return bool(NODE_CHILD_PROCESS.search(text)) or not all(', '    return True or not all(', 'test_node_apps_own_command_failed_error_is_not_a_launcher'),
     ('generic frames dropped again', '            frames = [generic_frame(line.strip(), inputs) for line in below if HAS_WORD.search(line)][:1]', '            frames = []', 'test_generic_stack_trace_keeps_message_and_first_frame_as_place'),
     ('a child crash after a log line taken as handled', '    if not statement or not isinstance(statement[0], str) or not launcher:', '    if True:', 'test_a_childs_own_crash_after_a_log_line_is_its_failure'),  # review 4 HIGH-1 (t-fix4)
+    # Class FM (held-out set 3-D; tests/test_fm.py): the first error of the trace that ends the run, Java's main
+    # thread, .NET's separator, frame-only lines
+    ('the first error read from the output\'s first line that looks like one', 'first_error(ends_run(lines, read, was, self.names, text, at))', 'first_error(lines)', 'test_an_answer_that_drops_the_handled_row_is_accepted'),
+    ('a cause printed before the failure left out of the first error', "    start = min([own if own is not None else 0] + [at for at in before if own is None or at < own])", '    start = own if own is not None else 0', 'test_a_threads_error_under_the_programs_own_is_still_a_cause'),
+    ("a worker's trace printed after the main thread\'s is the failure", '    if main and main[-1] != errors[-1]:', '    if False:', 'test_javas_main_thread_crash_is_the_failure_wherever_a_workers_trace_is_printed'),
+    ('a .NET separator is a statement', '            statement = [l for l in statement[first:] if not STACK_END.match(l)]', '            statement = statement[first:]', 'test_dotnets_separator_is_part_of_the_stack_not_the_message'),
+    ('a frame or a separator is the error line', '    written = [i for i, line in enumerate(lines) if line.strip() and not where[i]]', '    written = [i for i, line in enumerate(lines) if line.strip()]', 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
+    ('a frame under the error line taken into it', "    while end < len(lines) and lines[end].strip() and not where[end] \\", "    while end < len(lines) and lines[end].strip() \\", 'test_a_frame_or_a_separator_is_never_the_error_line_nor_the_last_one'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

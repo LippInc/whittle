@@ -2,6 +2,7 @@
 search compares; the strict fingerprint, the whole error, is what the final check compares too, so
 an answer that fails with another message is not called verified; and under both, read by no parser,
 every line the original printed (Lines), which an answer's lines must be among."""
+import bisect
 import collections
 import difflib
 import functools
@@ -13,7 +14,7 @@ from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, Source, Whole, has_m
 from .scope import COLOUR
 from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, is_log_noise
 from .errors import (BANNER_DIAG, CMAKE_ERR, ESBUILD_ERR, LINT_DIAG, SUMMARY, TOOL_ERROR, WEBPACK_ERR,
-                     single_failure)
+                     chain_of, single_failure)
 from .suites import test_failures
 
 
@@ -100,8 +101,9 @@ class Lines:
     error (its first line that looks like one and the lines under it, to a blank line). A compiler's
     copy of a source line and the marks under it, a runner's progress and lines that only close
     brackets are left out: they change with the input. Tokens that differ between the original's own
-    runs are wildcards. The original's lines are masked once, when first needed; an answer's only
-    when not printed by the original."""
+    runs are wildcards. The first error is read from the failure that ended the run on (ends_run): a
+    trace the program caught and printed before it is none of it. The original's lines are masked
+    once, when first needed; an answer's only when not printed by the original."""
 
     def __init__(self, texts, source, inputs):
         self.source, self.inputs = source, inputs
@@ -123,10 +125,11 @@ class Lines:
             (self.texts if original else self.others).extend(texts)
             self.seen = None
 
-    def lines(self, text, keep=False):
+    def lines(self, text, keep=False, kept=None):
         """[(the line as printed, its key)] of what an output says, and the places it names outside
         the input. A key keeps a blank between words, for wildcards(); keys are compared without any
-        (compact)."""
+        (compact). `kept`: a list to receive, for each line returned, its number in the output's own
+        lines (ends_run() locates a failure the output printed on a line left out here)."""
         text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
         if self.inputs is not None:
             text = self.inputs.normalize(text)
@@ -144,6 +147,7 @@ class Lines:
             plain = ' '.join(line.split())
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
+                kept is not None and kept.append(idx)
                 warned = False
                 continue
             if GCC_CONTEXT.match(line) and heads_a_warning(raw_lines, idx):
@@ -181,6 +185,7 @@ class Lines:
                 if not self.inputs.is_input(path):
                     places.add(f'{path.replace(chr(92), "/").rsplit("/", 1)[-1]}:{number}')
             out.append((plain, key))
+            kept is not None and kept.append(idx)
         return out, places
 
     def key(self, plain, keep=False):
@@ -202,7 +207,8 @@ class Lines:
         with self.learning:
             if self.seen is not None:
                 return
-            runs = [self.lines(text, True) for text in self.texts]
+            numbers = [[] for _ in self.texts]  # each run's lines by their number in its output, for ends_run()
+            runs = [self.lines(text, True, at) for text, at in zip(self.texts, numbers)]
             seen = {compact(key): plain for lines, _ in runs for plain, key in lines if key}
             for lines, _ in (self.lines(text, True) for text in self.others):
                 seen.update((compact(key), plain) for plain, key in lines
@@ -220,13 +226,16 @@ class Lines:
                     canons[ck].add(key)
             self.anagrams = {bag for bag, ks in bags.items() if len(ks) >= 2 and len(bag) >= 3}
             self.canon_seen = {ck for ck, ks in canons.items() if len(ks) >= 2}
-            firsts = [first_error(lines) for lines, _ in runs]
+            parsed = [failure(text, self.inputs) if text is not None else None for text in self.texts]
+            traced = [text is not None and chain_of(text.split('\n')) for text in self.texts]
+            # from the failure that ended each run on: a trace the program caught and printed is no first error
+            firsts = [first_error(ends_run(lines, read, was, self.names, text, at))
+                      for (lines, _), read, was, text, at in zip(runs, parsed, traced, self.texts, numbers)]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
             if self.numbered:
-                parsed = [failure(text, self.inputs) for text in self.texts if text is not None]
                 self.said = as_printed(parsed[0]) if parsed else ''
-                self.numbers = [numbers_said(one, self.source) for one in parsed]
+                self.numbers = [numbers_said(one, self.source) for one in parsed if one is not None]
             self.seen = seen
 
     def new(self, texts):
@@ -387,10 +396,51 @@ def _is_error_start(plain):
                 or LINT_DIAG.match(plain) or TOOL_ERROR.match(plain))
 
 
+def ends_run(lines, parsed, traced, names=None, text=None, kept=None):
+    """`lines` (as Lines holds them) from where the failure that ended the run begins: the statement failure() read
+    (`parsed`: the exception of the last traceback, the error printed above its frames), with the causes printed
+    before it (a worker thread's error under the program's own). What the program printed before it is left out: an
+    exception it caught and printed and went on from (`logging.exception()` of a bad row, `printStackTrace()`,
+    `console.error(err)`, `traceback.print_exc()`) is not the failure, so its lines are not the first error an
+    answer must keep, and the right smallest answer, which drops the row that triggered it, is not set aside for a
+    bigger one that keeps it. All of `lines` when the failure was not read from a traceback or a stack (`traced`
+    False: valgrind's first error, a compiler's, a bare error line: the first line that looks like one stays), or
+    when the statement is nowhere among them (a report its reader rebuilt: a sanitizer's)."""
+    said, causes, _, _, form = parsed
+    if not traced or form != 'exception' or not said or not isinstance(said[0], (str, list)):
+        return lines
+
+    def head(statement):  # a statement's first line, or its first block's
+        line = statement[0]
+        return ' '.join((line[0] if isinstance(line, list) else line).split())
+
+    def where(head_line):
+        wanted = names.sub('<input>', head_line) if names else head_line
+        for test in (lambda plain: plain == wanted, lambda plain: plain.endswith(wanted),  # a prefix: `Uncaught `
+                     lambda plain: len(wanted) > 40 and plain[:40] == wanted[:40]):  # a project's folder cut (MSBuild)
+            found = [i for i, (plain, _) in enumerate(lines) if test(plain)]
+            if found:
+                return found[-1]
+        return None
+
+    own = where(head(said))
+    if own is None and text is not None and kept is not None:
+        # the statement's own line is one lines() left out (`RuntimeError: 1 failed worker thread` reads as a
+        # runner's summary): where it stood among the output's lines, and so the first of `lines` printed after it
+        raw = [' '.join(line.split()) for line in text.replace('\r\n', '\n').split('\n')]
+        own = next((bisect.bisect_left(kept, i) for i in range(len(raw) - 1, -1, -1)
+                    if raw[i].endswith(head(said))), None)
+    before = [at for at in (where(head(statement)) for statement in causes) if at is not None]
+    start = min([own if own is not None else 0] + [at for at in before if own is None or at < own])
+    return lines[start:] if own is not None or before else lines
+
+
 def first_error(lines):
     """The keys of an output's first error, compact, in order: its first line that looks like one
     (not a count), and the lines under it up to a blank one (after a banner/CMake header, one blank
-    line is crossed so the body is kept) or the next that looks like an error, 4 lines at most."""
+    line is crossed so the body is kept) or the next that looks like an error, 4 lines at most.
+    Lines.learn() gives it the lines from the failure that ended the run on (ends_run()), so a trace
+    the program caught and printed before it is not the first error."""
     keys, cross_blank = [], False
     for plain, key in lines:
         erring = bool(key) and _is_error_start(plain)

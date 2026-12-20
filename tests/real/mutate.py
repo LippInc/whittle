@@ -380,7 +380,7 @@ MUTANTS = [
     ("the disk check's last run left at the input", "        return probed\n", "        return run\n", 'test_a_command_that_reads_and_rewrites_its_input_by_name_gets_it_back_after_the_check'),
     # the first run of the original, before any backup: a hard kill there, and --runs 1
     ("no copy of the input before its first run", "    place.keep_copy(original)  # a hard kill during the first run, at FILE, loses nothing", "    pass", 'test_a_hard_kill_during_the_first_run_of_a_command_that_rewrites_its_input_loses_nothing'),
-    ("a first-run copy never put back", "            if info.get('copy') and not os.path.lexists(info.get('backup') or ''):", "            if False:", 'test_an_input_a_kill_left_changed_during_the_first_run_is_back_at_the_next_start'),
+    ("a first-run copy never put back", "            if info.get('copy') and not holds(info.get('backup'), info.get('original')):", "            if False:", 'test_an_input_a_kill_left_changed_during_the_first_run_is_back_at_the_next_start'),
     ("a run on a copy taken for the original's", "            if untouched and not at_file:  # a run elsewhere (a copy) tells nothing of FILE\n                return\n", "            pass\n", 'test_one_run_of_a_command_that_rewrites_its_input_puts_it_back_and_blames_no_one'),
     ("an input brought back with the umask's mode", "                    os.chmod(self.path, self.start_mode)", "                    pass", 'test_an_input_brought_back_after_a_run_deleted_it_has_its_own_mode'),
     ("a whole partial backup called half", "            if whole:  # it is the backup (closed first: Windows renames no open file)", "            if False:", 'test_a_whole_backup_a_kill_left_before_its_rename_is_put_back'),
@@ -501,8 +501,8 @@ MUTANTS = [
     # a hard kill mid-write leaves an empty input place (tests/test_places.py)
     ('an empty file left by a kill kept as an edit', '    if held and not same and digest(held) not in written:', '    if held is not None and not same and digest(held) not in written:', 'test_an_empty_file_left_by_a_kill_mid_write_is_not_kept'),
     # a file in the sessions folder that is not a session of whittle's (tests/test_places.py)
-    ('a session holding other JSON stops every start', '            if not isinstance(info, dict):', '            if False:', 'test_a_session_file_holding_other_json_never_stops_a_start'),
-    ("a running whittle's input copy taken for a session", "        names = sorted(name for name in os.listdir(SESSIONS) if name.endswith('.json'))", '        names = sorted(os.listdir(SESSIONS))', 'test_a_running_whittle_s_copy_of_its_input_survives_another_start'),
+    ('a session holding other JSON stops every start', "    if not isinstance(info, dict):  # a list, a string, null: not a session of whittle's", '    if False:', 'test_a_session_file_holding_other_json_never_stops_a_start'),
+    ("a running whittle's input copy taken for a session", "(keep_copy), not a session\n        names = sorted(name for name in os.listdir(SESSIONS) if name.endswith('.json'))", '(keep_copy), not a session\n        names = sorted(os.listdir(SESSIONS))', 'test_a_running_whittle_s_copy_of_its_input_survives_another_start'),
     # Lane C round 3 (fix/timeout-load of the probe, 2026-12-20): one per rule (tests/test_honest_stops.py)
     ('a slow probe run counts as timeout at once', '    probe = run_once().outcome', '    probe = run_answer().outcome', 'test_slow_probe_run_on_a_busy_machine_still_verifies'),
     ('probe confirm ran out of runs says verified', "        return False, None, None, (f'{changed}, and '\n                                   f'--max-runs {runner.args.max_runs} ran out before whittle '\n                                   'could confirm it')", '        return True, None, None, None', 'test_max_runs_ran_out_during_the_disk_probe_says_what_it_saw'),  # LOW-2/LOW-3: the reachable ran-out arm (after the retry); the arm before the retry is unreachable from the CLI (a plain check leaves the probe under the cap)
@@ -613,6 +613,13 @@ MUTANTS = [
     ("main's first panic ends the run", '    n = next((n for n in reversed(main) if not double(n))', '    n = next((n for n in main if not double(n))', 'test_a_panic_main_caught_is_not_the_failure'),
     ("a forced backtrace not read as a panic while panicking", '(n and RUST_BACKTRACE.search(block) and hinted', '(False and RUST_BACKTRACE.search(block) and hinted', 'test_a_panic_main_caught_is_not_the_failure'),
     ("the runtime's words for a double panic not read", '        return bool(DOUBLE_PANIC.search(block) or (', '        return bool(False or (', 'test_a_panic_of_main_ends_the_run_wherever_another_thread_panicked'),
+    # q1 data-safety probes (20 Dec): a killed first run's copy, a second whittle on an input in its first run, session files
+    ("a killed first run's copy dropped for another's backup", "    if info.get('copy') and not holds(info.get('backup'), info.get('original')):", "    if info.get('copy') and not os.path.lexists(info.get('backup') or ''):", 'test_a_killed_first_run_s_copy_is_never_lost_to_another_whittle_s_backup'),
+    ('a second whittle starts during a first run', "    if running_on(path):\n        raise FileProblem(first_run_said(path))", "    if False:\n        raise FileProblem(first_run_said(path))", 'test_a_second_whittle_on_an_input_in_its_first_run_is_refused'),
+    ('an unreadable input stops every start', "    except OSError as error:  # held open by another program, or a folder now", "    except FileNotFoundError as error:  # held open by another program, or a folder now", 'test_a_killed_first_run_whose_input_cannot_be_read_never_stops_a_start'),
+    ("a session's copy path taken as written", "    if 'copy' in info:\n        own = session[:-len('.json')] + '.original'", "    if False:\n        own = session[:-len('.json')] + '.original'", 'test_a_session_file_naming_files_whittle_did_not_make_touches_none'),
+    ("a session's backup path taken as written", "    if 'backup' in info and info['backup'] != info.get('input', '') + BACKUP:", "    if False:", 'test_a_session_file_naming_files_whittle_did_not_make_touches_none'),
+    ("another user's session file acted on", "        return os.fstat(f.fileno()).st_uid == os.geteuid()", "        return True", 'test_another_user_s_session_file_is_left_alone', 'posix'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

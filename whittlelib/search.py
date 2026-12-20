@@ -7,10 +7,14 @@ import itertools
 from .runner import Stop
 
 
-# an answer's check, in --runs: shrink runs it, and again under the original's name when the tool
-# takes no other (javac), after one more run (PROBES); diff runs it, BAD without it, GOOD
+# What each mode keeps for the check of its answer under --max-runs: CHECKS times --runs, plus PROBES single runs; the
+# search stops where these still fit. shrink checks the answer, and again under the original's name when the tool
+# takes no other (javac), after one more run (the probe); diff checks the answer, BAD without it, and GOOD.
 CHECKS = {'shrink': 2, 'diff': 3}
 PROBES = {'shrink': 1}
+# the fewest --max-runs accepts, times --runs: the first runs and the check. diff: BAD's and GOOD's first runs, then
+# CHECKS; shrink: the original's first runs and one check of the answer
+FEWEST = {'shrink': 2, 'diff': 5}
 
 
 def pieces(count):

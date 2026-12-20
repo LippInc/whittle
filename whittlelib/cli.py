@@ -10,6 +10,7 @@ import threading
 
 from .places import on_console_close, recover
 from .runner import Runner
+from .search import FEWEST
 from .shrink import shrink
 from .diff import diff
 from .check import check
@@ -53,9 +54,9 @@ def parse(argv):
     parser.add_argument('--match', help='a run counts as the failure iff its output matches this regex')
     parser.add_argument('--any-failure', action='store_true', help='every non-zero exit counts as the same failure')
     parser.add_argument('--max-runs', type=int, default=0,
-                        help='at most N runs in all, the first runs and the check of the answer included (shrink: 2x '
-                        '--runs or more, diff: 5x); the search stops where the check still fits and reports the best '
-                        'so far (0: no limit)')
+                        help='at most N runs in all, the first runs and the check of the answer included '
+                        f'(shrink: {FEWEST["shrink"]}x --runs or more, diff: {FEWEST["diff"]}x); the search stops '
+                        'where the check still fits and reports the best so far (0: no limit)')
     parser.add_argument('--env', action='store_true', help='diff: GOOD and BAD are environment dumps (env > good.env)')
     split = argv.index('--') if '--' in argv else len(argv)
     args = parser.parse_intermixed_args(argv[:split])
@@ -74,7 +75,7 @@ def parse(argv):
         parser.error(f'-j must be at least 1 and at most {MAX_JOBS}, not {args.jobs}')
     if args.max_runs < 0:
         parser.error(f'--max-runs must be 0 (no limit) or more, not {args.max_runs}')
-    least = {'shrink': 2, 'diff': 5}.get(args.mode, 0) * args.runs  # the first runs and the answer's check
+    least = FEWEST.get(args.mode, 0) * args.runs  # the first runs and the answer's check
     if 0 < args.max_runs < least:
         parser.error(f'--max-runs counts every run: {args.mode} needs {least} for its first runs and the check of its '
                      f'answer (--runs {args.runs}), so give at least {least}, or fewer --runs')

@@ -383,7 +383,7 @@ def weak_refusal(answer, ended, target, runner):
     '' when verification may stand."""
     if not target.basis:
         return ''
-    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []
+    lost = target.lines.lost([outcome.text for outcome in ended], answer) if target.lines is not None else []
     if not lost:
         if answer != b'':
             return ''
@@ -394,10 +394,14 @@ def weak_refusal(answer, ended, target, runner):
                 f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target))
     shown = ''.join(f'\n  original: {cut(line, 200)}' for line in lost[:3])
     more = f'\n  ... and {len(lost) - 3} more' if len(lost) > 3 else ''
+    # a loop's progress about a good input item is no line to hold on to: the answer would keep that item, not the cause
+    pinned = target.lines.pin_line(lost)
+    held = ('the last' if len(lost) > 1 else 'it') if pinned == lost[-1] else \
+        f'"{cut(pinned, 80)}"' if pinned is not None else 'what the real failure prints'
     return (f'{"is empty and loses" if answer == b"" else "loses"} {len(lost)} line{"s" * (len(lost) > 1)} the '
             f'original printed, which whittle did not compare (it compared the runs by {target.basis}):{shown}{more}\n'
-            f'run again with `--match` to hold on to {"the last" if len(lost) > 1 else "it"}:\n'
-            f'  {rerun_with_match(runner, target.lines.pin(lost[-1][:200]))}')
+            f'run again with `--match` to hold on to {held}:\n'
+            f'  {rerun_with_match(runner, target.lines.pin(pinned[:200]) if pinned is not None else "what the real failure prints")}')
 
 
 def hint(runner, target, disk_checked=False):

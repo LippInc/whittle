@@ -287,8 +287,8 @@ def right_last_line_project(folder):
 
 
 def right_progress_project(folder):
-    """Only the summary is read and the rule's line stays, but one line per passing row goes with the rows: the
-    cost of the guard, which cannot tell such a line from a lost error."""
+    """Only the summary is read and the rule's line stays, but one line per passing row goes with the rows: a loop's
+    progress about items the answer dropped, which the guard lets go (it was the guard's cost)."""
     write(folder, 'r3.py', (
         'import sys\n'
         'for line in open(sys.argv[1], encoding="utf-8").read().splitlines():\n'
@@ -461,9 +461,11 @@ class WeakBasisTest(unittest.TestCase):
                              (right_last_line_project, 'verified (by exit code and last line only)')):
             code, out, folder = self.run_project(build, '--runs', '2', '-j', '2')
             self.assertVerified(code, out, label)
-        # the cost: a line per passing row goes with the rows, and the guard reads it as a lost line
+        # a line per passing row goes with the rows: a loop's progress about items the answer dropped, no lost line
+        # (class WS round, tests/test_ws.py; it was the guard's cost, refused)
         code, out, folder = self.run_project(right_progress_project, '--runs', '2', '-j', '2')
-        self.assertRefused(code, out, 'exit code and summary line only', lost=['item ok: ok_1'])
+        self.assertVerified(code, out, 'verified (by exit code and summary line only)')
+        self.assertEqual(read(os.path.join(folder, 'r3.whittled.cfg')).strip(), b'price=-5', out)
         # an error whittle reads: an answer may print fewer lines
         code, out, folder = self.run_project(strong_project, '--runs', '2', '-j', '2')
         self.assertVerified(code, out, 'verified')

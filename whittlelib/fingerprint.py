@@ -85,6 +85,29 @@ WHERE_OR_WHEN = re.compile(r'\b(?:line|column|col|row|offset|position|pos|char|c
                            r'(?:\s*[,:-]\s*\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|[µu]s|ns|min|minutes?)\b'
                            r'|(?<=[\w\]])\[\d+\]', re.I)
 NUMERAL = re.compile(r'\d+(?:\.\d+)?')
+# A loop's or a launcher's progress about one input item (`loaded alpha.cfg`, `ok widget`, `[2/5] compiling beta`): a
+# verb of these, nouns and small words of these, numbers, and the item, copied from the input (<in>); no other word
+PROGRESS_VERBS = frozenset(PLURAL.sub(r'\1', word) for word in (
+    'loaded loading ok okay done processing processed reading read checking checked handled handling compiling '
+    'compiled building built running ran starting started finished parsing parsed validating validated scanning '
+    'scanned visiting visited opening opened importing imported writing wrote saving saved linking linked testing '
+    'tested installing installed resolving resolved fetching fetched preparing prepared analyzing analysing analyzed '
+    'analysed indexing indexed rendering rendered generating generated copying copied adding added applying applied '
+    'registering registered accepted passed good valid succeeded success completed complete ready').split())
+PROGRESS_WORDS = PROGRESS_VERBS | frozenset(PLURAL.sub(r'\1', word) for word in (
+    'item items file files entry entries record records row rows line lines module modules package packages plugin '
+    'plugins target task step test case unit source page document object chunk part section of for from in into to '
+    'with as the a an at on by and info debug trace n').split())
+MASKED = re.compile(r'<(?!in>)[a-z]+>')  # what mask() put for text it hid that is not the input's (<str>, <path>, ...)
+
+
+def is_progress(key):
+    """Does a line's key (Lines.key) say only that an input item was handled: one copied from the input (<in>), a word
+    of PROGRESS_VERBS and only PROGRESS_WORDS else, no masked value of another kind, no word that may begin an error?"""
+    if '<in>' not in key or MASKED.search(key) or ERROR_START.search(key.replace('<in>', ' ')):
+        return False
+    words = [PLURAL.sub(r'\1', word.lower()) for word in re.findall(r'\w+', key.replace('<in>', ' '))]
+    return any(word in PROGRESS_VERBS for word in words) and all(word in PROGRESS_WORDS for word in words)
 
 
 def heads_a_warning(lines, at):
@@ -119,6 +142,7 @@ class Lines:
             rf'(?<![\w.-]){re.escape(name)}(?![\w.-]' + ('' if name in names else r'|[\\/]') + ')'
             for name in sorted(names | stems, key=len, reverse=True)), re.I)
         self.texts, self.others, self.seen, self.first, self.every, self.printed = list(texts), [], None, None, [], {}
+        self.progress, self.progressive = {}, set()  # a loop's progress lines about input items (learn, lost)
         # what a --match pattern made of a line must not hold on to (see pin): a number of its own, and a path to the
         # input (by its name: the answer runs under another)
         moving = r'(?<![\w.])\d+(?:\.\d+)?(?![\w.])'
@@ -330,6 +354,14 @@ class Lines:
                 if key and ck in common and ck not in counted:
                     self.every.append((ck, self.printed.get(ck, plain)))
                     counted.add(ck)
+            # a loop's progress (is_progress), printed in each run for two input items or more: {its key: what each
+            # line of it copied from the input}; lost() lets an answer that dropped such an item lose it
+            items = collections.defaultdict(set)
+            for plain, key in (runs[0][0] if runs else []):
+                if key and compact(key) in counted and is_progress(key):
+                    items[compact(key)].add(key.echoes)
+            self.progress = {ck: echoes for ck, echoes in items.items() if len(echoes) >= 2}
+            self.progressive = {line for ck, line in self.every if ck in items}  # as printed: none to pin (pin_line)
             firsts = [first_error(lines) for lines, _ in runs]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
@@ -380,18 +412,36 @@ class Lines:
                     return other
         return ''
 
-    def lost(self, texts):
+    def lost(self, texts, answer=None):
         """For a weak basis: the lines the original printed in every run that an output in `texts` does not
         (masked as `new` masks), as printed, in the original's order; [] when each output prints them all. The
-        first output's that lacks any."""
+        first output's that lacks any. But not a loop's progress about input items (self.progress, `ok alpha`
+        and `ok beta`) when `answer`, the answer's bytes, dropped one of those items: the smallest answer keeps
+        the bad item only. Never for an empty answer, nor for one whittle has no bytes of (diff's)."""
         if self.seen is None:
             self.learn()
+        dropped = self.dropped(answer)
         for text in texts:
             keys = {compact(key) for _, key in self.lines(text or '')[0]}
-            gone = [line for key, line in self.every if key not in keys]
+            gone = [line for key, line in self.every if key not in keys and key not in dropped]
             if gone:
                 return gone
         return []
+
+    def dropped(self, answer):
+        """The keys of the original's progress lines (self.progress) about an input item `answer` no longer holds."""
+        if not answer or not isinstance(answer, (bytes, str)):
+            return set()
+        held = (answer.decode('utf-8', 'replace') if isinstance(answer, bytes) else answer).lower()
+        return {ck for ck, echoes in self.progress.items()
+                if any(not all(echo.lower() in held for echo in item) for item in echoes)}
+
+    def pin_line(self, gone):
+        """The line of `gone` (lost's) for a --match pattern to hold on to: the last that is no progress about an input
+        item (is_progress), which holding on to would keep a good item, not the cause; None when each one is."""
+        if self.seen is None:
+            self.learn()
+        return next((line for line in reversed(gone) if line not in self.progressive), None)
 
     def pin(self, line):
         """A --match pattern that holds on to `line`, one of the original's as it printed it, but lets move what

@@ -304,11 +304,12 @@ def shrink(args, runner):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
             # then one as long as the original's (a runner cuts long report lines to fit: a
-            # longer name may cut a line elsewhere, a new line); also for any test file whose
-            # runner reads only names with its ending (`go test`: *_test.go, jest: *.test.js)
-            test_stem = test_end(os.path.splitext(name)[0])
+            # longer name may cut a line elsewhere, a new line); also for any test file, whose
+            # runner imports it by its name (`test_x.py`) or reads only names with its ending
+            # (`go test`: *_test.go, jest: *.test.js), when its candidates ran as copies
+            test_file = test_end(os.path.splitext(name)[0]) or TEST_FILE.fullmatch(name)
             for as_long in (False, True):
-                if (beside or test_stem) and saved.move_to_sibling_name(data, as_long):
+                if (beside or test_file) and saved.move_to_sibling_name(data, as_long):
                     ended = saved.run(runner, here, data)
                     # a new line the candidate printed too, under a name as long as the
                     # original's, is not the name's doing: a longer name would not help

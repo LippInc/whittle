@@ -384,9 +384,9 @@ def shrink(args, runner):
                     place.after_run()
             runner.run = guarded_run
     except OSError as error:
-        raise SystemExit(f'whittle: the command changed {path} when it ran, and whittle cannot keep '
-                         f'its original bytes beside it to give each run the same input '
-                         f'({error.strerror or error}: {error.filename})')
+        raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot keep '
+                          f'its original bytes beside it to give each run the same input '
+                          f'({error.strerror or error}: {error.filename})')
 
     def original_here(_):
         with contextlib.suppress(IndexError):

@@ -384,44 +384,44 @@ class WeakBasisTest(unittest.TestCase):
         code, out, folder = self.run_project(npm_project, '--runs', '2', '-j', '2', '--timeout', '60')
         self.assertRefused(code, out, 'exit code and summary line only',
                            lost=['rule broken: negative price'], empty=True)
-        self.assertEqual(read(os.path.join(folder, 'orders.whittled.txt')), b'')
+        self.assertEqual(read(os.path.join(folder, 'orders.unverified.txt')), b'')
 
     @unittest.skipUnless(shutil.which('make'), 'make is required')
     def test_a_make_target_hiding_a_plain_error_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(make_project, '--runs', '2', '-j', '2', '--timeout', '60')
         self.assertRefused(code, out, 'exit code and summary line only', lost=['rule broken: rate above ceiling'],
                            empty=True)
-        self.assertEqual(read(os.path.join(folder, 'rates.whittled.cfg')), b'')
+        self.assertEqual(read(os.path.join(folder, 'rates.unverified.cfg')), b'')
 
     def test_windows_make_exe_driver_line_is_weak_too(self):
         code, out, folder = self.run_project(windows_make_project, '--runs', '2', '-j', '2', '--timeout', '60')
         self.assertRefused(code, out, 'exit code and summary line only', lost=['rule broken: rate above ceiling'],
                            empty=True)
-        self.assertEqual(read(os.path.join(folder, 'rates.whittled.cfg')), b'')
+        self.assertEqual(read(os.path.join(folder, 'rates.unverified.cfg')), b'')
 
     @unittest.skipUnless(shutil.which('bash'), 'bash is required')
     def test_a_bash_wrapper_losing_the_inner_error_on_a_nonempty_answer_is_not_verified(self):
         code, out, folder = self.run_project(bash_project, '--runs', '2', '-j', '2')
         self.assertRefused(code, out, 'exit code and summary line only', lost=['rule broken: negative amount'])
-        self.assertEqual(read(os.path.join(folder, 'ledger.whittled.cfg')).strip(), b'mode=strict')
+        self.assertEqual(read(os.path.join(folder, 'ledger.unverified.cfg')).strip(), b'mode=strict')
 
     @unittest.skipUnless(os.name == 'nt', 'Windows .bat wrapper')
     def test_a_bat_wrapper_hiding_a_plain_error_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(bat_project, '--runs', '2', '-j', '2')
         self.assertRefused(code, out, 'exit code and summary line only', lost=['policy rejected: discount above ceiling'],
                            empty=True)
-        self.assertEqual(read(os.path.join(folder, 'promo.whittled.cfg')), b'')
+        self.assertEqual(read(os.path.join(folder, 'promo.unverified.cfg')), b'')
 
     def test_a_plain_sentence_error_lost_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(plain_project, '--runs', '2', '-j', '2')
         self.assertRefused(code, out, 'exit code and last line only', lost=['rule broken: tax rate above ceiling'],
                            empty=True)
-        self.assertEqual(read(os.path.join(folder, 'tax.whittled.cfg')), b'')
+        self.assertEqual(read(os.path.join(folder, 'tax.unverified.cfg')), b'')
 
     def test_a_silent_checker_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(silent_project, '--runs', '2', '-j', '2')
         command = self.assertRefused(code, out, 'exit code only', empty=True)
-        self.assertEqual(read(os.path.join(folder, 'data.whittled.txt')), b'')
+        self.assertEqual(read(os.path.join(folder, 'data.unverified.txt')), b'')
         self.assertIn('printed nothing else', out)
         self.assertIn('--match ' + quoted('what the real failure prints'), command)
 
@@ -429,7 +429,7 @@ class WeakBasisTest(unittest.TestCase):
     def test_a_silent_checker_inside_a_wrapper_on_an_empty_answer_is_not_verified(self):
         code, out, folder = self.run_project(silent_wrapped_project, '--runs', '2', '-j', '2')
         self.assertRefused(code, out, 'exit code and summary line only', empty=True)
-        self.assertEqual(read(os.path.join(folder, 'orders.whittled.txt')), b'')
+        self.assertEqual(read(os.path.join(folder, 'orders.unverified.txt')), b'')
 
     def test_a_diff_whose_wrapper_loses_the_inner_error_is_not_verified(self):
         code, out, folder = self.run_project(diff_project, '--runs', '2', '-j', '2')

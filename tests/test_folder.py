@@ -353,7 +353,7 @@ class UserFilesTest(Project):
         time.sleep(1.5)
         self.write('data.txt', 'USER FIX: line two fixed\n')
         out = self.finish(proc, log)
-        self.assertEqual(proc.returncode, 1, out)
+        self.assertEqual(proc.returncode, 3, out)
         self.assertEqual(read(os.path.join(self.dir, 'data.txt')), b'USER FIX: line two fixed\n',
                          out)
         self.assertEqual(read(backup), original, out)
@@ -397,7 +397,7 @@ class UserFilesTest(Project):
         self.assertIn('could not be put back', out)
         self.assertIn('f.txt.whittle-backup', out)
         code, out = self.run_here('shrink', held, '--', PY, '-c', 'pass')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertNotIn('another whittle is running', out)
         self.assertIn('could not be put back', out)
         self.assertEqual(read(held), b'my edit\n')  # never written over

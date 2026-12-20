@@ -416,9 +416,9 @@ class InPlace:
                       f'run of it its original bytes (kept in {shown(original.backup)} until '
                       'whittle puts them back at the end)')
         except OSError as error:
-            raise SystemExit(f'whittle: the command changed {original.path} when it ran, and '
-                             'whittle cannot keep its original bytes beside it to give each run '
-                             f'the same input ({error.strerror or error}: {error.filename})')
+            raise FileProblem(f'whittle: the command changed {original.path} when it ran, and '
+                              'whittle cannot keep its original bytes beside it to give each run '
+                              f'the same input ({error.strerror or error}: {error.filename})')
 
     def run(self, data, is_bad):
         if self.where == 'place':  # GOOD too, where the search runs it

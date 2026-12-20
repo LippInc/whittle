@@ -559,7 +559,13 @@ class InPlaceOptInTest(CliTest):
         self.assertEqual(code, 1, out)
         self.assertIn('the tool may not run a file of the name it is saved under', out)
         self.assertNotIn('so the failure is flaky', out)
-        self.assertEqual(snapshot(self.dir), before)
+        # the answer, not verified, takes its own name; the user's files are as they were
+        self.assertIn('saved to store_test.unverified.go', out)
+        after = snapshot(self.dir)
+        with open(os.path.join(self.dir, 'store_test.unverified.go'), 'rb') as f:
+            self.assertEqual(f.read().strip(), b'BUG', out)
+        del after['store_test.unverified.go']
+        self.assertEqual(after, before)
 
 
 # a stand-in for pytest: keeps its cache folder (and bytecode) beside the start folder as pytest does,

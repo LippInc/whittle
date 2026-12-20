@@ -6,7 +6,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-repo = sys.argv[1]
+USAGE = """usage: python3 tests/real/mutate.py [REPO [NAME ...]]
+
+Plants each known bug in a copy of REPO (default: the current folder, run from the repository root), runs the test that
+must catch it, and prints CAUGHT or MISSED for each, then how many were caught. NAME ... runs only the bugs of those
+names. MUTATE_DRY=1 only checks that each bug's text is found in the code once, and runs nothing. Exit 1 if any is missed."""
+if sys.argv[1:2] in (['-h'], ['--help']):
+    print(USAGE)
+    sys.exit(0)
+repo = sys.argv[1] if sys.argv[1:] else '.'
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
 MUTANTS = [
     ('ddmin restarts at n=2', 'n = max(n - 1, 2)', 'n = 2', 'test_granularity'),  # re-pointed r8

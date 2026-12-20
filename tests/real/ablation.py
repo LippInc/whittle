@@ -1,6 +1,7 @@
 """Measure what each design decision in whittle buys, by running whittle with that one decision undone.
 
     python3 tests/real/ablation.py [PYTEST_WORKDIR]
+    python3 tests/real/ablation.py --help
 
 Each row runs whittle.py in its own process. A variant that undoes a decision imports whittle and replaces one name
 where whittlelib uses it before calling main(), so the code under test is the shipped file; nothing is copied or edited:
@@ -16,11 +17,13 @@ Targets: the price list (tests/fixtures), the synthetic mailbox (made here, then
 (default ../pytest-15412, made by run_15412.py) exists, the pytest commit that git bisect names. Prints one row
 per run: what was kept, how many runs it took, the time, and the failure it ended on.
 """
+import argparse
 import os
 import pathlib
 import re
 import subprocess
 import sys
+import textwrap
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -55,10 +58,14 @@ def whittle(variant, argv, cwd=ROOT, python=sys.executable):
 
 def row(target, variant, result):
     summary, ended, seconds = result
-    print(f'{target:<9} {variant:<14} {summary:<26} {seconds:6.1f} s   {ended[:70]}', flush=True)
+    print(f'{target:<9} {variant:<14} {summary:<26} {seconds:6.1f} s   {textwrap.shorten(ended, 48)}', flush=True)
 
 
-def main():
+def main(argv):
+    parser = argparse.ArgumentParser(description='Run whittle with one design decision undone at a time and print what it cost.')
+    parser.add_argument('pytest_workdir', nargs='?', default=str(ROOT.parent / 'pytest-15412'),
+                        help='the pytest clone that tests/real/run_15412.py makes; without it the pytest rows are skipped')
+    args = parser.parse_args(argv)
     py = sys.executable
     print(f"{'target':<9} {'variant':<14} {'kept, in how many runs':<26} {'time':>8}   the failure it ended on", flush=True)
     prices = [str(FIXTURES / 'prices.json'), '--', py, str(FIXTURES / 'price.py'), '{}']
@@ -78,7 +85,7 @@ def main():
             path.unlink(missing_ok=True)
     for path in (FIXTURES / 'prices.whittled.json',):
         path.unlink(missing_ok=True)
-    work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT.parent / 'pytest-15412').resolve()
+    work = pathlib.Path(args.pytest_workdir).resolve()
     venv_py = work / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     if not venv_py.exists():
         print(f'pytest rows skipped: no {work} (run tests/real/run_15412.py first)')
@@ -91,4 +98,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

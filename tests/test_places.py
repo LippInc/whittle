@@ -368,6 +368,21 @@ class PlacesTest(CliTest):
         self.assertFalse(os.path.exists(place.copy), said)
         self.assertFalse(os.path.isdir(self.sessions) and os.listdir(self.sessions), said)
 
+    def test_a_running_whittle_s_copy_of_its_input_survives_another_start(self):
+        # the copy kept during the original's first run sits beside the session file (FILE.original): another
+        # whittle's start took it for a dead session and deleted it, or crashed (exit 70) on a JSON-list input
+        for name, original in (('in.json', b'[1, 2, 3]\n'), ('in.txt', b'row 1\nrow 2 BUG\n')):
+            path = os.path.abspath(self.write(name, original))
+            place = places.Original(path)
+            place.whole, place.times = original, (1_000_000_000, 1_000_000_000)
+            place.start_mode = os.stat(path).st_mode
+            place.keep_copy(original)  # this whittle's first run goes on: its session stays locked
+            self.addCleanup(place.session.close)
+            said = places.recover()  # another whittle starts now
+            self.assertEqual(said, [], name)
+            self.assertEqual(read(place.copy), original, name)
+            self.assertTrue(os.path.exists(place.session.path), name)
+
     def test_a_session_file_holding_other_json_never_stops_a_start(self):
         # every start reads the whole sessions folder: a file there holding a list, a string, a number or null
         # (another program's, a hand edit) was an internal error, exit 70, on every whittle until removed

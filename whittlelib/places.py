@@ -783,7 +783,8 @@ def recover():
     others go on. Returns what to tell the user, one line each."""
     said = []
     try:
-        names = sorted(os.listdir(SESSIONS))
+        # sessions only: a FILE.original beside one is that whittle's copy of its input (keep_copy), not a session
+        names = sorted(name for name in os.listdir(SESSIONS) if name.endswith('.json'))
     except OSError:
         return said
     for name in names:

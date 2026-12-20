@@ -128,7 +128,7 @@ MUTANTS = [
     ('quoted words letters only', "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: \\w[\\w.-]*)*')", "KEPT_QUOTE = re.compile(r'[A-Za-z_]+(?: [A-Za-z_]+)*')", 'test_mask'),  # re-pointed 2026-12-19 r2-gemini
     # held-out tester 6 (batches E and F, 2026-12-19)
     ('compiler diagnostic dropped', '        diag = DIAGNOSTIC.match(line)', '        diag = None', 'test_compiler_diagnostic_takes_the_first_error_without_location'),
-    ('escapes masked as paths', r"[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'", r"[\w.-]+\\|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|\\)'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed 2026-12-20 alike-fix (c05: an arity is no path)
+    ('escapes masked as paths', r"[\w.-]+\\(?!{ESCAPE})|(?<![\w)\]])/|(?<![\w])/(?!\d+(?![\w./\\-]))|\\(?!{ESCAPE}))'", r"[\w.-]+\\|(?<![\w)\]])/|(?<![\w])/(?!\d+(?![\w./\\-]))|\\)'", 'test_mask_keeps_backslash_escapes_and_masks_real_paths'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed 2026-12-20 alike-fix (c05) & fix/slash-prose
     ('--match keeps CRLF', "(self.args.match, text.replace('\\r\\n', '\\n'))", '(self.args.match, text)', 'test_match_handles_crlf_and_multiline_anchors'),
     ('no match says passes', "    if outcomes == {'no match'}:", '    if False:', 'test_match_anchors_work_with_crlf_and_no_match_says_so'),
     ('hidden answer not overwritten', "        f = open(path, 'r+b')", '        raise', 'test_write_file_overwrites_hidden_and_truncates'),
@@ -201,7 +201,7 @@ MUTANTS = [
     ('a log line above an error kept', '            first = err_at[0] if err_at else (named_at[0] if named_at else 0)', '            first = 0', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed 2026-12-19 fix3  # re-pointed r6-opus  # re-pointed r8
     ('lower-case names read (Caused by:)', "((?:(?<=\\.)[a-z]|[A-Z_$])[\\w$]*", "([A-Za-z_$][\\w$]*", 'test_java_and_node_exceptions_keep_their_messages'),
     ('chained tracebacks not linked', '            chains[-1].insert(0, block)', '            chains.append([block])', 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed r8
-    ('words copied from the input kept', '        elif not match[0].isdigit() and source.holds(match[0], budget):', '        elif False:', 'test_an_unquoted_echo_of_the_input_is_not_searched_again'),  # re-pointed 2026-12-19 fix-review-opus
+    ('words copied from the input kept', '        elif len(match[0]) >= 2 and not match[0].isdigit() and source.holds_word(match[0], budget, stems=stems):', '        elif False:', 'test_an_unquoted_echo_of_the_input_is_not_searched_again'),  # re-pointed 2026-12-19 fix-review-opus  # re-pointed a3-mask
     ('a run of copied words not one', "(?:{RUN_GAP}{re.escape(slot)})*'", "(?:{RUN_GAP}{re.escape(slot)}){{0}}'", 'test_strict_masks_text_copied_from_the_input'),  # re-pointed 2026-12-19 fix-review-opus
     ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at (?:async )?\\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
     ("a name within a line beats one at a line's start", "first = [m for m in messages if m.start() == 0 or text[m.start() - 1] == '\\n']", 'first = []', 'test_pytest_traceback_without_function_names'),
@@ -290,7 +290,7 @@ MUTANTS = [
     ('a new place passes the line check', '            for place in sorted(places - self.places):', '            for place in []:', 'test_a_place_outside_the_input_must_be_one_the_original_named'),
     ('the first error may be lost', '            lost = [key for key in self.first if key not in keys]', '            lost = []', 'test_an_answer_that_loses_the_first_error_fails'),  # re-pointed r6-opus  # re-pointed r8
     ('no wildcards from the original', '            self.wild = wildcards(varying) if varying else []', '            self.wild = []', 'test_tokens_that_differ_between_the_originals_runs_are_wildcards'),  # re-pointed r8
-    ('progress compared', "            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000)", '            masked = mask(plain, self.source, 2000)', 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),  # re-pointed r6-opus  # re-pointed r8
+    ('progress compared', "            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000, stems=True)", '            masked = mask(plain, self.source, 2000, stems=True)', 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),  # re-pointed r6-opus  # re-pointed r8  # re-pointed a3-mask
     ('layout at line ends compared', "            key = ENDS.sub('', ' '.join(PLURAL.sub(r'\\1', masked).split()))", "            key = ' '.join(PLURAL.sub(r'\\1', masked).split())", 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),
     ('plural -s compared', "            key = ENDS.sub('', ' '.join(PLURAL.sub(r'\\1', masked).split()))", "            key = ENDS.sub('', ' '.join(masked.split()))", 'test_counts_plurals_and_blanks_are_not_new_lines'),
     ('marks under an input copy compared', '                    or MARKS.fullmatch(line) and marks_input:', '                    or False:', 'test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more'),  # re-pointed r8
@@ -372,7 +372,7 @@ MUTANTS = [
     ('printed maps left in their order (c33)', '    text = sorted_maps(text)\n', '', 'test_a_map_printed_in_another_order_is_the_same_failure'),
     ('map items sorted without their values (c33)', "'{' + ', '.join(sorted(sorted_maps(item) for item in items)) + '}'", "'{' + ', '.join(sorted(item.split(':')[0] for item in items)) + '}'", 'test_a_map_whose_values_differ_still_differs'),
     ('a quoted , ends a map item (c33)', "            i = quoted.end() if quoted else i + 1\n            continue\n", "            i += 1\n            continue\n", 'test_a_map_whose_values_differ_still_differs'),
-    ("an arity read as a path (c05)", r"|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),
+    ("an arity read as a path (c05)", r"|(?<![\w)\]])/|(?<![\w])/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),  # re-pointed fix/slash-prose
     ("an arity's number masked (c05)", r"|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')", r")|\d+')", 'test_a_function_named_by_its_arity_keeps_it'),
     # fix/timeout-load 2026-12-20 (a busy machine turned search runs into 'timeout'): one per rule of Runner.again
     ('a search run past the timeout counts at once', "            if isinstance(ran, Late):  # past the timeout", "            if False:  # past the timeout", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
@@ -407,6 +407,13 @@ MUTANTS = [
     ('the revert search skips the cache', "lambda chosen: alike_fin(target, outcome_of(chosen))", "lambda chosen: alike_fin(target, attempt(chosen).outcome)", 'test_a_revert_that_is_searched_for_runs_no_candidate_it_ran_before'),
     ('a remembered candidate counted again', "                if key is None or key not in self.slip_seen:", "                if True:", 'test_a_remembered_candidate_asked_about_again_is_counted_once'),
     ('diff counts every question', "return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))", "return runner.count_slip(outcome, alike(target, outcome))", 'test_diff_counts_a_candidate_it_asks_about_again_once'),
+    # a3-mask (tests/test_masking_words.py): what counts as copied from the input
+    ('one-char quoted token copied', '    if len(stripped) < 2:\n        return False', '    if not stripped:\n        return False', 'test_one_char_quoted_punctuation_is_not_copied'),
+    ('two-char punctuation operator copied', '        return len(stripped) >= 3 and source.holds(plain, budget)', '        return source.holds(plain, budget)', 'test_short_punctuation_operators_are_not_copied'),
+    ('one-letter unquoted word copied', '        elif len(match[0]) >= 2 and not match[0].isdigit() and source.holds_word(match[0], budget, stems=stems):', '        elif not match[0].isdigit() and source.holds_word(match[0], budget, stems=stems):', 'test_one_letter_unquoted_word_is_not_copied'),
+    ('word matched inside identifier', '        if not self.blobs or len(word) < 3:\n            return False', '        return self._search(word, self.text, budget)', 'test_word_inside_identifier_is_not_copied'),
+    ('plural asymmetric with input word', "            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000, stems=True)", "            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000, stems=False)", 'test_plural_line_stays_equal_when_input_holds_singular_or_plural_word'),
+    ('lines ignores copied echoes', '                if key and compact(key) in self.seen and not self._echoes_ok(compact(key), key.echoes):', '                if False and compact(key) in self.seen and not self._echoes_ok(compact(key), key.echoes):', 'test_lines_checks_copied_echoes_against_original'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

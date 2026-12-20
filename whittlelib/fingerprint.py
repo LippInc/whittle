@@ -679,6 +679,7 @@ class Outcome(str):
     unordered = False  # True when flat `{...}` set/dict order varies between runs
     exact_echoes = False  # diff's target: the input never shrinks, so a copy of it must be the target's to the letter
     pointed = None  # the words of the input's line that a message's bare `line N` points at (pointed_at)
+    said_line = None  # that N (line_said)
 
 
 # a place in what was read, as a message gives it with no file's name before it: `(at line 13, column 10)`, `line 3
@@ -702,12 +703,12 @@ def pointed_at(said, path, inputs=None):
     said, a line of the message names a file that is not the input (`inputs`, an InputScope: N may count that file's
     lines; configparser names it a line above `[line 13]`), `path` is no file, or the line holds no word. The file is
     read a line at a time, so a big input is never held whole."""
-    found = next((match for line in said for match in [POSITION.search(line)] if match), None)
-    if found is None or not path or not os.path.isfile(path):
+    number = line_said(said)
+    if number is None or number < 1 or not path or not os.path.isfile(path):
         return None
     if any(inputs is None or not inputs.is_input(name) for line in said for name in FILE_NAMED.findall(line)):
         return None
-    number, count, raw = int(found[1]), 0, b''
+    count, raw = 0, b''
     try:
         with open(path, 'rb') as handle:
             for count, raw in enumerate(handle, 1):
@@ -720,11 +721,20 @@ def pointed_at(said, path, inputs=None):
     return frozenset(WORD.findall(raw.rstrip(b'\n').rstrip(b'\r').decode('utf-8', 'replace'))) or None
 
 
+def line_said(said):
+    """The N of the first bare `line N` a message gives (POSITION), or None."""
+    found = next((match for line in said for match in [POSITION.search(line)] if match), None)
+    return None if found is None else int(found[1])
+
+
 def pointed_alike(target, outcome):
     """Does an answer point at a line whose words the target's line holds (pointed_at)? True where the target's
-    message points at no such line, or the answer's at a line past its end (the number is not its lines')."""
-    return (target.pointed in (None, PAST_END) or outcome.pointed == PAST_END
-            or (outcome.pointed is not None and outcome.pointed <= target.pointed))
+    message points at no such line, or the answer's at the same N past its end: a number that stays as the input
+    shrinks counts no lines of it. Another N past the end (a default's line 40, where the original said line 7) is
+    another place."""
+    return (target.pointed in (None, PAST_END)
+            or outcome.pointed == PAST_END and outcome.said_line == target.said_line
+            or outcome.pointed not in (None, PAST_END) and outcome.pointed <= target.pointed)
 
 
 def failure(text, inputs=None):
@@ -1167,5 +1177,6 @@ def two_errors(target, outcome):
     both = f'  original: {readable(target)}\n  answer:   {readable(outcome)}'
     if not pointed_alike(target, outcome):  # the masked errors read alike: where each points tells them apart
         both += (f"\n  the original's points at a line with {', '.join(sorted(target.pointed))}; the answer's at "
-                 + (f"one with {', '.join(sorted(outcome.pointed))}" if outcome.pointed else 'none of those'))
+                 + (f'line {outcome.said_line}, past its end' if outcome.pointed == PAST_END
+                    else f"one with {', '.join(sorted(outcome.pointed))}" if outcome.pointed else 'none of those'))
     return both

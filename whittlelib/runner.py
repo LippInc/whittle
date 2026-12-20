@@ -22,7 +22,7 @@ from .masking import Whole
 from .refusals import Usage
 from .scope import work_folder_error
 from .traces import ERRORISH
-from .fingerprint import Outcome, as_printed, failing_tests, failure, pointed_at, render, render_in_full
+from .fingerprint import Outcome, as_printed, failing_tests, failure, line_said, pointed_at, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
@@ -315,6 +315,7 @@ class Runner:
             full = render_in_full(parsed, self.source)
             outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
             outcome.pointed = pointed_at(parsed.said, arg, self.inputs) if parsed.form != 'tests' else None
+            outcome.said_line = line_said(parsed.said)
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):

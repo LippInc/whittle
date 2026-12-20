@@ -2855,6 +2855,24 @@ class Round6Test(unittest.TestCase):
         # a logger's error line is no status line: it stays in what is compared
         self.assertIn('disk full', signature(said.format(after='ERROR: disk full\n')))
 
+    def test_a_json_loggers_word_level_and_pythons_dashed_format_are_status_lines(self):
+        # class 2 (mutant worker's lead, r8): `{"level":"info",...}` (pino/winston/bunyan with a word level) and Python's
+        # `%(asctime)s - %(levelname)s - %(message)s` were read as program output, so a row count in them that changes
+        # from run to run was a new line, and under a message a part of the error
+        said = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
+                'ValueError: Invalid configuration\n\n{after}')
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['cfg.ini'])
+        for status in ('{{"level":"info","msg":"flushed {} rows"}}', '{{"level": "WARN", "msg": "flushed {} rows"}}',
+                       '2026-12-19 20:00:01,123 - INFO - flushed {} rows', '2026-12-19 20:00:01,123 - WARNING - {} rows'):
+            first, second = status.format(3) + '\n', status.format(9) + '\n'
+            self.assertEqual(signature(said.format(after=first)), 'ValueError: Invalid configuration in <module>', first)
+            self.assertEqual(Lines([first + said], Source(''), scope).new([second + said]), '', first)
+        # a logger's error line is never a status line
+        for error in ('{{"level":"error","msg":"{}"}}', '2026-12-19 20:00:01,123 - ERROR - {}'):
+            first, second = error.format('disk full') + '\n', error.format('bad checksum') + '\n'
+            self.assertIn('disk full', signature(said.format(after=first)), first)
+            self.assertNotEqual(Lines([first], Source(''), scope).new([second]), '', first)
+
     def test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it(self):
         # class 2 (Node): a message above a blank line, and under the blank line the program's own logger line before the
         # frames. The logger's status line changes from run to run and is no part of the message; its error line is

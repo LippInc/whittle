@@ -401,7 +401,7 @@ LOG_NOISE_LEVEL = re.compile(
 )
 LOG_TS_LEVEL = re.compile(
     r'^\s*\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?'
-    r'|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+(?:\[[^\]]+\]\s+|-\s+\S+\s+-\s+)?'
+    r'|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s+(?:\[[^\]]+\]\s+|-\s+(?:\S+\s+-\s+)?)?'
     r'(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\b'
 )
 LOG_THREAD_LEVEL = re.compile(r'^\s*\[[^\]]+\]\s+(?:INFO|DEBUG|TRACE|WARN|WARNING)\s')
@@ -413,7 +413,7 @@ JUL_HEAD = re.compile(
 GO_LOG = re.compile(r'^\s*\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?\s+')
 BLOCKING_LOCK = re.compile(r'^\s*Blocking waiting for file lock\b')
 JSON_LOG_NOISE = re.compile(
-    r'"level"\s*:\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40))\b', re.I
+    r'"level"\s*:\s*(?:"(?:trace|debug|info|warn|warning)"|(?:10|20|30|40)\b)', re.I
 )
 
 

@@ -667,6 +667,21 @@ class ShrinkTest(CliTest):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
 
+    def test_a_reader_that_leaves_early_is_no_traceback(self):
+        # `whittle ... | head -n 1`, `| true`: the reader of stdout is gone before whittle prints; the flush at the end
+        # raised (BrokenPipeError, on Windows OSError EINVAL): a traceback and exit 120, in no row of the exit codes
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM'],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc.stdout.close()  # the reader leaves at once
+        said = proc.stderr.read()
+        proc.wait(timeout=120)
+        self.assertNotIn(b'Traceback', said)
+        self.assertNotIn(b'Exception ignored', said)
+        self.assertEqual(proc.returncode, 0, said)  # the answer is verified, read or not
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
+        self.assertEqual(read(path), b'a\nb\nBOOM\n')
+
     def test_an_error_after_a_flood_is_seen_in_bounded_time(self):
         start = time.monotonic()
         code, out = whittle('check', '--runs', '2', '--', PY, fixture('flood.py'))

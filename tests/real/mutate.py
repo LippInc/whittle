@@ -620,6 +620,8 @@ MUTANTS = [
     ("a session's copy path taken as written", "    if 'copy' in info:\n        own = session[:-len('.json')] + '.original'", "    if False:\n        own = session[:-len('.json')] + '.original'", 'test_a_session_file_naming_files_whittle_did_not_make_touches_none'),
     ("a session's backup path taken as written", "    if 'backup' in info and info['backup'] != info.get('input', '') + BACKUP:", "    if False:", 'test_a_session_file_naming_files_whittle_did_not_make_touches_none'),
     ("another user's session file acted on", "        return os.fstat(f.fileno()).st_uid == os.geteuid()", "        return True", 'test_another_user_s_session_file_is_left_alone', 'posix'),
+    # fresh reader of 340d5ef..d437f2d (2026-12-20 night): one per fix
+    ('a reader gone early raises', "        if not (isinstance(error, BrokenPipeError) or os.name == 'nt' and error.errno == errno.EINVAL):", "        if True:", 'test_a_reader_that_leaves_early_is_no_traceback'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

@@ -4,6 +4,7 @@ Run from the repository root with only the standard library:   python -m unittes
 The git tests skip themselves when git is not installed.
 """
 import collections
+import concurrent.futures
 import contextlib
 import json
 import re
@@ -32,6 +33,14 @@ def whittle(*args, cwd=None, env=None, timeout=600):
     """Run whittle; return (exit code, everything it printed)."""
     done = subprocess.run([PY, WHITTLE, *args], capture_output=True, cwd=cwd, env=env, timeout=timeout)
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace').replace('\r\n', '\n')
+
+
+def together(*jobs):
+    """Run each job (a function of no arguments) in a thread of its own, side by side, and return what each returned,
+    in order; a job's exception is raised here. For whittle runs that do not touch one another: each waits on
+    processes, so the test takes as long as its slowest run, not all of them."""
+    with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
+        return [future.result() for future in [pool.submit(job) for job in jobs]]
 
 
 def price_list(items=40, bad_at=23):
@@ -281,10 +290,11 @@ class ShrinkTest(CliTest):
         self.assertNotIn('in parse_price', crash.stderr)  # a different, easier failure: the drift whittle prevents
 
     def test_same_answer_with_one_or_four_jobs(self):
+        paths = {jobs: self.write(f'j{jobs}.json', price_list(items=12, bad_at=7)) for jobs in ('1', '4')}
+        ran = together(*[lambda jobs=jobs: whittle('shrink', paths[jobs], '-j', jobs, '--', PY, fixture('price.py'), '{}')
+                         for jobs in paths])  # side by side: the two searches share nothing
         results = []
-        for jobs in ('1', '4'):
-            path = self.write(f'j{jobs}.json', price_list(items=12, bad_at=7))
-            code, out = whittle('shrink', path, '-j', jobs, '--', PY, fixture('price.py'), '{}')
+        for jobs, (code, out) in zip(paths, ran):
             self.assertEqual(code, 0, out)
             results.append(read(os.path.join(self.dir, f'j{jobs}.whittled.json')))
         self.assertEqual(results[0], results[1])
@@ -487,7 +497,9 @@ class ShrinkTest(CliTest):
 
     def test_nothing_to_remove_reads_100_percent(self):
         code, out = whittle('shrink', self.write('x.txt', 'BOOM'), '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
         self.assertIn('4 bytes -> 4 bytes (100 %)', out)
+        self.assertEqual(read(os.path.join(self.dir, 'x.whittled.txt')), b'BOOM')  # nothing went: the answer is the input
 
     def test_a_long_answer_is_saved_not_printed(self):
         lines = ''.join(f'line {i}\n' for i in range(100)) + 'BOOM\n'  # --max-runs 6: the first runs and the check,

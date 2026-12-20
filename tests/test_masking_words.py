@@ -333,7 +333,8 @@ class MaskingWordsUnitTest(unittest.TestCase):
         # dropped one of its letter words names another thing. Data still loses words ('[BAD]' of '[7, BAD]')
         for part, whole in (('b.c', 'a.b.c'), ('.c', 'a.b.c'), ('http/level', 'log/http/level'), ('/', 'log/http/level'),
                             ('level', 'log/http/level'), (': on', 'arrow: on'), (':', 'arrow: on'),
-                            ('arrow:', 'arrow: on'), ('load app/main', 'load src/app/main'), ('1.2', 'v1.2')):
+                            ('arrow:', 'arrow: on'), ('load app/main', 'load src/app/main'), ('1.2', 'v1.2'),
+                            ('row on', 'arrow on'), ('id auto', 'grid auto')):  # no name, but a word cut short
             self.assertFalse(remains_of(part, whole), (part, whole))
         for part, whole in (('a.b.c', 'a.b.c'), ('arrow:on', 'arrow: on'), ('[BAD]', '[7, BAD]'), (',', '1,50'),
                             ('n/', 'n/a'), ('13', '2025-13'), ('BAD', 'n1 n2 BAD'), ('load', 'load src/app/main'),

@@ -659,9 +659,9 @@ def reads_original(run_answer, place, data, target, runner):
         return True, None, probe, None
     # the answer in place changed the failure twice: say so while confirming it, never bare
     changed = f'{verb} {name} on disk changed the failure twice ({probe}; {again})'
-    said = place.put_back()  # what files it kept, or why the original stays in its backup
-    if said:
-        print(said, file=sys.stderr)
+    note = place.put_back()  # what files it kept, or why the original stays in its backup
+    if note:
+        print(note, file=sys.stderr)
     if place.guarded or place.changed:
         return False, None, None, f'{changed}, and whittle could not put {name} back to confirm it'
     if not has_room(runner, 1):

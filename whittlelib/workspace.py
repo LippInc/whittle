@@ -89,7 +89,7 @@ class Workspace:
         self.modes = {}
         self.latest = {}
         self.put_back = []  # what remove() puts back first: an input written over, a build's output
-        self.said = []  # what that has to tell the user (it could not put something back)
+        self.not_put_back = []  # lines that tell the user what put_back could not put back
         self.putting = threading.Lock()  # put_back runs once: at the end, or when the window closes
 
     def stage(self, files, seed=None):
@@ -200,7 +200,7 @@ class Workspace:
             steps, self.put_back = self.put_back, []
             for put_back in steps:
                 with contextlib.suppress(OSError):
-                    self.said.extend(line for line in put_back() if line)
+                    self.not_put_back.extend(line for line in put_back() if line)
 
 
 def survey(folder):

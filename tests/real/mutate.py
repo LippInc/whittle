@@ -25,7 +25,7 @@ MUTANTS = [
     ('reverse check runs the answer', '        rest = [edit for edit in self.edits if edit not in answer]\n', '        rest = answer\n', 'test_diff_two_files'),
     ('winner depends on timing', "candidates = iter(candidates)", "candidates = iter(sorted(candidates, key=lambda _: __import__('random').random()))", 'test_answer_does_not_depend'),
     ('no stdin feed', "feed = arg and os.path.isfile(arg)", "feed = False and arg and os.path.isfile(arg)", 'test_stdin_is_fed'),
-    ('message left out of the fingerprint', 'return [f"{said[\'any\'] or said[\'usual\']}: {said[\'said\']}"] + more', 'return [f"{said[\'any\'] or said[\'usual\']}"] + more', 'test_pytest_traceback'),
+    ('message left out of the fingerprint', 'return [f"{found[\'any\'] or found[\'usual\']}: {found[\'said\']}"] + more', 'return [f"{found[\'any\'] or found[\'usual\']}"] + more', 'test_pytest_traceback'),
     ('diff without block rounds', "rounds += nested(edits, lambda edit: (edit.added or [b''])[0])", 'rounds += []', 'test_diff_drops_a_whole'),
     ('every line its own hunk', 'if before and (before.slot, before.kind) == (slot, kind) and before.end == start:', 'if False:', 'test_neighbouring_lines'),
     ('quotes pair across words', 'QUOTED = re.compile(r"(?<!\\\\)\\B(?:\'(?:\\\\.|[^\'\\\\\\n])*\'|\\"(?:\\\\.|[^\\"\\\\\\n])*\\")\\B|', 'QUOTED = re.compile(r"(?<!\\\\)(?:\'(?:\\\\.|[^\'\\\\\\n])*\'|\\"(?:\\\\.|[^\\"\\\\\\n])*\\")\\B|', 'test_mask'),
@@ -84,7 +84,7 @@ MUTANTS = [
     ('a block takes every closer after it', "                    break  # its own closing line ends it", "                    pass  # its own closing line ends it", 'test_an_item_ends_at_its_own_closer'),
     ('a cut message reads as whole', "text[:size] + '...'", "text[:size]", 'test_a_cut_message_says_so'),
     ('an empty tree is a traceback', "        if entry:\n            info, name = entry.split(b'\\t', 1)", "        if True:\n            info, name = entry.split(b'\\t', 1)", 'test_an_empty_revision_is_an_empty_tree'),
-    ("git's reason left out", "+ (f'\\ngit says: {said}' if said else ''))", "+ '')", 'test_a_revision_git_cannot_read_says_why'),
+    ("git's reason left out", "+ (f'\\ngit says: {git_says}' if git_says else ''))", "+ '')", 'test_a_revision_git_cannot_read_says_why'),
     ('\\ names written on Windows', "if os.name == 'nt' else []", "if False else []", 'test_a_name_with_a_backslash'),  # caught only on Windows
     ('stderr merged into stdout', "stdout=out, stderr=err", "stdout=out, stderr=out", 'test_an_error_on_stderr_survives_a_flood_of_error_looking_lines_on_stdout'),
     ('no word on a replaced answer', "    return ' (replacing the file that was there)', before", "    return '', before", 'test_an_earlier_answer_is_replaced'),
@@ -254,7 +254,7 @@ MUTANTS = [
     # which return the same; 200000 random inputs gave 0 differences (tests/real/.mut-scratch/equiv_head_above.py)
     # ("walk past Node's source line", ' or MARKER.fullmatch(lines[start - 1]):', ':', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('pytest E lines after the first lost', '        more = [line[1:] for line in lines[at + 1:bottom + 1]]', '        more = []', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
-    ('pytest E block head not looked for', '        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)\n', '', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
+    ('pytest E block head not looked for', '        found = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), found)\n', '', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ("PHP's lines before Stack trace lost", "if lines[n].strip() == 'Stack trace:'), at + 1)", 'if False), at + 1)', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('what a run made stays', '    for relative in links + [path for path in stamps if wanted.get(path) is None]:', '    for relative in []:', 'test_what_a_run_creates'),
     ('racy files trusted by their stamp', '            if since is None or stamp.latest() < since:', '            if True:', 'test_a_rewrite_in_the_same_clock_tick_is_seen_by_its_content'),

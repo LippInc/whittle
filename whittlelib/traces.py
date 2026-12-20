@@ -481,27 +481,27 @@ def aggregate(lines):
     return inner[:1] + [each[key] for key in sorted(each)]
 
 
-def said_lines(text, lines, first, said):
-    """A `Name: message` found with no traceback (`said`, a SAID match in `text`; `first`: those at a line's start),
+def said_lines(text, lines, first, found):
+    """A `Name: message` found with no traceback (`found`, a SAID match in `text`; `first`: those at a line's start),
     with the lines of its message after it. In pytest's `E` lines, the block's first `Name: ` and every E line under
     it: a message over a blank line (`E` alone) or under a line of its own; before PHP's `Stack trace:`, the lines up
     to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). With the first line alone, two errors that differ
     below it would be one."""
     starts = [0] + [m.end() for m in re.finditer('\n', text)]
-    at = bisect.bisect_right(starts, said.start()) - 1
+    at = bisect.bisect_right(starts, found.start()) - 1
     if PYTEST_E.match(lines[at]):
         top = bottom = at
         while top and PYTEST_E.match(lines[top - 1]):
             top -= 1
         while bottom + 1 < len(lines) and PYTEST_E.match(lines[bottom + 1]):
             bottom += 1
-        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)
-        at = bisect.bisect_right(starts, said.start()) - 1
+        found = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), found)
+        at = bisect.bisect_right(starts, found.start()) - 1
         more = [line[1:] for line in lines[at + 1:bottom + 1]]
     else:
         end = next((n for n in range(at + 1, min(len(lines), at + 50)) if lines[n].strip() == 'Stack trace:'), at + 1)
         more = lines[at + 1:end]
-    return [f"{said['any'] or said['usual']}: {said['said']}"] + more
+    return [f"{found['any'] or found['usual']}: {found['said']}"] + more
 
 
 def python_chain(lines):

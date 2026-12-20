@@ -75,9 +75,9 @@ def git(spec, *args, data=None):
         raise FileProblem(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
                          'a revision') from None
     if done.returncode:
-        said = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
+        git_says = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
         raise FileProblem(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
-                         + (f'\ngit says: {said}' if said else ''))
+                         + (f'\ngit says: {git_says}' if git_says else ''))
     return done.stdout
 
 
@@ -109,8 +109,8 @@ def revision(spec, skipped=None):
         start = out.index(b'\n', at) + 1
         head = out[at:start].split()
         if head[1:2] != [b'blob']:  # "<id> missing": a partial clone that is offline does not hold it
-            said = b' '.join(head).decode('utf-8', 'replace')
-            raise FileProblem(f'whittle: git could not read {name} in {spec}: {said}')
+            git_says = b' '.join(head).decode('utf-8', 'replace')
+            raise FileProblem(f'whittle: git could not read {name} in {spec}: {git_says}')
         size = int(head[2])
         files[name] = out[start:start + size]
         at = start + size + 1

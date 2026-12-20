@@ -6,7 +6,8 @@
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
 
 **Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
-standard library only, nothing to install; its run time is under [Tests](#tests)). Every edge case whittle handles
+standard library only, nothing to install). It takes many minutes, not seconds: its tests start real processes
+(kills, Ctrl-C, timeouts, a busy machine); the measured time is under [Tests](#tests). Every edge case whittle handles
 names its test ([Edge cases](#edge-cases-and-the-test-behind-each)); what it does not handle is under [Limits](#limits).
 
 A real regression, pytest [#15412](https://github.com/pytest-dev/pytest/issues/15412): `pytest.approx` started
@@ -43,14 +44,14 @@ so reverting just these ends this failure
 ```
 <!-- end pytest -->
 
-`shrink` cuts a big crashing input to the few bytes that still crash it; `diff` names the changes that break a good
-config, environment or version of the code; `check` tells whether a failure is stable and every way it ends.
+`shrink` cuts a crashing input to the bytes that still crash it; `diff` names the changes that break a good config,
+environment or code version; `check` tells whether a failure is stable.
 
 ## Try it in five minutes
 
 ```
 git clone https://github.com/LippInc/whittle && cd whittle
-python3 -m unittest discover -s tests                            # the test suite
+python3 -m unittest discover -s tests                            # the test suite (many minutes)
 ```
 
 A price list with one bad price (`"1,50 EUR"`) crashes a script that totals it; whittle shrinks the list to the
@@ -136,7 +137,7 @@ so reverting just these ends this failure
 whittle is delta debugging (Zeller and Hildebrandt, "Simplifying and Isolating Failure-Inducing Input", 2002).
 `whittle.py` runs the package `whittlelib/`; every mode uses the steps below. `shrink.py` adds its units (indentation
 blocks, lines, brackets, comma items, clauses, tokens, bytes of long words) and tidies the commas a removal leaves.
-`diff.py` tries GOOD plus some of BAD's changes (files, hunks, blocks, lines; variables with `--env`) and also checks
+`diff.py` tries GOOD plus some of BAD's changes (files, hunks, blocks, lines; variables with `--env`) and checks
 BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs end.
 
 1. **Trust the failure first** (`checking.py`). The failing case runs `--runs` times (default 3); passing or flaky cases stop here.
@@ -178,7 +179,7 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
 
 `tests/test_readme.py` checks that every row names a real test. Tools in *italics* are
 checked only against hand-written samples of their output; the rest also against real output
-(`tests/fixtures/captured/`, or real runs of Python, pytest, node and java where installed).
+(`tests/fixtures/captured/`, or real runs of Python, pytest, node and java).
 
 Input | What whittle does | Test
 ---|---|---
@@ -302,10 +303,10 @@ $ python3 tests/real/hostile_survey.py
 - Your edit to a file that runs keep rewriting the same way may be put back.
 - Where nothing can go, a search costs about four runs per token; `--max-runs` caps it.
 - Where `--max-runs` stops depends on `-j`; a second search can double the runs.
-- On macOS, a daemon that a run starts can outlive the run.
+- On macOS, a daemon a run starts can outlive it.
 - An environment dump of `KEY=VALUE` lines cannot hold a value over several lines; use `env -0`.
 - `{}` is replaced inside words too, so a command cannot receive a literal `{}`.
-- The line check is one-way: an answer may print fewer lines than the original, if it keeps the first error.
+- An answer may print fewer lines than the original, if it keeps the first error.
 
 ## How we know the tests catch bugs
 

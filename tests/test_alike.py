@@ -149,6 +149,18 @@ class InputFolderTest(unittest.TestCase):
         for hostile in ['FAILED te\0sts/test_x.py::test_a', 'File "C:\\a\0b\\test_x.py", line 3', 'x/' * 5000 + 'test_x.py']:
             self.assertEqual(self.scope.normalize(hostile), hostile)  # a NUL in a path, a long one: no crash, kept
 
+    def test_other_runners_test_names_read_the_input_by_its_name(self):
+        here = os.path.join(os.getcwd(), 'tests', 'sum.test.ts')
+        scope = InputScope(self.work, paths=[here], names=['sum.test.ts'])
+        reports = {'vitest': lambda f: (f' FAIL  {f} > sum > adds\nAssertionError: expected 3 to be 4\n'
+                                        + '⎯' * 30 + '\n Test Files  1 failed (1)\n'),
+                   'node --test TAP': lambda f: f'TAP version 13\nnot ok 1 - {f}\n  ---\n  error: boom\n  ...\n1..1\n'}
+        for runner, make in reports.items():
+            target = signature(make('tests/sum.test.ts'), scope)
+            self.assertTrue(target.startswith('sum.test.ts'), (runner, target))
+            self.assertEqual(signature(make(os.path.join(self.work, '12', 'sum.test.ts')), scope), target, runner)
+            self.assertNotEqual(signature(make('pkg/sum.test.ts'), scope), target, runner)
+
     def test_an_empty_file_part_is_the_input_only_for_one_input_file(self):
         self.assertEqual(self.scope.normalize("FAILED ::test_a - KeyError: 'IT'"),
                          "FAILED test_x.py::test_a - KeyError: 'IT'")

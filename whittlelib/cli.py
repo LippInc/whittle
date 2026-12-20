@@ -1,13 +1,14 @@
 """The command line: whittle's own options (the user's command after -- is never parsed), the mode, signals, and
 the exit code."""
 import argparse
+import contextlib
 import os
 import re
 import signal
 import sys
 import threading
 
-from .places import recover
+from .places import on_console_close, recover
 from .runner import Runner
 from .shrink import shrink
 from .diff import diff
@@ -101,6 +102,7 @@ def main(argv=None, as_program=False):
     runner = Runner(cmd, args, as_program)
     modes = {'shrink': shrink, 'diff': diff, 'check': check}
     handled = on_signals(runner)
+    on_console_close(lambda: closed(runner))
     try:
         try:
             code = modes[args.mode](args, runner)
@@ -111,6 +113,12 @@ def main(argv=None, as_program=False):
                 'paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on' if long else ''))
         except KeyboardInterrupt:
             code = 130
+    except SystemExit as stop:  # its sentence before what the end says of the user's folders
+        if isinstance(stop.code, str):
+            sys.stdout.flush()
+            print(stop.code, file=sys.stderr)
+            stop.code = 1
+        raise
     finally:
         for number in handled:  # a second signal must not stop the cleanup halfway
             signal.signal(number, signal.SIG_IGN)
@@ -119,9 +127,24 @@ def main(argv=None, as_program=False):
         finally:
             for number, before in handled.items():
                 signal.signal(number, before)
+            sys.stdout.flush()  # the answer first, then what the end says of the user's folders
             for line in runner.workspace.said:  # what could not be put back in the user's folders
                 print(line, file=sys.stderr)
     return 128 + runner.signalled if runner.signalled else code
+
+
+def closed(runner):
+    """The console window closed (Windows; see places.on_console_close): no new run or candidate,
+    every run killed, then what whittle put in the user's folders is put back (an input written
+    over first), all before Windows ends whittle."""
+    runner.closing = True
+    runner.why = 'the console window closing'
+    runner.stop_all()
+    runner.workspace.put_back_now()
+    for line in runner.workspace.said + ['whittle: the console window closed: what whittle '
+                                         'wrote in your folders is put back']:
+        with contextlib.suppress(Exception):
+            print(line, file=sys.stderr, flush=True)
 
 
 def on_signals(runner):

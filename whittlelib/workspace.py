@@ -37,6 +37,7 @@ class Workspace:
         self.latest = {}
         self.put_back = []  # what remove() puts back first: an input written over, a build's output
         self.said = []  # what that has to tell the user (it could not put something back)
+        self.putting = threading.Lock()  # put_back runs once: at the end, or when the window closes
 
     def stage(self, files, seed=None):
         """Write a candidate's files ({relative path: bytes}, None: absent) into this worker thread's own folder, which
@@ -133,12 +134,18 @@ class Workspace:
         output), then delete every run folder; the runs must have ended. Each step runs even when
         one before it failed."""
         try:
-            for put_back in self.put_back:
+            self.put_back_now()
+        finally:
+            rmtree(self.root)
+
+    def put_back_now(self):
+        """Run the put_back steps, once (a second caller waits for the first to finish them, so
+        whittle never ends halfway through one: see cli.on_console_close)."""
+        with self.putting:
+            steps, self.put_back = self.put_back, []
+            for put_back in steps:
                 with contextlib.suppress(OSError):
                     self.said.extend(line for line in put_back() if line)
-        finally:
-            self.put_back = []
-            rmtree(self.root)
 
 
 def survey(folder):

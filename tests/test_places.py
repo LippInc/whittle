@@ -163,9 +163,10 @@ class PlacesTest(CliTest):
         self.assertEqual(exit_code, 1, said)
         self.assertIn('nesting budget exceeded', said)
 
-    def test_a_stale_build_output_cannot_decide_the_next_run(self):
-        # a failed compile leaves the last run's `prog` behind (`cc -o prog {}; ./prog`): with what
-        # a run writes left for the next, a candidate that does not compile ran the one before it
+    def test_a_build_output_a_run_leaves_is_seen_by_the_next_as_yours_is(self):
+        # a failed compile leaves the last run's `prog` behind (`cc -o prog {}; ./prog`). The lead's
+        # rule (loc-r8, R1): no reset between runs, as the user's own runs see it; what whittle
+        # says of the answer must then be what the user's next run of it in that folder shows
         self.write('make.py', 'import os, sys\nsrc = open(sys.argv[1]).read()\n'
                               'try:\n    compile(src, "x", "exec")\n'
                               '    open("prog.py", "w").write(src)\nexcept SyntaxError:\n'
@@ -174,14 +175,16 @@ class PlacesTest(CliTest):
         self.write('in.py', 'a = (1,\n     2)\nx7 = 7\nassert x7 != 7, "7"\n')
         before = snapshot(self.dir)
         code, out = self.run_here('shrink', 'in.py', '--', PY, 'make.py', '{}')
-        self.assertEqual(code, 0, out)
         self.assertIn('one at a time', out)
-        self.assertEqual(snapshot(self.dir, {'in.whittled.py'}), before)
-        answer = read(os.path.join(self.dir, 'in.whittled.py')).decode()
-        compile(answer, 'in.whittled.py', 'exec')  # one that does not compile stood in for one
+        self.assertIn('your command made: prog.py; left as its runs left them', out)
+        self.assertEqual(snapshot(self.dir, {'in.whittled.py', 'prog.py'}), before)
         exit_code, said = self.answer_runs(PY, 'make.py', 'in.whittled.py')
-        self.assertEqual(exit_code, 1, said)
-        self.assertIn('AssertionError: 7', said)
+        if code == 0:  # verified: the user's next run fails as the target too
+            self.assertIn('verified: fails as the target in 3/3 runs', out)
+            self.assertEqual(exit_code, 1, said)
+            self.assertIn('AssertionError: 7', said)
+        else:
+            self.assertIn('NOT verified', out)
 
     def test_a_self_contained_input_keeps_its_parallel_runs(self):
         # nothing beside it matters and the command writes nothing: the search runs on copies,

@@ -1420,16 +1420,20 @@ class DiffTest(CliTest):
 
     def test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next(self):
         # the same in shrink: a run that leaves a backup beside its input made the next run see
-        # it. The runs of the original and of the saved answer are in the user's own folder now
-        # (it holds bak.py too), so the script looks for what a run left by name, not by count
+        # it. The runs of the original and of the saved answer are in the user's own folder now,
+        # which is never reset between runs (loc-r8, R1: the user's own runs see what earlier
+        # ones left), so the script writes its leftovers only beside copies, in whittle's run
+        # folders, which are
         script = self.write('bak.py', 'import os, sys\nfolder = os.path.dirname(sys.argv[1])\n'
                                       'if [n for n in os.listdir(folder)\n'
                                       '        if n.endswith(".bak") or n == "made"]:\n'
                                       '    raise RuntimeError("a backup is left")\n'
-                                      'open(sys.argv[1] + ".bak", "w").close()\nos.makedirs(os.path.join(folder, "made"))\n'
+                                      'if os.path.abspath(folder) != os.path.abspath(sys.argv[2]):\n'
+                                      '    open(sys.argv[1] + ".bak", "w").close()\n'
+                                      '    os.makedirs(os.path.join(folder, "made"))\n'
                                       'if "BAD" in open(sys.argv[1]).read():\n    raise ValueError("bad")\n')
         path = self.write('in.txt', 'a\nb\nBAD\nc\n')
-        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}', self.dir)
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BAD')
         # what a run makes in the user's folder goes before the next run and when whittle ends

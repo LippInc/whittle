@@ -147,24 +147,15 @@ def shrink(args, runner):
 
     def here(arg, alias=None):
         """A run of the user's command from the start folder, `{}` being `arg` (its name read as
-        `alias` says); then, if the runs write there, what this one wrote is undone."""
-        ran = runner.run(arg, alias=alias)
-        if watch.writes:
-            watch.undo()
-        return ran
+        `alias` says). What it leaves there, the next run sees (see Watch)."""
+        return runner.run(arg, alias=alias)
 
     def in_copy(data):
         folder = runner.workspace.stage({name: data})
-        ran = runner.run(os.path.join(folder, name))
-        if watch.writes:
-            watch.undo()
-        return ran
+        return runner.run(os.path.join(folder, name))
 
     def beside_it(data):
-        ran = siblings.run(runner, data)
-        if watch.writes:
-            watch.undo()
-        return ran
+        return siblings.run(runner, data)
 
     def attempt(data):
         """A run of a candidate: copied alone into a run folder; when the original fails otherwise
@@ -311,8 +302,8 @@ def shrink(args, runner):
     if wrote:
         runner.fewer_jobs(1)
         print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
-              f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and removes what '
-              'each run wrote before the next')
+              f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
+              'what the runs before it left, as yours do')
 
     def original_here(_):
         with contextlib.suppress(IndexError):
@@ -392,8 +383,8 @@ def watched(runner, path, original, place, saved, siblings):
     """The start folder and the input's folder, watched for what runs write there (see Watch),
     whittle's own files left out: the answer (and its folder, when it keeps the original's name),
     the backup, the siblings, and the input while whittle writes candidates in its place. The input
-    is watched otherwise: a command that rewrites its input (a formatter) gets the original back.
-    Its put-backs run when whittle ends, however it ends."""
+    is watched otherwise, as any file there before: a command that rewrites it (a formatter) gets
+    the original back at the end. Its put-backs run when whittle ends, however it ends."""
     def own(candidate):
         answer = os.path.abspath(saved.stem)
         mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
@@ -403,13 +394,10 @@ def watched(runner, path, original, place, saved, siblings):
         return os.path.normcase(candidate) in {os.path.normcase(p) for p in mine} \
             or siblings.own(candidate)
 
-    def derived(candidate):  # named after the answer or a sibling: made by a run from it
-        name = os.path.normcase(os.path.basename(candidate))
-        return any(name.startswith(os.path.normcase(os.path.basename(p)))
-                   for p in [str(saved.path)] + list(siblings.made.values()))
-    watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own, [path], derived)
+    watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(path))], own)
     with contextlib.suppress(OSError):
         watch.kept[place.path] = (original, os.stat(path).st_mtime_ns)
+    runner.watches.append(watch)
     runner.workspace.put_back += [lambda: [place.put_back()], siblings.remove, watch.finish]
     return watch
 
@@ -466,7 +454,7 @@ def removals_the_tidy_changed(kept):
 class AnswerFile:
     """Where shrink saves its answer: FILE.whittled.EXT (FILE.min.EXT is often a real minified file that must not be
     overwritten), or STEM.whittled/FILE when only the original's name lets the tool take it (javac, rustc). Either
-    is checked where it is saved, as the user will run it; what a run makes beside it is undone (see
+    is checked where it is saved, as the user will run it; what a run makes beside it stays (see
     Watch)."""
 
     def __init__(self, path):
@@ -503,14 +491,14 @@ class AnswerFile:
     def run(self, runner, here, data):
         """The saved answer's outcomes in --runs runs, run as the user will run it: where it is
         saved, beside the original (in its own folder once it keeps the original's name), from the
-        start folder (`here`). A run that rewrote it (a formatter) leaves the next one `data`."""
-        def once(_):
-            ran = here(str(self.path), self.alias)
-            with contextlib.suppress(OSError):
-                if self.path.read_bytes() != data:
-                    write_file(self.path, data)
-            return ran
-        return [outcome for outcome, _ in runner.repeat(once, self.path)]
+        start folder (`here`). Each run sees what the runs before it left, as the user's repeated
+        runs do, a rewrite of the answer too (a formatter); after the last the file holds `data`."""
+        ended = [outcome for outcome, _ in
+                 runner.repeat(lambda _: here(str(self.path), self.alias), self.path)]
+        with contextlib.suppress(OSError):
+            if self.path.read_bytes() != data:
+                write_file(self.path, data)
+        return ended
 
     def move_to_sibling_name(self, data, as_long=False):
         """Save the answer as STEM_whittled.EXT beside the original instead (`x_whittled_test.py`

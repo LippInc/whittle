@@ -268,10 +268,7 @@ def file_changes(args, runner):
         if here and here.where != 'copy':  # two single files, where they are (GOOD = BAD: no slot)
             return here.run(files.get(single, good[single]), len(chosen) == len(edits))
         folder = runner.workspace.stage(files, good)
-        ran = runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
-        if here and here.watch.writes:
-            here.watch.undo()
-        return ran
+        return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
 
     changed = {path for old, new, _ in slots for path in (old, new) if path}
     source = [decoded(tree[path]) for tree in (good, bad) for path in sorted(changed) if tree.get(path) is not None]
@@ -294,7 +291,8 @@ class InPlace:
     are GOOD's own, from the start folder. Then BAD copied alone runs once: when it fails as there,
     the search runs on copies side by side (`where` is 'copy'), else each candidate is written in
     BAD's place, one at a time ('place'), BAD kept in BAD.whittle-backup and put back at the end.
-    Runs that write into the folders they run in go one at a time, each undone (Watch)."""
+    Runs that write into the folders they run in go one at a time; each sees what the runs before
+    it left (Watch)."""
 
     def __init__(self, args, runner, good, bad):
         self.runner, self.good_path, self.bad_path = runner, args.inputs[0], args.inputs[1]
@@ -310,18 +308,17 @@ class InPlace:
             return path == os.path.normcase(self.place.backup) \
                 or (self.place.taken and path == os.path.normcase(self.place.path))
         self.watch = Watch([os.getcwd(), os.path.dirname(os.path.abspath(self.good_path)),
-                            os.path.dirname(self.place.path)], own, [self.bad_path, self.good_path])
+                            os.path.dirname(self.place.path)], own)
         for path, data in ((self.bad_path, bad), (self.good_path, good)):  # one rewrites its input
             with contextlib.suppress(OSError):
                 self.watch.kept[os.path.abspath(path)] = (data, os.stat(path).st_mtime_ns)
         self.firsts = []
+        runner.watches.append(self.watch)
         runner.workspace.put_back += [lambda: [self.place.put_back()], self.watch.finish]
 
     def here(self, arg):
-        ran = self.runner.run(arg)
-        if self.watch.writes:
-            self.watch.undo()
-        return ran
+        """A run from the start folder; what it leaves there, the next run sees (see Watch)."""
+        return self.runner.run(arg)
 
     def first(self):
         self.firsts.append(self.runner.run(self.bad_path))
@@ -329,8 +326,8 @@ class InPlace:
         if wrote:
             self.runner.fewer_jobs(1)
             print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
-                  f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time and '
-                  'removes what each run wrote before the next')
+                  f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run '
+                  'sees what the runs before it left, as yours do')
 
     def run(self, data, is_bad):
         if self.where == 'place':

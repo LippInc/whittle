@@ -83,17 +83,18 @@ def rows_without_a_test(text):
 
 
 def caps_that_differ(text):
-    """Caps whose number in the README is not the number in the code, or that one side no longer names."""
+    """Caps whose number in the README (or docs/edge-cases.md, the full table) is not the number in the code, or that
+    one side no longer names; a cap named twice must say the same number each time."""
     wrong = []
     for what, said, name, pattern in CAPS:
         with open(os.path.join(ROOT, 'whittlelib', name), encoding='utf-8') as f:
             in_code = set(re.findall(pattern, f.read()))
         in_readme = re.findall(said, text)
-        if len(in_code) != 1 or len(in_readme) != 1 or in_readme[0] not in in_code:
+        if len(in_code) != 1 or not in_readme or set(in_readme) - in_code:
             wrong.append(f'{what}: README {in_readme or "names none"}, {name} {sorted(in_code) or "sets none"}')
     for what, said, value in NAMED:
         in_readme = re.findall(said, text)
-        if in_readme != [str(value)]:
+        if set(in_readme) != {str(value)}:
             wrong.append(f'{what}: README {in_readme or "names none"}, code {value}')
     return wrong
 
@@ -114,7 +115,9 @@ class ReadmeTest(unittest.TestCase):
         self.assertEqual(rows_without_a_test(self.text), [], 'edge-case rows that name no test')
 
     def test_every_cap_the_readme_names_is_the_one_in_the_code(self):
-        self.assertEqual(caps_that_differ(self.text), [])
+        with open(os.path.join(ROOT, 'docs', 'edge-cases.md'), encoding='utf-8') as f:
+            docs = f.read()
+        self.assertEqual(caps_that_differ(self.text + '\n' + docs), [])
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 # whittle
 
-[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux, macOS and Windows.
+[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux and Windows.
 
 **Find the smallest thing that still breaks it.** Give whittle something that fails and the command that shows the
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
@@ -202,8 +202,9 @@ Code | Meaning
 The rows a reader needs first; [docs/edge-cases.md](docs/edge-cases.md) has them all, with every test.
 `tests/test_readme.py` checks that every row here names a real test. Tools in *italics* are checked only against
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
-or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Held-out tries, by
-other models on cases whittle's builders never saw, ended {{HELDOUT}} (right / refused / wrong but called verified).
+or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
+tries on cases whittle's builders never saw ended {{HELDOUT}} (right / refused / wrong but called verified), but we
+fixed what they found; a set written after the fixes ended {{FRESH}}.
 
 Input | What whittle does | Test
 ---|---|---
@@ -213,8 +214,6 @@ a failure needing none of the input | the empty input, said | `test_empty_set_is
 a missing input or program; a device (`/dev/null`) or empty name; a folder for `shrink` or `diff --env`; a revision git cannot read, or no git | one sentence (with git's reason), exit 4 | `test_missing_input`, `test_command_not_found`, `test_a_device_or_an_empty_name_is_one_sentence`, `test_shrinking_a_folder_says_to_use_diff`, `test_an_env_dump_that_is_a_folder_is_one_sentence`, `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why`
 **Malformed** | |
 raw bytes, invalid UTF-8, CRLF, no final newline | kept byte for byte in the saved file; on screen, control bytes print as codes (`\x1b`) and line-end changes are shown quoted | `test_raw_bytes_survive_byte_exact`, `test_crlf_and_no_final_newline_are_kept_byte_exact`, `test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are`, `test_the_answer_on_screen_keeps_its_line_ends`, `test_a_change_in_line_ends_only_is_shown_quoted`
-JSON left with a dangling comma | commas go with their items or are tidied (not in strings); the bare removal is tried too | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept`, `test_a_removal_that_fails_only_with_its_comma`, `test_json_trailing_commas_shrink_even_when_strings_hold_commas`
-environment dumps in UTF-16, with a BOM, multi-line values (`env -0`), a NUL, or empty | read as they are; NUL or empty: one sentence | `test_env_dumps_in_utf16_or_with_a_bom`, `test_diff_environments_read_from_env_0`, `test_a_nul_byte_in_an_env_dump_is_one_sentence`, `test_an_env_dump_with_no_variables_is_one_sentence`
 a git revision starting with `-`, or holding `..`, `\`, a drive, or (on Windows) `NUL`, `a:b`, `.GIT`, `GIT~1` | refused before any write | `test_revision_starting_with_a_dash_is_refused`, `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows`, `test_a_device_path_on_another_drive_is_refused_on_windows`, `test_names_windows_cannot_write_are_refused`, `test_git_dir_names_are_refused_on_windows`, `test_a_revision_holding_dot_git_or_short_name_is_refused_on_windows`
 a bad, empty, huge or runaway (`(a+)+b`) `--match` pattern | one sentence, exit 2 (runaway: after `10` s; Ctrl-C or a kill stops it) | `test_bad_match_patterns_are_one_sentence`, `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind`
 a Hidden, System, unwritable or name-sensitive (`javac`) answer file | Hidden or System: overwritten; name-sensitive: `STEM.whittled/FILE`; unwritable: printed with the reason, exit 4 | `test_a_hidden_or_system_answer_file_is_overwritten_on_windows`, `test_an_unwritable_answer_file_still_prints_the_answer`, `test_write_file_overwrites_hidden_and_truncates`, `test_shrink_prints_answer_when_saving_fails`, `test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it`
@@ -228,11 +227,8 @@ an input nothing can be removed from | kept whole (100 %), in flat memory | `tes
 a flaky failure | refused; `check` lists each outcome; an answer that does not fail again: NOT verified | `test_flaky_input_is_refused`, `test_check_lists_every_outcome`, `test_an_answer_that_does_not_fail_again_is_not_verified`
 GOOD equal to BAD, or failing the same way; a file against a folder; a name that is both a path and a revision | refused | `test_good_equal_to_bad`, `test_good_fails_too`, `test_a_file_against_a_tree_is_refused`
 two bugs in one input | the one given (`--any-failure` drifts to the easier) | `test_mailbox_keeps_the_stdlib_bug_and_any_failure_drifts`, `test_any_failure_drifts_to_an_easier_bug`
-one exception for two keys (`'col1'`, `'žanr'`) | two failures (a missing key at any length) | `test_a_different_key_is_a_different_failure`, `test_keys_with_spaces_are_different_failures`, `test_mask_keeps_keys_in_any_script`, `test_missing_key_of_any_length_stays_intact_when_shrinking`
 paths, numbers, ids, times that change between runs; colour codes | one failure | `test_same_failure_with_different_paths_numbers_and_times`, `test_colour_codes_are_not_part_of_it`, `test_ids_without_0x_do_not_split_a_failure`, `test_relative_paths_that_change_between_runs_still_shrink`
 compilers and linters (clang, gcc, mypy, rustc, cargo, javac, tsc, csc, MSBuild, *ESLint*, *ghc*, *Elm*, *webpack*, esbuild, *bun*, jq, flake8, pylint); linkers (*GNU ld*, *Apple ld*, *MSVC link*); *make* and *collect2* driver lines | the first error and its details; never a count or a driver's line (alone: a weak target, said) | `test_compiler_diagnostic_takes_the_first_error_without_location`, `test_a_count_of_errors_is_not_the_error`, `test_a_linter_with_two_errors_keeps_the_first`, `test_first_error_holds_for_every_error_report_shape`, `test_compiler_detail_lines_and_missing_symbol_decide`, `test_bun_build_first_error_bun_test_no_echoed_source_and_jq_line_number`, `test_node_launcher_exception_does_not_hide_esbuild_diagnostic`, `test_a_linkers_first_error_is_the_target_not_the_drivers_last_line`, `test_a_drivers_line_alone_is_a_weak_target`
-the answer's name in other spellings (module, class), or a run folder in paths and test ids | read as the input's; real names stay apart; work-folder failures refused | `test_the_inputs_saved_name_in_any_spelling_is_no_new_line_and_a_new_one_still_is`, `test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart`, `test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched`
-interleaved `INFO` logs (JUL, Go, Rust, JSON); a random token, a set in random order, asyncio's `Task-N` | info logs dropped; the rest match across runs | `test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay`, `test_random_token_with_echo_and_reordered_set_both_shrink_and_verify`, `test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask`
 test runners (unittest, pytest, node, *cargo*, jest, *vitest*, *mocha*, go, rspec, *dotnet*, JUnit, Maven, *Gradle*, PHPUnit) | every failing test and its failure; an answer needs only the first | `test_test_runners_name_every_failing_test_and_its_failure`, `test_test_runner_shrink_keeps_the_first_failing_test_and_its_error`, `test_one_failing_test_is_the_target_and_the_others_may_go`
 exceptions of any name in Python, JavaScript, Java, *C#*, *PHP*, *Elixir*; *aggregates* (`ExceptionGroup`, `AggregateError`); *a thread's error*; Rust panics; valgrind; *deep recursion* | the exception and its message (not a log line or later output), each inner error, the panic's place, memcheck's error, the recursing frame | `test_an_exception_of_any_name_keeps_its_message`, `test_what_python_prints_after_its_message_is_not_part_of_it`, `test_java_and_node_exceptions_keep_their_messages`, `test_other_languages_and_tools_keep_their_message`, `test_an_elixir_custom_exception_keeps_its_message`, `test_every_inner_error_of_an_aggregate_counts`, `test_a_threads_error_printed_before_the_programs_own_counts`, `test_a_rust_panic_keeps_its_program_place_in_every_form`, `test_valgrinds_error_is_read_under_its_prefix`, `test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut`
 another message (any line, past a blank line, not UTF-8, an exit status), innermost function, frame line, failed test or cause | another failure; a weak fallback says what it compared | `test_different_message_is_a_different_failure`, `test_different_innermost_function_is_a_different_failure`, `test_failed_tests_are_part_of_it`, `test_a_chained_exception_names_its_cause`, `test_every_line_of_a_message_counts`, `test_a_python_message_runs_on_past_a_blank_line_in_any_wording`, `test_output_that_is_not_utf8_keeps_its_bytes_apart`, `test_an_exit_status_in_a_message_is_kept`
@@ -240,8 +236,6 @@ an answer failing as the target by fingerprint but not by whole error | searched
 an answer printing a new line or `file:line`, or not the first error | searched again; still: NOT verified, naming the line | `test_a_new_line_above_the_same_last_line_is_searched_again`, `test_an_answer_that_still_prints_a_new_line_is_not_verified_and_says_which`, `test_a_place_outside_the_input_must_be_one_the_original_named`, `test_an_answer_that_loses_the_first_error_fails`, `test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is`
 a shrunk answer whose error says other numbers (`got 0` for `got 1005`) | said with both errors, searched again; still: NOT verified (not in `diff`, where one of two causes may rightly differ) | `test_a_go_panic_with_other_indexes_is_searched_again_keeping_them`, `test_a_sum_that_comes_out_otherwise_is_not_a_bare_verified`, `test_a_number_that_says_where_in_the_input_may_change`
 BAD without the answer failing another way | says how; prefers an answer whose revert passes (up to `64` changes) | `test_diff_reports_other_revert_failure_and_prefers_clean_revert`
-lines replaced by more or fewer lines | similar lines paired, so one changed line is one change (up to `2500` old × new lines) | `test_unequal_diff_replace_hunk_pairs_matching_lines`, `test_diff_reports_other_revert_failure_and_prefers_clean_revert`
-two changes that fail only together, far apart | both kept | `test_two_coupled_culprits_far_apart`
 **Hostile commands** | |
 a command that hangs | the timeout kills its process tree; with no `--timeout`, a line after `10` s says whittle waits | `test_timeout_is_a_failure_and_kills_the_whole_tree`, `test_kill_tree_falls_back_when_tree_kill_fails`, `test_a_run_with_no_timeout_says_it_is_waiting`
 a machine busy mid-search, no `--timeout` | if the original is now 1.5x slower too, the timeout grows (to 10x at most, said); else a hang costs one timeout | `test_shrink_on_a_slower_machine_finds_the_small_answer`, `test_diff_on_a_slower_machine_finds_the_one_change`, `test_a_candidate_that_hangs_stays_cheap`
@@ -252,13 +246,10 @@ a command with no `{}` | the candidate on stdin; if an empty input fails the sam
 an input needing its neighbours (`conftest.py`), or a command writing into its folder | runs beside the input, or one at a time; in its place only with `--in-place`, else stopped before the search | `test_a_script_importing_a_file_beside_it_keeps_its_failure`, `test_a_test_file_using_a_conftest_fixture_keeps_its_failure`, `test_a_build_into_the_start_folder_runs_one_at_a_time`, `test_without_in_place_whittle_stops_before_writing_in_the_input_s_place`, `test_with_in_place_candidates_go_in_the_input_s_place_and_it_comes_back`, `test_a_hard_kill_leaves_the_original_restorable_and_the_next_start_puts_it_back`, `test_closing_the_console_window_puts_the_original_back`
 files the runs make or rewrite; your edit to one | left as the runs left them, and named; your edit kept | `test_a_counter_a_run_leaves_is_seen_by_the_next_so_the_demo_ends_in_more_than_one_way`, `test_a_file_the_runs_rewrote_or_made_is_left_as_they_left_it_and_named`, `test_your_edit_to_a_file_the_runs_rewrote_is_kept`, `test_another_whittles_candidates_are_never_written_back`
 a command that deletes or rewrites its own input (a formatter) | the bug found; the input back byte for byte, or, if it may hold your edit, left with the original beside it | `test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back`, `test_a_formatter_finds_its_bug_and_the_input_comes_back_unformatted`, `test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept`, `test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start`
-a tool's own cache (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`) | runs stay side by side; pytest's counts when the command reads it (`--lf`, `--ff`, `--nf`, `--sw`) | `test_a_tools_own_cache_folders_leave_the_runs_side_by_side`, `test_pytests_cache_still_counts_when_the_command_reads_it`
-a test file its runner finds by name (`calc.test.js`) | the answer keeps the ending (`calc_whittled.test.js`) | `test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for`, `test_a_test_file_s_answer_gets_a_name_its_tool_runs`, `test_an_answer_name_that_cuts_the_summary_elsewhere_gets_one_as_long_as_the_input`
 **The search itself** (generated cases) | |
 any failure on up to 10 units; a token that can go only once a long word shrinks | no one unit can go, as brute force finds; in `shrink`, no one token, and no one byte of a long run | `test_answer_is_one_minimal_by_brute_force`, `test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too`
 one run at a time | before the pair step, exactly the runs of textbook ddmin | `test_runs_exactly_what_a_sequential_ddmin_runs`
 the whole search, up to 12 units | no unit, and at 10 or fewer no pair, can go: brute force agrees | `test_whole_search_ends_where_no_unit_or_pair_can_go`
-`-j 1` and `-j 8` | the same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs`
 any subset of a diff's changes; blocks at every indentation level | the files a reference patcher builds; no byte lost | `test_any_subset_of_edits_matches_a_reference_patch`, `test_blocks_lose_no_byte_at_any_level`
 `--max-runs`, or Ctrl-C mid-round | the best so far, in `FILE.unverified.EXT` unless its check passed (Ctrl-C: exit 130, unchecked; after a minute a line says Ctrl-C keeps it); never past `--max-runs`, checks included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case`
 
@@ -299,6 +290,8 @@ $ python3 tests/real/hostile_survey.py
 
 - A rare flake can pass all the first runs; raise `--runs` to catch it.
 - Errors differing only in masked text (paths, numbers, ids, long quoted values) or copied input read as one failure; `--match` can pin one.
+- A short value an error copies from the input may keep its neighbours (`z` of `x y z` keeps `x z`) or match the
+  same character elsewhere (`.` of `1.5`).
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
 - Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose; one slash between words (`int/float`) is not.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
@@ -314,6 +307,7 @@ $ python3 tests/real/hostile_survey.py
 - On Windows, a rewrite that keeps a file's size and modification time goes unnoticed.
 - Only the top level of the start and input folders is watched for files runs leave or rewrite.
 - A command that changes its own input runs one at a time.
+- A hard kill (`kill -9`, Task Manager) leaves the best so far as `FILE.unverified.EXT`, unchecked.
 - Where nothing can go, a search costs about four runs per token, and the pair step up to `45` more; `--max-runs`
   caps it.
 - Where `--max-runs` stops depends on `-j`; a second search can double the runs.
@@ -325,8 +319,8 @@ $ python3 tests/real/hostile_survey.py
 
 ## How we know the tests catch bugs
 
-`python3 tests/real/mutate.py` plants known bugs in a copy of the code, one at a time; the tests must catch
-each:
+`python3 tests/real/mutate.py` plants known bugs in a copy of the code, one at a time, each written with the fix
+it guards; the tests must catch each:
 
 <!-- run mutate -->
 <!-- end mutate -->

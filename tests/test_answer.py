@@ -62,6 +62,28 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read('in.whittled.txt'), b'BOOM', out)
 
+    def test_a_byte_of_a_long_run_the_comma_pass_freed_goes_too(self):
+        # the comma pass drops `U` as it is, leaving the comma before `]` the answer now needs; that frees the long
+        # run of q's, so the byte round must run again on the answer as it is (`b''.join`, not `glue`, which would
+        # strip the comma) and shrink `[n` + 70 q + `,]` to `[n,]`
+        script = self.write('batch.py', 'import sys\n'
+                            's = open(sys.argv[1], encoding="utf-8").read().strip()\n'
+                            'LONG = "n" + "q" * 70\n'
+                            'ok_shape = s.startswith("[") and s.endswith("]")\n'
+                            'path1 = (LONG + ",U") in s.replace(" ", "")\n'
+                            'path2 = ",]" in s.replace(" ", "") and "n" in s\n'
+                            'if ok_shape and (path1 or path2):\n'
+                            '    raise SystemExit("ValueError: bad batch")\n')
+        path = self.write('in.txt', '[n' + 'q' * 70 + ', U, x, y]\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        answer = self.read('in.whittled.txt')
+        self.assertEqual(answer, b'[n,]', out)
+        for i in range(len(answer)):  # no one-byte deletion of the answer still fails
+            gone = self.write('gone.txt', answer[:i] + answer[i + 1:])
+            done = subprocess.run([PY, script, gone], capture_output=True)
+            self.assertEqual(done.returncode, 0, f'deleting byte {i} ({answer[i:i + 1]!r}) still fails')
+
     def test_candidates_that_failed_another_way_are_counted_on_their_own_line(self):
         # the original fails on its X; with the X gone, a Y fails another way: those candidates are not taken
         seen = os.path.join(self.logs, 'seen.log')

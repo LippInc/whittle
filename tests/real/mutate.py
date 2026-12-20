@@ -401,6 +401,7 @@ MUTANTS = [
     ("a list item's subscript read as a number", "                           r'|(?<=[\\w\\]])\\[\\d+\\]', re.I)", "                           r'', re.I)", 'test_a_message_of_several_lines_keeps_its_reason'),
     ("a number the original's runs differ in compared", 'if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)', 'if any(number != runs[0][at]', 'test_a_number_that_changes_from_run_to_run_may_change'),
     # the answer and what is said of it (tests/test_answer.py)
+    ('no byte round after the comma pass', 'plain.append(plain_letters)', 'pass', 'test_a_byte_of_a_long_run_the_comma_pass_freed_goes_too'),
     ('no second pass after the letters', "if runner.stopped or not given_to_letters or len(glue(kept)) >= given_to_letters[0]:", "if True:", 'test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too'),
     ('candidates that failed otherwise not counted', "        if not alike and outcome not in ('pass', 'no match'):", "        if False:", 'test_candidates_that_failed_another_way_are_counted_on_their_own_line'),
     ('control bytes printed raw', "    return CONTROL.sub(lambda found:", "    return text.replace('\\r\\n', '\\n') if text else CONTROL.sub(lambda found:", 'test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are'),

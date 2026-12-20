@@ -257,8 +257,9 @@ def shrink(args, runner):
             def letters_round(k):
                 given_to_letters[:] = [len(glue(k))]
                 return letters(glue(k))
-            if not is_source or max((len(u) for u in RUNS.findall(cur)
-                                     if u.isalnum() or u.isspace()), default=0) > 64:
+            use_letters = not is_source or max((len(u) for u in RUNS.findall(cur)
+                                                if u.isalnum() or u.isspace()), default=0) > 64
+            if use_letters:
                 fine.append(letters_round)
             multi_src = is_source and (cur.count(b'\n') >= 3 or len(cur) > 120)
             while True:  # bytes the letters round removed may free a token: go round again until neither removes any
@@ -272,6 +273,20 @@ def shrink(args, runner):
             kept = shrink_by([removals_the_tidy_changed], units, b''.join)
             if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
                 kept = shrink_by([each], kept, b''.join)
+                # A unit that went as it is may free a token, or the bytes of a long run: run tokens and, where the
+                # main loop did, the byte round again on the answer as it is. `b''.join`, never `glue`, which would
+                # strip the dangling comma the answer now needs; loop as the main fine loop does.
+                plain = [lambda k: tokens(b''.join(k))]
+                plain_sizes = []  # the size of what the byte round was given, if it ran
+                def plain_letters(k):
+                    plain_sizes[:] = [len(b''.join(k))]
+                    return letters(b''.join(k))
+                if use_letters:
+                    plain.append(plain_letters)
+                while True:
+                    kept = shrink_by(plain, kept, b''.join)
+                    if runner.stopped or not plain_sizes or len(b''.join(kept)) >= plain_sizes[0]:
+                        break
             data = b''.join(kept)
         return data
 

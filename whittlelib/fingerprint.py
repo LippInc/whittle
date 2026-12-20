@@ -56,6 +56,11 @@ ASSERTED = re.compile(r'\s*(?:Expected|Received|Actual)(?: value)?:\s')
 # javac's, Python's `x.py:3: DeprecationWarning:`): a shrunk input warns of other things, as no
 # failure
 WARNING = re.compile(r'(?:\S+:\d+(?::\d+)?:\s*)?(?:warning\b|\w*Warning:)', re.I)
+# gcc's lines that say where its next diagnostic is (`x.c: In function 'f':`, `At top level:`, `In file
+# included from x.h:2,` and its `from x.c:1:`): above a warning they belong to it (tester D t22: an
+# answer's `In function` header over a warning was a new line, and the search ran out of time)
+GCC_CONTEXT = re.compile(r'(?:\S[^:\n]*: )?(?:In (?:static |member )?(?:function|constructor|destructor|lambda function)\b'
+                         r'|In instantiation of\b|At (?:top|global) level:|In file included from\b)|\s+from \S+[:,]\s*$')
 # a word's plural -s: `1 error` and `3 errors` are one line
 PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
 # a line that may begin an error (valgrind's `Invalid read of size 4`, ghc's `Variable not in
@@ -64,6 +69,14 @@ PLURAL = re.compile(r'\b(\w*[^\Ws])s\b')
 ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out of bounds|overflow'
                          r'|segmentation|undefined|not in scope|denied|no such', re.I)
 INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')
+
+
+def heads_a_warning(lines, at):
+    """Is lines[at], one of gcc's GCC_CONTEXT lines, followed (past more of them) by a warning?"""
+    for line in lines[at + 1:]:
+        if not GCC_CONTEXT.match(line):
+            return bool(WARNING.match(line))
+    return False
 
 
 class Lines:
@@ -113,6 +126,8 @@ class Lines:
             if not plain or BARE.fullmatch(plain):  # blank, or a prefix alone (valgrind's `==58==`)
                 out.append(('', ''))
                 warned = False
+                continue
+            if GCC_CONTEXT.match(line) and heads_a_warning(raw_lines, idx):
                 continue
             warned = (bool(WARNING.match(line))
                       or warned and (not line[:1].strip()

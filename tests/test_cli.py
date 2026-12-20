@@ -214,7 +214,9 @@ class ShrinkTest(CliTest):
         self.assertRegex(out, r'target: exit 1: ValueError: .+ in parse_price')
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         result = read(os.path.join(self.dir, 'prices.whittled.json'))
-        self.assertEqual(result, b'{"items":[{"price":""}]}')  # a dangling comma never blocks the last item's removal
+        # a dangling comma never blocks the last item's removal; the price keeps its comma: an emptied price
+        # (`float('')`) is another failure than the bad one (`float('1,50')`)
+        self.assertEqual(result, b'{"items":[{"price":","}]}')
         json.loads(result)  # the default fingerprint keeps the JSON valid: only then does parse_price crash
         self.assertEqual(read(minified), b'a real minified file, which whittle must never overwrite')
         crash = subprocess.run([PY, fixture('price.py'), os.path.join(self.dir, 'prices.whittled.json')],
@@ -2468,7 +2470,7 @@ class Round6CliTest(CliTest):
         code, out = whittle('shrink', path, '-j', '4', '--runs', '2', '--', PY, prog, '{}')
         self.assertEqual(code, 0, out)
         ans = read(os.path.join(self.dir, 'p.whittled.json'))
-        self.assertEqual(ans, b'{"items":[{"price":""}]}', out)
+        self.assertEqual(ans, b'{"items":[{"price":","}]}', out)  # the bad price's comma, not an emptied price
 
     def test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields(self):
         # class 5c (asyncio Task-N: 12 tasks shrink to 1) & class 6 (single-line JSON drops fields)

@@ -2796,6 +2796,74 @@ class Round6ReviewTest(unittest.TestCase):
             self.assertIsNotNone(volatile_pattern([token.format(one), token.format(other)]), (one, other))
 
 
+class LinkerTest(unittest.TestCase):
+    """A linker's errors say no `error:` of their own (tester D t22: every link failure was read as gcc's last line
+    `collect2: error: ld returned 1 exit status`, so an answer missing another symbol was verified)."""
+
+    GNU = ("/usr/bin/ld: /tmp/ccgTJkp7.o: in function `summarize_region':\n"
+           "link.c:(.text+0xe5): undefined reference to `load_monthly_sales_totals'\n"
+           "/usr/bin/ld: /tmp/ccgTJkp7.o: in function `converted_region':\n"
+           "link.c:(.text+0x147): undefined reference to `apply_exchange_rates'\n"
+           "collect2: error: ld returned 1 exit status\n")
+    SECOND = ("/usr/bin/ld: /tmp/cc8kAX5q.o: in function `converted_region':\n"
+              "link.c:(.text+0x47): undefined reference to `apply_exchange_rates'\n"
+              "collect2: error: ld returned 1 exit status\n")
+    NO_MAIN = ("/usr/bin/ld: /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o: in function `_start':\n"
+               "(.text+0x1b): undefined reference to `main'\ncollect2: error: ld returned 1 exit status\n")
+
+    def test_a_linkers_first_error_is_the_target_not_the_drivers_last_line(self):
+        first, second, no_main = signature(self.GNU), signature(self.SECOND), signature(self.NO_MAIN)
+        self.assertIn('load_monthly_sales_totals', first)
+        self.assertNotIn('ld returned', first)
+        self.assertEqual(len({first, second, no_main}), 3, (first, second, no_main))
+        source = Source('double load_monthly_sales_totals(int); double apply_exchange_rates(double);\n')
+        self.assertFalse(whole_alike(strict(self.GNU, source), strict(self.SECOND, source)))
+        # another run: another temporary object file, other addresses; the same failure
+        again = self.GNU.replace('ccgTJkp7', 'ccQ81xZa').replace('0xe5', '0x1e5')
+        self.assertEqual(signature(again), first)
+        self.assertTrue(whole_alike(strict(again, source), strict(self.GNU, source)))
+        both = ("/usr/bin/ld: /tmp/b.o:(.bss+0x0): multiple definition of `counter'; /tmp/a.o:(.bss+0x0): first "
+                "defined here\ncollect2: error: ld returned 1 exit status\n")
+        self.assertIn('multiple definition of', signature(both))
+        self.assertIn('cannot find -lsqlite', signature('/usr/bin/ld: cannot find -lsqlite3: No such file or directory\n'
+                                             'collect2: error: ld returned 1 exit status\n'))
+        apple = ('Undefined symbols for architecture arm64:\n  "_load_monthly_sales_totals", referenced from:\n'
+                 '      _summarize_region in link-1b2c.o\nld: symbol(s) not found for architecture arm64\n'
+                 'clang: error: linker command failed with exit code 1 (use -v to see invocation)\n')
+        self.assertIn('_load_monthly_sales_totals', signature(apple))
+        self.assertNotEqual(signature(apple), signature(apple.replace('_load_monthly', '_apply_monthly')))
+        msvc = ('link.obj : error LNK2019: unresolved external symbol load_monthly_sales_totals referenced in function '
+                'summarize_region\nlink.exe : fatal error LNK1120: 1 unresolved externals\n')
+        self.assertIn('unresolved external symbol load_monthly_sales_totals', signature(msvc))
+        lld = ('ld.lld: error: undefined symbol: load_monthly_sales_totals\n>>> referenced by link.c\n'
+               'clang: error: linker command failed with exit code 1 (use -v to see invocation)\n')
+        self.assertIn('undefined symbol: load_monthly_sales_totals', signature(lld))
+
+    def test_gccs_where_line_over_a_warning_is_no_new_line_but_over_an_error_it_is(self):
+        # tester D t22 with the linker read: a shrunk link.c warned under `link.c: In function 'f':`, that header was
+        # a line the original never printed, and every such answer was searched again until the time ran out
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['link.c', 'link.whittled.c'])
+        lines = Lines([self.GNU], Source('int f(void) { return g(); }\n'), scope)
+        warned = ("link.c: In function ‘regional_subtotal’:\n"
+                  "link.c:3:5: warning: implicit declaration of function ‘g’ [-Wimplicit-function-declaration]\n"
+                  "    3 |     g();\n      |     ^\n"
+                  "In file included from helpers.h:2,\n                 from link.c:1:\n"
+                  "helpers.h:4:12: warning: ‘spare’ defined but not used [-Wunused-function]\n"
+                  "link.c: At top level:\nlink.c:9:13: warning: ‘h’ declared ‘static’ but never defined\n")
+        self.assertEqual(lines.new([warned + self.GNU]), '')
+        errored = "link.c: In function ‘regional_subtotal’:\nlink.c:3:5: error: ‘y’ undeclared\n"
+        self.assertIn('In function', lines.new([errored + self.GNU]))
+        self.assertIn('In function', lines.new([errored.replace('error', 'note') + self.GNU]))
+
+    def test_a_drivers_line_alone_is_a_weak_target(self):
+        # nothing but `collect2: ... ld returned 1` or `make: *** ... Error 1`: whittle says the target is weak
+        for text in ('collect2: error: ld returned 1 exit status\n', 'make: *** [in.mk:3: build] Error 127\n',
+                     'clang: error: linker command failed with exit code 1 (use -v to see invocation)\n'):
+            self.assertEqual(failure(text)[4], 'summary', text)
+        self.assertEqual(failure('cc1: fatal error: missing.c: No such file or directory\n'
+                                 'make: *** [in.mk:11: build] Error 1\n')[4], 'diagnostic')
+
+
 def alive(pid):
     """Is a process with this id still running?"""
     if os.name == 'nt':

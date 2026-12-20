@@ -114,9 +114,18 @@ WRAPPER = re.compile(
     r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
     r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error )?Command failed|FAILURE: Build failed'
     r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
-    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit',
+    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit'
+    r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
     re.I,
 )
+# a linker's own errors, which say no `error:` (tester D t22): GNU ld/gold/mold `x.c:(.text+0x1b): undefined
+# reference to `f'`, `multiple definition of`, `cannot find -lm`; Apple's ld `Undefined symbols for architecture
+# arm64:` over `  "_f", referenced from:`; MSVC's `x.obj : error LNK2019: unresolved external symbol f ...`
+LINK_ERROR = re.compile(r'(?:^|:\s)\s*((?:undefined reference to|multiple definition of)\s+\S.*?|cannot find -l\S.*?)'
+                        r'\s*$')
+APPLE_UNDEFINED = re.compile(r'^\s*Undefined symbols for architecture [\w-]+:\s*$')
+APPLE_SYMBOL = re.compile(r'^\s+("[^"\n]+"), referenced from:\s*$')
+MSVC_LINK = re.compile(r'^\s*(?:[A-Za-z]:)?[^:\n]*?\s:\s+((?:fatal )?error LNK\d+):\s+(\S(?:.*\S)?)\s*$')
 # perl's place after its message: an error, whatever its words
 PERL_AT = re.compile(r' at \S+ line \d+[.,]')
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
@@ -601,6 +610,12 @@ def single_failure(text, inputs=None):
             head_msg = ([cm[1].strip()] if cm[1].strip() else []) + body
             return Failure(['CMake Error: ' + ' '.join(head_msg) if head_msg else 'CMake Error'],
                            [], [], [], 'diagnostic')
+        link = LINK_ERROR.search(line) or MSVC_LINK.match(line)
+        if link:
+            return Failure([f'{link[1]}: {link[2]}' if link.re is MSVC_LINK else f'error: {link[1]}'],
+                           [], [], [], 'diagnostic')
+        if APPLE_UNDEFINED.match(line) and i + 1 < len(lines) and APPLE_SYMBOL.match(lines[i + 1]):
+            return Failure([f'error: undefined symbol {APPLE_SYMBOL.match(lines[i + 1])[1]}'], [], [], [], 'diagnostic')
         te = TOOL_ERROR.match(line)
         if te and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
             return Failure([f'{te[1]}: {te[2]}'] + notes(lines[i + 1:], inputs),
@@ -926,9 +941,10 @@ def error_lines(lines):
     if len(real) < len(quiet_telling):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]
         real = sorted(real + perl)[:1]
+    drivers_only = bool(quiet_telling) and not real  # `make: *** ... Error 1` and no error under it: a weak target
     located = [i for i in written if LOCATED.match(lines[i])][:1]
     at = (real or quiet_telling or erring or located or written)[-1]
-    kind = 'line' if (telling or located) else 'summary' if erring else 'last'
+    kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')
     while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):

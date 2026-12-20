@@ -154,6 +154,7 @@ class HonestStopsTest(CliTest):
         self.assertNotIn('does not depend on the input', out)
         self.assertEqual(read(os.path.join(t24_dir, 'helper.py')), helper_src.encode())
         self.assertFalse(os.path.exists(os.path.join(t24_dir, 'helper.whittled.py')), out)
+        self.assertFalse(os.path.exists(os.path.join(t24_dir, 'helper.unverified.py')), out)  # nor a checkpoint
 
         # (b) Hardcoded open() that never prints the filename in stderr
         data_src = 'line1\nBAD_RECORD\nline3\n'
@@ -172,6 +173,7 @@ class HonestStopsTest(CliTest):
         self.assertNotIn('does not depend on the input', out)
         self.assertEqual(read(os.path.join(disk_dir, 'data.txt')), data_src.encode())
         self.assertFalse(os.path.exists(os.path.join(disk_dir, 'data.whittled.txt')), out)
+        self.assertFalse(os.path.exists(os.path.join(disk_dir, 'data.unverified.txt')), out)
 
     def test_shrink_ignoring_placeholder_and_reading_disk_is_not_verified(self):
         # Even when `{}` IS given, if the command ignores `{}` and reads the original file from
@@ -223,7 +225,7 @@ class HonestStopsTest(CliTest):
         df_dir = os.path.join(self.dir, 'df')
         code, out = whittle('diff', 'good.txt', 'bad.txt', '--runs', '2', '--', PY, 'check.py',
                             cwd=df_dir)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('GOOD fails the same way too', out)
         after = out.split('GOOD fails the same way too', 1)[1]
         self.assertIn('stdin', after)
@@ -264,7 +266,7 @@ class HonestStopsTest(CliTest):
         bad = self.write('b_hang.txt', 'b\n')
         code, out = whittle('diff', good, bad, '--timeout', '0.3', '--runs', '2',
                             '--', PY, '-c', 'import time; time.sleep(5)')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('GOOD fails the same way too', out)
         after = out.split('GOOD fails the same way too', 1)[1]
         self.assertIn('raise --timeout', after)
@@ -293,10 +295,10 @@ class HonestStopsTest(CliTest):
         self.assertIn('putting the answer in place of helper.py on disk changed the failure', out)
         self.assertNotIn('emptying', out)
         self.assertIn('reads helper.py from disk', out)
-        self.assertIn('; saved to helper.whittled.py', out)
+        self.assertIn('; saved to helper.unverified.py', out)
         self.assertNotIn('not saved', out)
         self.assertEqual(read(os.path.join(c1_dir, 'helper.py')), helper_src.encode())
-        self.assertEqual(read(os.path.join(c1_dir, 'helper.whittled.py')), b'run', out)
+        self.assertEqual(read(os.path.join(c1_dir, 'helper.unverified.py')), b'run', out)
 
     def test_diff_clean_revert_cap_says_search_stopped(self):
         # LOW-1: when diff's clean-revert search hits its internal cap or --max-runs without
@@ -431,7 +433,7 @@ class HonestStopsTest(CliTest):
         c1 = self.write('c1.cnt', '0')
         code, out = whittle('shrink', path, '-j', '1', '--runs', '2',
                             '--', PY, flaky_pass, '{}', c1)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('ends in more than one way:', out)
         self.assertIn('whittle check', out)
         self.assertNotIn('--match', out)
@@ -441,7 +443,7 @@ class HonestStopsTest(CliTest):
         c2 = self.write('c2.cnt', '0')
         code, out = whittle('shrink', path, '--any-failure', '-j', '1', '--runs', '2',
                             '--', PY, flaky_pass, '{}', c2)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('ends in more than one way:', out)
         self.assertNotIn('--match', out)
         self.assertNotIn('--any-failure', out)
@@ -450,7 +452,7 @@ class HonestStopsTest(CliTest):
         c3 = self.write('c3.cnt', '0')
         code, out = whittle('shrink', path, '--match', 'boom', '-j', '1', '--runs', '2',
                             '--', PY, flaky_pass, '{}', c3)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('ends in more than one way:', out)
         self.assertNotIn('--match', out)
         self.assertNotIn('--any-failure', out)
@@ -468,7 +470,7 @@ class HonestStopsTest(CliTest):
         c4 = self.write('c4.cnt', '0')
         code, out = whittle('shrink', path, '-j', '1', '--runs', '2',
                             '--', PY, two_errs, '{}', c4)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('ends in more than one way:', out)
         self.assertIn('--match', out)
         self.assertIn('--any-failure', out)
@@ -489,13 +491,13 @@ class HonestStopsTest(CliTest):
 
         # Passing in 1 run
         code, out = whittle('shrink', path, '--runs', '1', '--', PY, '-c', 'pass', '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('passes in 1 run,', out)
         self.assertNotIn('1 runs', out)
 
         # --match missing in 1 run
         code, out = whittle('shrink', path, '--runs', '1', '--match', 'NOPE', '--', PY, chk, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('in 1 run,', out)
         self.assertNotIn('1 runs', out)
 
@@ -625,7 +627,8 @@ class HonestStopsTest(CliTest):
         self.assertNotIn('reads data.txt from disk', out)
         self.assertNotIn('putting the answer in place', out)
         self.assertNotIn('emptying', out)
-        self.assertEqual(read(os.path.join(fl_a_dir, 'data.whittled.txt')), b'BAD')
+        self.assertEqual(read(os.path.join(fl_a_dir, 'data.unverified.txt')), b'BAD')  # not verified: its name says so
+        self.assertFalse(os.path.exists(os.path.join(fl_a_dir, 'data.whittled.txt')))
         self.assertEqual(read(os.path.join(fl_a_dir, 'data.txt')), b'one\nBAD\nthree\n')
 
         # (b) Passes from call 13 onward (both probe retries AND putting original back pass):
@@ -720,7 +723,7 @@ class HonestStopsTest(CliTest):
                                     cwd=lfb_dir)
             finally:
                 release()
-            self.assertEqual(code, 1, out)  # exit 1 only because helper.whittled.py could not be saved
+            self.assertEqual(code, 4, out)  # a verified answer that no file holds: helper.whittled.py cannot be written
             self.assertIn('; not saved', out)
             self.assertIn('verified: fails as the target in 2/2 runs', out)
             self.assertNotIn('NOT verified', out)
@@ -777,9 +780,9 @@ class HonestStopsTest(CliTest):
         self.assertIn('NOT verified:', out)
         self.assertIn('putting the answer in place of data.txt on disk changed the failure (pass)', out)
         self.assertIn('the command reads data.txt from disk too', out)
-        self.assertIn('; saved to data.whittled.txt', out)
+        self.assertIn('; saved to data.unverified.txt', out)
         self.assertNotIn('not saved', out)
-        self.assertEqual(read(os.path.join(fxp_dir, 'data.whittled.txt')), b'BAD', out)
+        self.assertEqual(read(os.path.join(fxp_dir, 'data.unverified.txt')), b'BAD', out)
         self.assertIn('---\nBAD', out)  # the kept answer prints under the refusal
         self.assertEqual(read(os.path.join(fxp_dir, 'data.txt')), b'one\nBAD\nthree\n', out)
 
@@ -812,7 +815,7 @@ class HonestStopsTest(CliTest):
                           'twice (', out)
             self.assertIn(f'), and --max-runs {cap} ran out before whittle could confirm it', out)
             self.assertIn('stopped early', out)
-            self.assertIn('; saved to helper.whittled.py', out)  # the answer is saved, just unproven
+            self.assertIn('; saved to helper.unverified.py', out)  # the answer is saved, just unproven
             self.assertEqual(read(os.path.join(case_dir, 'helper.py')), helper_src.encode(), out)
 
     def test_disk_probe_cannot_write_in_place_is_not_verified(self):

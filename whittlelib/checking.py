@@ -10,6 +10,7 @@ import threading
 from .text import cut, plural
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
+from .refusals import Refused
 from .runner import PATIENCE, Late
 from .search import hit_internal_cap, search_cap
 
@@ -28,7 +29,7 @@ def trust(runner, args, what, attempt, candidate):
     results = runner.repeat(attempt, candidate)
     own = next((o for o, _ in results if o.own_folder), None)
     if own is not None:
-        raise SystemExit(
+        raise Refused(
             f'whittle: {what} failed on a whittle work folder ({own.own_folder}), not your program '
             f'({cut(own.printed or own, 160)})\n'
             'that failure is whittle\'s doing (for example a tool walking the temp folder while '
@@ -37,10 +38,10 @@ def trust(runner, args, what, attempt, candidate):
     outcomes = {outcome for outcome, _ in results}
     runs_said = '1 run' if args.runs == 1 else f'all {args.runs} runs'
     if outcomes == {'no match'}:  # --match missed: do not say "passes" when the command exited non-zero
-        raise SystemExit(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in '
+        raise Refused(f'whittle: --match {args.match.pattern!r} was not found in the output of {what} in '
                          f'{runs_said}, so there is nothing to find' + flaky_hint(runner, args))
     if outcomes == {'pass'}:
-        raise SystemExit(f'whittle: {what} passes in {runs_said}, so there is nothing to find'
+        raise Refused(f'whittle: {what} passes in {runs_said}, so there is nothing to find'
                          + flaky_hint(runner, args))
     target = None
     if len(outcomes) > 1:
@@ -50,7 +51,7 @@ def trust(runner, args, what, attempt, candidate):
             advice = 'see `whittle check` for how often each happens'
             if always_failed and not args.match and not args.any_failure:
                 advice += ', or use --match or --any-failure'
-            raise SystemExit(
+            raise Refused(
                 f'whittle: {what} ends in more than one way: {" | ".join(sorted(outcomes))}\n'
                 f'{advice}'
             )

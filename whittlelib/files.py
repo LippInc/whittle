@@ -6,6 +6,7 @@ import shutil
 import stat
 import sys
 
+from .refusals import FileProblem
 
 def writable_then_retry(func, path, _):
     """For rmtree, and for stage(): make way for a removal and try it again; give up quietly if that fails. On
@@ -94,6 +95,6 @@ def regular(path):
     """Refuse an input that is not a regular file before reading it: an empty name, or a device or pipe (CON on
     Windows, /dev/stdin), whose read would wait for input forever."""
     if not path:
-        raise SystemExit('whittle: the file name is empty')
+        raise FileProblem('whittle: the file name is empty')
     if os.path.exists(path) and not os.path.isfile(path):
-        raise SystemExit(f'whittle: {path} is not a regular file (a device or a pipe); give whittle a file')
+        raise FileProblem(f'whittle: {path} is not a regular file (a device or a pipe); give whittle a file')

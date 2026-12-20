@@ -167,7 +167,7 @@ class FolderTest(Project):
         shutil.copy(fixture('prices.json'), self.dir)
         shutil.copy(fixture('flaky.py'), self.dir)
         code, out = self.run_here('shrink', 'prices.json', '--', PY, 'flaky.py', 'counter.txt')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('prices.json ends in more than one way', out)
         self.assertNotIn('passes in all 3 runs', out)
         # as after 3 runs of yours
@@ -180,7 +180,7 @@ class FolderTest(Project):
         self.write('data.txt', DATA)
         code, out = self.run_here('shrink', 'data.txt', '--max-runs', '300', '--', PY, 'lock.py',
                                   '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('data.txt ends in more than one way', out)
         self.assertIn('FileExistsError', out)
         self.assertNotIn('verified', out)
@@ -192,7 +192,7 @@ class FolderTest(Project):
         self.write('data.txt', DATA)
         code, out = self.run_here('shrink', 'data.txt', '--max-runs', '300', '--', PY, 'cache.py',
                                   '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('data.txt ends in more than one way', out)
         self.assertIn('| pass', out)
         self.assertNotIn('verified', out)
@@ -736,7 +736,7 @@ class ConsoleWindowTest(Project):
         # by whittle's own handler, not by another whittle's start (which recovers dead sessions)
         self.assertIn('the console window closed: what whittle wrote in your folders is put back',
                       said)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before, said)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before, said)
         self.assertFalse(os.path.exists(self.sessions), 'nothing left for the next start')
 
     def test_a_killed_console_leaves_the_backup_for_the_next_start(self):
@@ -745,7 +745,7 @@ class ConsoleWindowTest(Project):
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')  # any next start
         self.assertIn('job.py holding a candidate or what its command wrote there: it is back as '
                       'it was', out)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before, out)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before, out)
 
 
 class KilledTest(Project):
@@ -767,7 +767,7 @@ class KilledTest(Project):
         self.assertEqual(read(edited), b'print("mine now")\n', out)
         self.assertIn('jw1.py beside its input; each holds something else now', out)
         self.assertFalse(os.path.exists(os.path.join(self.dir, 'jw2.py')), out)  # unchanged: gone
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py', 'jw1.py'}), before)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py', 'jw1.py'}), before)
 
 
 @unittest.skipIf(os.name == 'nt', 'POSIX signals')
@@ -784,7 +784,7 @@ class HangupTest(Project):
         out = proc.communicate(timeout=60)[0].decode('utf-8', 'replace')
         self.assertEqual(proc.returncode, 128 + signal.SIGHUP, out)
         self.assertNotIn('Traceback', out)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before)
 
 
 def session_pid(sessions, backup):

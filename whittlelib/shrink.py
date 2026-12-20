@@ -7,6 +7,7 @@ import re
 import sys
 
 from .text import noun, plural
+from .refusals import FILE_PROBLEM, FileProblem, Refused
 from .masking import Source
 from .scope import InputScope
 from .fingerprint import same, same_in_full
@@ -129,7 +130,7 @@ def shrink(args, runner):
     """
     path = args.inputs[0]
     if os.path.isdir(path):
-        raise SystemExit(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
+        raise FileProblem(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
     regular(path)
     original = pathlib.Path(path).read_bytes()
     name = os.path.basename(path)
@@ -146,7 +147,7 @@ def shrink(args, runner):
     beside = []  # set once the candidates run as siblings of the original
     placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
     if os.path.lexists(place.backup):
-        raise SystemExit(in_the_way(path, place.backup))
+        raise FileProblem(in_the_way(path, place.backup))
     watch = watched(runner, path, place, saved, siblings)
 
     def glue(units):
@@ -397,7 +398,7 @@ def shrink(args, runner):
         target.lines.numbered = True
     work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
     if work:
-        raise SystemExit(f'whittle: the failure names a whittle work folder ({work}), so whittle '
+        raise Refused(f'whittle: the failure names a whittle work folder ({work}), so whittle '
                          'caused it, not the input (another whittle running at the same time, '
                          'whose folder the command walked into); run whittle again once it has '
                          'ended')
@@ -407,19 +408,29 @@ def shrink(args, runner):
                         lambda: beside_it(original).outcome, name, place, siblings):
         beside.append(True)
     saved.look_before_writing()
-    checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
-                               lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
-    data = checked.answer
-    in_place = place.taken
-    if (original and checked.verified and not in_place
-            and (not data or uses_stdin(runner)) and has_room(runner, 1)):
-        run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
-        checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
-            reads_original(place.probing(run_answer), place, data, target, runner)
-        )
+    try:
+        checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
+                                   lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
+        data = checked.answer
+        in_place = place.taken
+        if (original and checked.verified and not in_place
+                and (not data or uses_stdin(runner)) and has_room(runner, 1)):
+            run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
+            checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
+                reads_original(place.probing(run_answer), place, data, target, runner)
+            )
+    except BaseException:  # Ctrl-C, a signal, or any stop outside the search (in the check): nothing is verified
+        saved.stopped()
+        raise
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
+    # an empty answer of a command that writes its folder may fail only beside what its runs left
+    left = watch.changes() if not data and checked.verified and watch.writes else []
+    if left:
+        left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
+        checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
+    final = checked.verified and not place.changed and not left  # exit 0: the answer's name says verified
     if checked.ignored_input is not None and not data:
         # the command read the original from disk, so an EMPTY answer (a non-answer: nothing on
         # stdin changes anything) is bogus and goes, the earlier file restored. A non-empty one
@@ -427,15 +438,10 @@ def shrink(args, runner):
         # so it stays saved and printed under the refusal: a false blame costs the wording, not
         # the answer.
         saved.discard()
-    # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
-    # hold what the size line names
-    if checked.interrupted or checked.budget_exhausted:
-        saved.save(data)
-    # an empty answer of a command that writes its folder may fail only beside what its runs left
-    left = watch.changes() if not data and checked.verified and watch.writes else []
-    if left:
-        left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
-        checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
+    else:
+        # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
+        # hold what the size line names. Its name says verified only when whittle exits 0 (`final`)
+        saved.settle(final, data, moved=not (checked.interrupted or checked.budget_exhausted))
     print(f'{plural(len(original), "byte")} -> {plural(len(data), "byte")} '
           f'({100 * len(data) / max(1, len(original)):.3g} %) in '
           f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner, saved)}')
@@ -448,10 +454,12 @@ def shrink(args, runner):
         if checked.ignored_input is None or data:  # a kept non-empty answer prints under its refusal
             print('---\n' + printable(data.decode('utf-8', 'replace')))
     if saved.error:
-        print(f'whittle: could not write {saved.path}: {saved.error.strerror or saved.error}', file=sys.stderr)
+        print(f'whittle: could not write {saved.error_at}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
-    return 0 if checked.verified and not saved.error and not place.changed and not left else 1
+    if saved.error and not saved.discarded:  # a discarded non-answer needs no file: it is the check that failed
+        return FILE_PROBLEM  # no file holds the answer
+    return 0 if final else 1
 
 
 def reads_original(run_answer, place, data, target, runner):
@@ -589,8 +597,10 @@ def watched(runner, path, place, saved, siblings):
     and what the end says run when whittle ends, however it ends."""
     def own(candidate):
         answer = os.path.abspath(saved.stem)
-        mine = {place.backup, os.path.abspath(saved.path), answer + '.whittled',
-                answer + '.whittled.d', *place.kept, *place.saved}
+        mine = {place.backup, os.path.abspath(saved.path), os.path.abspath(saved.unverified),
+                os.path.abspath(saved.initial_path), os.path.abspath(saved.initial_unverified),
+                answer + '.whittled', answer + '.whittled.d', answer + '.unverified', answer + '.unverified.d',
+                *place.kept, *place.saved}
         if place.first is not None:
             mine.add(place.first[0])
         if place.taken or place.changed or place.handled:  # said by place
@@ -711,40 +721,79 @@ def removals_the_tidy_changed(kept):
             for i, unit in enumerate(kept)]
 
 
+def put_back(before):
+    """Write a file as it was before whittle: its bytes and its time."""
+    path, data, mtime = before
+    with contextlib.suppress(OSError):
+        write_file(path, data)
+        os.utime(path, ns=(mtime, mtime))
+
+
+def there_before(path):
+    """(what to say when the answer replaces it, the file as it is now: see put_back) for a file at `path`: ('', None)
+    when there is none, and (said, None) for one that cannot be read."""
+    if not path.exists():
+        return '', None
+    before = None
+    with contextlib.suppress(OSError):
+        before = (path, path.read_bytes(), os.stat(path).st_mtime_ns)
+    return ' (replacing the file that was there)', before
+
+
 class AnswerFile:
-    """Where shrink saves its answer: FILE.whittled.EXT (FILE.min.EXT is often a real minified file that must not be
-    overwritten), or STEM.whittled/FILE when only the original's name lets the tool take it (javac, rustc). Either
-    is checked where it is saved, as the user will run it; what a run makes beside it stays (see
-    Watch)."""
+    """Where shrink saves its answer, and what its name says.
+
+    FILE.whittled.EXT (FILE.min.EXT is often a real minified file that must not be overwritten), STEM_whittled.EXT
+    beside the original when a tool cannot import the first, or STEM.whittled/FILE when only the original's name lets
+    the tool take it (javac, rustc). Each is checked where it is saved, as the user will run it; what a run makes
+    beside it stays (see Watch).
+
+    The name says whether the answer is verified, and nothing else does (not `stopped early`: a --max-runs stop can
+    still be verified). Every place has its other name for an answer that is not verified, the same with `whittled`
+    made `unverified`: FILE.unverified.EXT, STEM_unverified.EXT, STEM.unverified/FILE.
+
+    - While the search runs, each smaller failing case is kept in FILE.unverified.EXT: unchecked, and so named if
+      whittle is stopped there (Ctrl-C, a kill).
+    - The answer is checked under its `whittled` name, where the user will run it, though it is not verified yet: a
+      tool that prints the file name must read it as the original's, and InputScope knows that name only.
+    - settle() keeps it there when every check run failed as the target did, and moves it to the other name otherwise.
+
+    A file that was in either place before whittle is put back when whittle's own file goes."""
 
     def __init__(self, path):
         self.stem, ext = os.path.splitext(path)
         self.name = os.path.basename(path)
         self.path = pathlib.Path(f'{self.stem}.whittled{ext}')  # crash.json -> crash.whittled.json
-        self.initial_path = self.path
-        self.replaced = ''  # said when a file was there before
-        self.previous = None  # (path, bytes, mtime_ns) of a file that was there before whittle
+        self.unverified = pathlib.Path(f'{self.stem}.unverified{ext}')  # the same answer, not verified
+        self.initial_path, self.initial_unverified = self.path, self.unverified
+        self.replaced = ''  # said when a file was where the answer goes
+        self.unverified_replaced = ''  # the same for where an answer that is not verified goes
+        self.previous = None  # the file that was where the answer goes before whittle (see put_back)
+        self.earlier = None  # the same for where an answer that is not verified goes
+        self.wrote = False  # whether the answer is saved at `path` for its check
+        self.checkpointed = False  # whether a checkpoint was written to the first `unverified`
         self.kept_name = False  # saved under the original's name, in its own folder
         self.alias = None  # as STEM_whittled.EXT: (that stem, the original's), as its output reads
         self.misnamed = False  # it fails as the target run as a candidate, not under its name
-        self.error = None  # why the answer could not be saved, if it could not
+        self.error = None  # why no file holds the answer, when none does
+        self.error_at = None  # the file that could not be written
         self.discarded = False  # bogus non-answer removed or rolled back because the command read the original from disk
-        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):  # before the search,
-            raise SystemExit(f'whittle: the answer goes to {self.path}, which is a folder or read-only, or a pipe or a '
-                             'device; move it out of the way')  # not after it: a pipe no one reads (mkfifo) hung
-            #                                                     whittle at its first save
+        in_the_way = [file for file in (self.path, self.unverified)
+                      if file.exists() and not (file.is_file() and os.access(file, os.W_OK))]
+        if in_the_way:  # before the search, not after it: a pipe no one reads (mkfifo) hung whittle at its first save
+            raise FileProblem(f'whittle: the answer goes to {self.path}, or to {self.unverified} until it is checked, '
+                              f'and {in_the_way[0]} is in the way, which is a folder or read-only, or a pipe or a '
+                              'device; move it out of the way')
 
     def look_before_writing(self):
-        """Note whether a file is there already, to say that the answer replaces it, and keep its
-        bytes so a discarded non-answer leaves the earlier file intact."""
-        self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''
-        if self.replaced:
-            with contextlib.suppress(OSError):
-                self.previous = (self.path, self.path.read_bytes(), os.stat(self.path).st_mtime_ns)
+        """Note the files that are in the two places already: to say that the answer replaces one, and to keep its
+        bytes so that the earlier file stays intact when whittle's own goes."""
+        self.replaced, self.previous = there_before(self.path)
+        self.unverified_replaced, self.earlier = there_before(self.unverified)
 
     def discard(self):
-        """Remove a bogus non-answer file, or restore the earlier file that was there before
-        whittle, and mark the answer as not saved."""
+        """Remove a bogus non-answer file, or restore the earlier file that was there before whittle, and mark the
+        answer as not saved."""
         self.discarded = True
         if self.path != self.initial_path:
             with contextlib.suppress(OSError):
@@ -753,27 +802,102 @@ class AnswerFile:
                 with contextlib.suppress(OSError):
                     self.path.parent.rmdir()
         if self.previous is not None:
-            prev_path, prev_data, prev_mtime = self.previous
-            with contextlib.suppress(OSError):
-                write_file(prev_path, prev_data)
-                os.utime(prev_path, ns=(prev_mtime, prev_mtime))
+            put_back(self.previous)
         elif not self.replaced:
             with contextlib.suppress(OSError):
                 self.initial_path.unlink()
+        self.remove_checkpoint()
 
     def save(self, data):
-        """Write the answer; False, with the reason kept in `error`, when it cannot be written."""
+        """Write the answer where its check runs it; False, with the reason kept in `error`, when it cannot be
+        written."""
         try:
             write_file(self.path, data)
         except OSError as error:
-            self.error = error
+            self.error, self.error_at = error, self.path
             return False
+        self.wrote = True
         return True
 
     def checkpoint(self, data):
-        """Save a smaller failing case found during the search."""
+        """Keep a smaller failing case found during the search, in the file for an answer that is not verified: as
+        found, unchecked, and where it stays if whittle is stopped."""
         with contextlib.suppress(OSError):  # a locked or unwritable answer file never aborts the search
-            write_file(self.path, data)
+            write_file(self.initial_unverified, data)
+            self.checkpointed = True
+
+    def settle(self, verified, data=None, moved=False):
+        """At the end, one file holds the answer where its name says whether it is verified, unless none could be
+        written (`error` then says why): `path` is that file. A verified answer stays where it was checked, and the
+        checkpoint goes. Any other leaves the `whittled` name for the other one: the file the check ran moves there
+        (`moved`), else `data` is written there (the answer could not be saved for its check, or the search was
+        stopped before one)."""
+        if verified:
+            if not moved and data is not None:  # stopped: the file may hold a step of the search, not the answer
+                self.save(data)
+            if self.path != self.initial_path and self.previous is not None:  # moved to another name: the file
+                put_back(self.previous)  # that was at FILE.whittled.EXT before whittle comes back
+            self.remove_checkpoint()
+            return
+        final = self.unverified
+        try:
+            final.parent.mkdir(parents=True, exist_ok=True)
+            if moved and self.wrote and self.path.is_file():  # else the check ran none (its move failed): write it
+                os.replace(self.path, final)
+            else:
+                write_file(final, data)
+            self.error = self.error_at = None  # a file holds the answer after all, though its other name could not
+        except OSError as error:
+            if self.error is None:
+                self.error, self.error_at = error, final
+        self.leave_whittled_name()
+        if final != self.initial_unverified:
+            self.remove_checkpoint()
+        if self.error is None:
+            self.path, self.replaced = final, self.unverified_replaced
+
+    def stopped(self):
+        """Ctrl-C or a signal past the search, in the check: the file the check ran is not verified, so it takes the
+        other name (no file of this run keeps a name that says verified), and a file that was there before comes back.
+        Nothing is removed unless the move succeeded."""
+        if not self.wrote:
+            return
+        try:
+            self.unverified.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(self.path, self.unverified)
+        except OSError:
+            return
+        if self.kept_name:
+            with contextlib.suppress(OSError):
+                self.path.parent.rmdir()
+        if self.previous is not None:
+            put_back(self.previous)
+        self.wrote = False
+        print(f'whittle: the check did not finish; the answer, not verified, is in {self.unverified}', file=sys.stderr)
+
+    def leave_whittled_name(self):
+        """No file of this run stays under a name that says verified: the one the check ran (when it did not move),
+        and the first one, where the answer later moved to another name and a file had been there."""
+        if self.wrote:
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+            if self.kept_name:
+                with contextlib.suppress(OSError):
+                    self.path.parent.rmdir()
+        if self.previous is not None:
+            put_back(self.previous)
+        self.wrote = False
+
+    def remove_checkpoint(self):
+        """The file kept while the search ran goes (the answer has its own name now); a file that was there before
+        whittle comes back."""
+        if self.checkpointed:
+            with contextlib.suppress(OSError):
+                self.initial_unverified.unlink()
+            self.checkpointed = False
+        if self.earlier is not None:
+            put_back(self.earlier)
+            self.earlier = None
 
     def run(self, runner, here, data):
         """The saved answer's outcomes in --runs runs, run as the user will run it: where it is
@@ -805,8 +929,12 @@ class AnswerFile:
         moves from goes unless it was there before whittle. False when it cannot be written."""
         stem, ext = os.path.splitext(self.name)
         end = test_end(stem)
-        new = f'{stem[:len(stem) - len(end)]}_whittled{end}'
-        new = same_length(stem, 'wd') if as_long else new
+
+        def named(word):  # a sibling's stem: whittle's word in the original's, before a test-name ending
+            return f'{stem[:len(stem) - len(end)]}_{word}{end}'
+        new, twin = named('whittled'), named('unverified')
+        if as_long:  # as long as the original's name: a runner cuts long report lines to fit. No room for the word in the
+            new, twin = same_length(stem, 'wd'), f'{stem}_unverified'  # other name, which nothing runs: it is added
         path = pathlib.Path(os.path.dirname(self.stem) or '.', f'{new}{ext}')
         if not new or (path.exists() and not path.is_file()):
             return False
@@ -820,7 +948,9 @@ class AnswerFile:
         if not self.replaced and not again:
             with contextlib.suppress(OSError):
                 self.path.unlink()
-        self.path, self.replaced, self.alias = path, replaced, (new, stem)
+        self.path, self.replaced, self.alias, self.wrote = path, replaced, (new, stem), True
+        self.unverified = path.with_name(f'{twin}{ext}')
+        self.unverified_replaced = ' (replacing the file that was there)' if self.unverified.exists() else ''
         return True
 
     def move_to_original_name(self, data):
@@ -831,18 +961,21 @@ class AnswerFile:
             with contextlib.suppress(OSError):
                 self.path.unlink()
         self.alias = None
-        folder = pathlib.Path(f'{self.stem}.whittled')
-        if folder.exists() and not folder.is_dir():
-            folder = pathlib.Path(f'{self.stem}.whittled.d')
-        path = folder / self.name
+
+        def folder_of(word):  # STEM.word, or STEM.word.d when a file has the folder's name
+            folder = pathlib.Path(f'{self.stem}.{word}')
+            return pathlib.Path(f'{self.stem}.{word}.d') if folder.exists() and not folder.is_dir() else folder
+        path = folder_of('whittled') / self.name
         replaced = ' (replacing the file that was there)' if path.exists() else ''
         try:
-            folder.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             write_file(path, data)
         except OSError as error:
-            self.error = error
+            self.error, self.error_at = error, path
             return False
-        self.path, self.replaced, self.kept_name = path, replaced, True
+        self.path, self.replaced, self.kept_name, self.wrote = path, replaced, True, True
+        self.unverified = folder_of('unverified') / self.name
+        self.unverified_replaced = ' (replacing the file that was there)' if self.unverified.exists() else ''
         return True
 
     def where(self):

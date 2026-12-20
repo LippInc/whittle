@@ -170,10 +170,26 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
    before the search, unless `--in-place` lets candidates go in the original's place (the original kept as
    `FILE.whittle-backup`, put back at the end, on Ctrl-C, SIGHUP or a closed console window, else at the next start).
    The answer is `FILE.whittled.EXT`, or `STEM_whittled.EXT` beside the original when a tool cannot import the first.
+   Its name says whether it is verified, and nothing else does: an answer that is not (a failed or unfinished check, Ctrl-C)
+   is `FILE.unverified.EXT`; a `--max-runs` stop whose check passed is still `.whittled.`.
    Nothing is reset between runs: each sees what earlier runs left, as yours do. whittle removes only its own files
    (candidates, backup, its candidates' bytecode) and writes back only the input: a command that changes or deletes
    it gets the original bytes before each run (an odd leftover kept as `FILE.whittle-left`), and an input that may
    hold your edit is left as it is, the original beside it. Files the runs made or rewrote stay as left, and are named.
+
+## Exit codes
+
+Code | Meaning
+---|---
+0 | `shrink`, `diff`: a verified answer. `check`: every run ended the same way
+1 | `shrink`, `diff`: an answer that is NOT verified. `check`: the runs ended in more than one way (the flakiness is the answer)
+2 | a usage error: a bad option or argument
+3 | refused before any answer, because of what the command does: it passes, it is flaky, GOOD fails too, `--match` is never found, the failure names whittle's work folder
+4 | a file or folder problem: missing, unreadable, not a regular file, the answer cannot be written, another whittle is running there
+70 | a bug in whittle (one sentence; the traceback is in a file it names)
+128 + N | stopped by signal N (130: Ctrl-C)
+
+`tests/test_exit_codes.py` runs whittle once per row.
 
 ## Decisions
 
@@ -192,16 +208,16 @@ other models on cases whittle's builders never saw, ended {{HELDOUT}} (right / r
 Input | What whittle does | Test
 ---|---|---
 **Empty** | |
-an empty input, or one that passes | refused: nothing to find | `test_empty_input`, `test_input_that_does_not_fail`
+an empty input, or one that passes | refused: nothing to find, exit 3 | `test_empty_input`, `test_input_that_does_not_fail`
 a failure needing none of the input | the empty input, said | `test_empty_set_is_interesting`, `test_a_failure_that_needs_no_input_says_so`
-a missing input or program; a device (`/dev/null`) or empty name; a folder for `shrink` or `diff --env`; a revision git cannot read, or no git | one sentence (with git's reason) | `test_missing_input`, `test_command_not_found`, `test_a_device_or_an_empty_name_is_one_sentence`, `test_shrinking_a_folder_says_to_use_diff`, `test_an_env_dump_that_is_a_folder_is_one_sentence`, `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why`
+a missing input or program; a device (`/dev/null`) or empty name; a folder for `shrink` or `diff --env`; a revision git cannot read, or no git | one sentence (with git's reason), exit 4 | `test_missing_input`, `test_command_not_found`, `test_a_device_or_an_empty_name_is_one_sentence`, `test_shrinking_a_folder_says_to_use_diff`, `test_an_env_dump_that_is_a_folder_is_one_sentence`, `test_a_revision_with_no_git_installed_is_one_sentence`, `test_a_revision_git_cannot_read_says_why`
 **Malformed** | |
 raw bytes, invalid UTF-8, CRLF, no final newline | kept byte for byte in the saved file; on screen, control bytes print as codes (`\x1b`) and line-end changes are shown quoted | `test_raw_bytes_survive_byte_exact`, `test_crlf_and_no_final_newline_are_kept_byte_exact`, `test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are`, `test_the_answer_on_screen_keeps_its_line_ends`, `test_a_change_in_line_ends_only_is_shown_quoted`
 JSON left with a dangling comma | commas go with their items or are tidied (not in strings); the bare removal is tried too | `test_shrink_keeps_the_real_bug`, `test_commas_the_file_has_itself_are_kept`, `test_a_removal_that_fails_only_with_its_comma`, `test_json_trailing_commas_shrink_even_when_strings_hold_commas`
 environment dumps in UTF-16, with a BOM, multi-line values (`env -0`), a NUL, or empty | read as they are; NUL or empty: one sentence | `test_env_dumps_in_utf16_or_with_a_bom`, `test_diff_environments_read_from_env_0`, `test_a_nul_byte_in_an_env_dump_is_one_sentence`, `test_an_env_dump_with_no_variables_is_one_sentence`
 a git revision starting with `-`, or holding `..`, `\`, a drive, or (on Windows) `NUL`, `a:b`, `.GIT`, `GIT~1` | refused before any write | `test_revision_starting_with_a_dash_is_refused`, `test_revision_with_paths_outside_its_tree_is_refused`, `test_a_name_with_a_backslash_is_refused_on_windows`, `test_a_device_path_on_another_drive_is_refused_on_windows`, `test_names_windows_cannot_write_are_refused`, `test_git_dir_names_are_refused_on_windows`, `test_a_revision_holding_dot_git_or_short_name_is_refused_on_windows`
-a bad, empty, huge or runaway (`(a+)+b`) `--match` pattern | one sentence (runaway: after `10` s; Ctrl-C or a kill stops it) | `test_bad_match_patterns_are_one_sentence`, `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind`
-a Hidden, System, unwritable or name-sensitive (`javac`) answer file | Hidden or System: overwritten; name-sensitive: `STEM.whittled/FILE`; unwritable: printed with the reason, exit 1 | `test_a_hidden_or_system_answer_file_is_overwritten_on_windows`, `test_an_unwritable_answer_file_still_prints_the_answer`, `test_write_file_overwrites_hidden_and_truncates`, `test_shrink_prints_answer_when_saving_fails`, `test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it`
+a bad, empty, huge or runaway (`(a+)+b`) `--match` pattern | one sentence, exit 2 (runaway: after `10` s; Ctrl-C or a kill stops it) | `test_bad_match_patterns_are_one_sentence`, `test_a_runaway_match_pattern_is_one_sentence`, `test_ctrl_c_stops_a_runaway_match_pattern`, `test_a_killed_whittle_leaves_no_search_behind`
+a Hidden, System, unwritable or name-sensitive (`javac`) answer file | Hidden or System: overwritten; name-sensitive: `STEM.whittled/FILE`; unwritable: printed with the reason, exit 4 | `test_a_hidden_or_system_answer_file_is_overwritten_on_windows`, `test_an_unwritable_answer_file_still_prints_the_answer`, `test_write_file_overwrites_hidden_and_truncates`, `test_shrink_prints_answer_when_saving_fails`, `test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it`
 no `--`, wrong inputs, 0, negatives, `nan`, `inf`, `--timeout` past 11 days, `--runs` past 100,000, `-j` past 256, an option the mode ignores | usage naming the option, exit 2 | `test_usage_errors`, `test_a_bad_number_names_its_option`
 **Huge** | |
 a 20 MB file; a culprit inside a 1 MB word or 100 KB of blanks | the culprit; long messages cost no time | `test_a_20_mb_file_shrinks_to_its_one_bad_token`, `test_a_culprit_inside_a_long_word_shrinks_to_itself`, `test_a_word_of_a_megabyte_is_cut_into_pieces_first`, `test_a_culprit_inside_a_long_run_of_blanks`, `test_a_big_input_and_a_long_message_stay_quick`
@@ -244,7 +260,7 @@ one run at a time | before the pair step, exactly the runs of textbook ddmin | `
 the whole search, up to 12 units | no unit, and at 10 or fewer no pair, can go: brute force agrees | `test_whole_search_ends_where_no_unit_or_pair_can_go`
 `-j 1` and `-j 8` | the same answer, unless runs write subfolders | `test_parallel_runs_never_change_the_answer`, `test_same_answer_with_one_or_four_jobs`
 any subset of a diff's changes; blocks at every indentation level | the files a reference patcher builds; no byte lost | `test_any_subset_of_edits_matches_a_reference_patch`, `test_blocks_lose_no_byte_at_any_level`
-`--max-runs`, or Ctrl-C mid-round | the best so far (Ctrl-C: exit 130, unchecked; after a minute a line says Ctrl-C keeps it); never past `--max-runs`, checks included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case`
+`--max-runs`, or Ctrl-C mid-round | the best so far, in `FILE.unverified.EXT` unless its check passed (Ctrl-C: exit 130, unchecked; after a minute a line says Ctrl-C keeps it); never past `--max-runs`, checks included, at any `-j` | `test_max_runs_writes_the_best_so_far`, `test_an_interrupt_keeps_the_best_answer_so_far`, `test_max_runs_is_never_passed_with_parallel_jobs`, `test_max_runs_in_diff_stops_after_trust_runs_and_skips_second_search`, `test_max_runs_counts_every_run_the_check_too`, `test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best`, `test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case`
 
 Each bad input below ends in one sentence, no traceback:
 

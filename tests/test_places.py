@@ -207,8 +207,9 @@ class PlacesTest(CliTest):
         code, out = self.run_here('shrink', 'in.py', '--', PY, 'make.py', '{}')
         self.assertIn('one at a time', out)
         self.assertIn('prog.py changed while whittle ran', out)
-        self.assertEqual(snapshot(self.dir, {'in.whittled.py', 'prog.py'}), before)
-        exit_code, said = self.answer_runs(PY, 'make.py', 'in.whittled.py')
+        answer = 'in.whittled.py' if code == 0 else 'in.unverified.py'  # the name says which
+        self.assertEqual(snapshot(self.dir, {answer, 'prog.py'}), before)
+        exit_code, said = self.answer_runs(PY, 'make.py', answer)
         if code == 0:  # verified: the user's next run fails as the target too
             self.assertIn('verified: fails as the target in 3/3 runs', out)
             self.assertEqual(exit_code, 1, said)
@@ -263,7 +264,7 @@ class PlacesTest(CliTest):
         self.assertIn('job.py holding a candidate or what its command wrote there: it is back as '
                       'it was', out)
         self.assertNotIn('whittle-killed', out)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before)
 
     def test_a_hard_kill_leaves_copies_beside_the_input_that_the_next_start_removes(self):
         before = self.slow_project(own_name=False)
@@ -278,7 +279,7 @@ class PlacesTest(CliTest):
         code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')
         self.assertEqual(code, 0, out)
         self.assertIn('copy(ies) of an input that a whittle killed earlier had left beside it', out)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before)
 
     def test_ctrl_c_puts_the_original_back(self):
         before = self.slow_project()
@@ -293,7 +294,7 @@ class PlacesTest(CliTest):
         out = proc.communicate(timeout=60)[0].decode('utf-8', 'replace')
         self.assertIn(proc.returncode, (130, 128 + getattr(signal, 'SIGBREAK', 2)), out)
         self.assertNotIn('Traceback', out)
-        self.assertEqual(snapshot(self.dir, {'job.whittled.py'}), before)
+        self.assertEqual(snapshot(self.dir, {'job.unverified.py'}), before)
 
     def test_a_file_edited_after_a_kill_is_kept_when_the_original_comes_back(self):
         # the next start puts the original back; what the file held is kept beside it unless
@@ -371,7 +372,7 @@ class PlacesTest(CliTest):
         self.write('in.txt', 'a\nb\n')
         code, out = self.run_here('shrink', 'in.txt', '--', PY, '-c',
                                   f'import sys; sys.exit("FileNotFoundError: " + {folder!r})')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         # the base's trust() refuses it first (`failed on a whittle work folder`); places'
         # names_work_folder is the second line for a target whose whole text names it
         self.assertRegex(out, r'(names|failed on) a whittle work folder \(whittle-abcd1234\)')

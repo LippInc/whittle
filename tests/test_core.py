@@ -460,6 +460,10 @@ class FormatsTest(unittest.TestCase):
         self.assertNotEqual(java, signature(JAVA.format(said='Empty CSV input')))
         self.assertEqual(java, signature('loading rows 1..5\n' + JAVA.format(said='Negative inventory quantity '
                                                                                     'prohibited')))  # a log line above
+        # the same without `Exception in thread "main"` (whose line names the statement again): the error's own
+        # name is where the message begins, and a plain line above it is not part of it
+        worker = 'java.lang.IllegalStateException: load failed\n\tat App.main(App.java:9)\n'
+        self.assertEqual(signature('loading rows 1..5\n' + worker), 'IllegalStateException: load failed in App.main')
         node = signature(NODE_ASSERT.format(said='Amount must be non-negative'))
         self.assertEqual(node, 'AssertionError [ERR_ASSERTION]: Amount must be non-negative in Object.<anonymous>')
         self.assertNotEqual(node, signature(NODE_ASSERT.format(said='File must not be empty')))

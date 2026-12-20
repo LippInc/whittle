@@ -1239,6 +1239,21 @@ class Round4FormatsTest(unittest.TestCase):
             scope = InputScope(link, paths=[os.path.join(link, 'data.json')], names=['data.json'])
             self.assertTrue(scope.is_input(os.path.join(os.path.realpath(link), 'data.json')))
 
+    def test_an_input_file_reached_through_a_link_is_still_the_input_by_its_resolved_path(self):
+        # the same, for a file given by the link (a project reached through one): the program names it resolved, and no
+        # run folder or input name is there to tell it
+        with tempfile.TemporaryDirectory() as real, tempfile.TemporaryDirectory() as root:
+            link = real + '-link'
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', link, real], capture_output=True, check=True)
+            else:
+                os.symlink(real, link)
+            self.addCleanup(os.rmdir if os.name == 'nt' else os.remove, link)
+            scope = InputScope(root, paths=[os.path.join(link, 'data.json')])
+            self.assertTrue(scope.is_input(os.path.join(os.path.realpath(link), 'data.json')))
+            self.assertTrue(scope.is_input(os.path.join(link, 'data.json')))
+            self.assertFalse(scope.is_input(os.path.join(os.path.realpath(link), 'other.json')))
+
     def test_a_rust_panic_keeps_its_program_place_in_every_form(self):
         # round 5, tester B t19 (a named thread, its id, a Windows drive: the place was masked) and t04
         # (RUST_BACKTRACE=1: frame `8: core::hint::black_box` was read as the error, at panicking.rs)

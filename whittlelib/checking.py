@@ -4,7 +4,7 @@ these steps and report the result each in its own words."""
 from .text import cut
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
-from .runner import PATIENCE
+from .runner import PATIENCE, Late
 from .search import search_cap
 
 
@@ -50,8 +50,10 @@ def trust(runner, args, what, attempt, candidate):
             target.sig_re, target.sig_exact_re = pat[1], pat[2]
     else:
         target = outcomes.pop()
-    if runner.timeout is None:
-        runner.timeout = 3 * max(seconds for _, seconds in results) + 1  # later runs: 3x the slowest, plus 1 s
+    slowest = max(seconds for _, seconds in results)
+    if runner.timeout is None:  # no --timeout: later runs get 3x the slowest, plus 1 s; a search run past it times
+        runner.timeout = 3 * slowest + 1  # the original again (Runner.again)
+        runner.timed = (slowest, runner.timeout)
     if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
         target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:
@@ -93,6 +95,7 @@ def search_and_check(runner, target, strict, find_answer, check_answer, attempt,
     and whether the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the
     original again (see steady); `what(answer)`: the answer's size, as search_again says it."""
     lined, runs_before, first_runs, set_aside = False, runner.run_count, None, None
+    runner.yardstick = (attempt, original)  # how a search run past the timeout times the original again
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = find_answer(alike)
@@ -138,7 +141,10 @@ class Outcomes:
     def __call__(self, key, candidate):
         outcome = self.seen.get(key)
         if outcome is None:
-            outcome = self.attempt(candidate).outcome
+            ran = self.attempt(candidate)
+            if isinstance(ran, Late):  # past the timeout whittle set: a slower machine, or a hang (Runner.again)
+                ran = ran.again(self.attempt, candidate)
+            outcome = ran.outcome
             size = len(outcome.text or '') + OUTCOME_SIZE
             if self.kept + size <= SEEN_TEXT:
                 self.kept += size

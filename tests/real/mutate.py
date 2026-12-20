@@ -436,6 +436,11 @@ MUTANTS = [
     ('a name inside a longer copy read word by word', '            units.append(m[0])', '            units.extend(INPUT_WORD.findall(m[0]))', 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     ('two one-letter words read as a name', '    return LETTER_WORD.search(joined) is not None and (len(words) >= 3 or any(len(word) >= 2 for word in words))', '    return LETTER_WORD.search(joined) is not None', 'test_an_empty_quoted_value_is_no_echo_of_the_input'),
     ('unordered match of a shrunk quote crashes', '            target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)', '            target, whole = canon_sets(target), canon_sets(whole)', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
+    # a3-mask round 3 (tests/test_masking_words.py): a short quoted value that holds a word
+    ('a short value with a word read like any copy', "    if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):", '    if False:', 'test_a_short_value_that_holds_a_word_of_the_copy_is_another_value'),
+    ('a short value with a word may lose the ends of the copy', "    if part[:1] != whole[:1] or part[-1:] != whole[-1:]:\n        return False\n    items = iter(", '    items = iter(', 'test_a_short_value_that_holds_a_word_of_the_copy_is_another_value'),
+    ('a short value with a word may lose a word of an item', "    return all(any(item == its for its in items) for item in LIST_ITEM_GAP.split(part) if item)", '    return True', 'test_a_short_value_that_holds_a_word_of_the_copy_is_another_value'),
+    ('a short value with a word read with the copies run into it', "        literal_word = (''.join(pieces[:with_word[0]]), ''.join(pieces[with_word[-1] + 1:])) if with_word else None", "        literal_word = ('', '') if with_word else None", 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

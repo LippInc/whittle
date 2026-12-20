@@ -218,7 +218,7 @@ class Lines:
         return bool(_is_error_start(plain) or ck in self.first
                     or plain.startswith('<input>:') and not GCC_CONTEXT.match(plain))
 
-    def _echoes_ok(self, ck, echoes, split_longs=None):
+    def _echoes_ok(self, ck, echoes, kinds=None):
         """Does `echoes` (what each `<in>` in this line stands for) remain of one of the original's for this key?"""
         if not echoes:
             return True
@@ -226,10 +226,10 @@ class Lines:
         if allowed is None or echoes in allowed:
             return True
         norm = tuple(PLURAL.sub(r'\1', e) for e in echoes)
-        flags = (True,) * len(norm) if split_longs is None else split_longs
+        kinds = ((True, None),) * len(norm) if kinds is None else kinds
         return any(len(norm) == len(of)
-                   and all(remains_of(e, PLURAL.sub(r'\1', o), split_long=sl)
-                           for e, o, sl in zip(norm, of, flags))
+                   and all(remains_of(e, PLURAL.sub(r'\1', o), split_long=sl, literal_word=lw)
+                           for e, o, (sl, lw) in zip(norm, of, kinds))
                    for of in allowed)
 
     def _match_in_key(self, key):
@@ -241,9 +241,9 @@ class Lines:
             matched = matched_echoes(orig, key)
             if matched is None:
                 continue
-            echoes = tuple(e for e, _ in matched)
-            flags = tuple(sl for _, sl in matched)
-            if self._echoes_ok(ck, echoes, flags):
+            echoes = tuple(e for e, _, _ in matched)
+            kinds = tuple((sl, lw) for _, sl, lw in matched)
+            if self._echoes_ok(ck, echoes, kinds):
                 return ck
         return None
 
@@ -725,8 +725,9 @@ SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})(?:{SLOT_GAP}(?:<in>|{QUOTED.pattern}))*'
 
 def matched_echoes(target, whole):
     """If `whole` matches `target` with one or more `<in>` slots filled by a non-blank literal quoted value (or a run
-    of `<in>` and quoted values), return `[(echo, split_long), ...]` (one per `<in>` in `target`, `split_long` True
-    only for a bare `<in>`). Else None."""
+    of `<in>` and quoted values), return `[(echo, split_long, literal_word), ...]` (one per `<in>` in `target`,
+    `split_long` True only for a bare `<in>`, `literal_word` None, or `(lead, tail)` when a quoted value in it holds a
+    word: the text before the first and after the last such value, see remains_of). Else None."""
     if '<in>' not in target or not QUOTED.search(whole):
         return None
     parts = target.split('<in>')
@@ -738,10 +739,10 @@ def matched_echoes(target, whole):
         if group == '<in>':
             if at >= len(echoes):
                 return None
-            result.append((echoes[at], True))
+            result.append((echoes[at], True, None))
             at += 1
             continue
-        pieces, pos = [], 0
+        pieces, pos, with_word = [], 0, []
         for unit in SLOT_UNIT.finditer(group):
             pieces.append(group[pos:unit.start()])
             tok = unit.group(0)
@@ -755,9 +756,12 @@ def matched_echoes(target, whole):
                 if not ''.join(plain.split()):
                     return None
                 pieces.append(plain)
+                if INPUT_WORD.search(plain):
+                    with_word.append(len(pieces) - 1)
             pos = unit.end()
         pieces.append(group[pos:])
-        result.append((''.join(pieces), False))
+        literal_word = (''.join(pieces[:with_word[0]]), ''.join(pieces[with_word[-1] + 1:])) if with_word else None
+        result.append((''.join(pieces), False, literal_word))
     return result if at == len(echoes) else None
 
 
@@ -779,12 +783,12 @@ def whole_alike(target, whole, pattern=None, unordered=False):
             target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)
         matched = matched_echoes(target, whole)
         if matched is not None and len(matched) == len(target.echoes):
-            return all(remains_of(echo, of, split_long=split_long)
-                       for (echo, split_long), of in zip(matched, target.echoes))
+            return all(remains_of(echo, of, split_long=split_long, literal_word=literal_word)
+                       for (echo, split_long, literal_word), of in zip(matched, target.echoes))
     return False
 
 
-def remains_of(part, whole, split_long=True):
+def remains_of(part, whole, split_long=True, literal_word=None):
     """Is `part` what is left of `whole` with some of its parts taken out: its characters in order, and each of its
     words one of `whole`'s, in order ('n1 BAD' of 'n1 n2 BAD'), or (when `split_long`) what is left of a word longer
     than 16 characters, which shrink's letters round splits ('BAD' of 'aaa...BAD...bbb')? A word cut short names
@@ -794,14 +798,45 @@ def remains_of(part, whole, split_long=True):
     ': on' of 'arrow: on'): a name is words joined by . / - or :: ('a.b.c', 'src/app.py', 'v1.2'), and, when it is
     all of `whole`, by ': ' too ('arrow: on'); see is_name for what is no name ('n/a'). A name may lose its number
     words ('v1' of 'v1.2'), or go whole ('BAD' of 'load src/a.py BAD'). Data loses words freely: ',' of '1,50', '[BAD]'
-    of '[7, BAD]', '1,3' of '1,2,3', '13' of '2025-13' (no word of it starts with a letter)."""
+    of '[7, BAD]', '13' of '2025-13' (no word of it starts with a letter).
+
+    But not a short quoted value that is no copy of the input on its own and holds a word (`literal_word`, the text
+    around it in `part` as matched_echoes gives it): that value may lose only middle items of a list ('1,3' of
+    '1,2,3'; see is_list_remains), so '15' of '-15', '50' of '1,50', '5' of '0.5' and '1.3' of '1.2.3' are other
+    values. A value with no word left may go: ',' of '1,50' (and '.' of '1.5', which no rule of this shape can tell
+    from it)."""
     rest = iter(whole)
     if not all(char in rest for char in part):
         return False
+    if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):
+        return False  # a literal value with a word: '15' of '-15', '50' of '1,50', '1.3' of '1.2.3' are other values
     if NAME.fullmatch(whole.strip()) and is_name(whole):  # all of it one name ('arrow: on')
         return letter_words(part) == letter_words(whole) and is_words_of(part, whole)
     units = iter(name_units(whole))
     return all(any(unit_remains(unit, its, split_long) for its in units) for unit in name_units(part))
+
+
+LIST_ITEM_GAP = re.compile(r'\s*[,;]\s*|\s+')  # what separates the items of a list: 1,2,3  1, 2, 3  1 2 3
+
+
+def literal_remains(part, whole, lead, tail):
+    """Is `part` what is left of `whole` where a short literal value that holds a word stands between `lead` and `tail`
+    (copies of the input that run into it: 'row ' and '' in 'row 1,3')? Only that value is looked at."""
+    if not (whole.startswith(lead) and whole.endswith(tail) and len(lead) + len(tail) <= len(whole)
+            and part.startswith(lead) and part.endswith(tail)):
+        return False
+    return is_list_remains(part[len(lead):len(part) - len(tail)], whole[len(lead):len(whole) - len(tail)])
+
+
+def is_list_remains(part, whole):
+    """Is `part`, a short literal value that holds a word, `whole` with some middle items of a list taken out ('1,3'
+    of '1,2,3')? It keeps the first and the last character, and each of its items (words split at , ; and spaces, so
+    '1.2.3' is one item) is one of `whole`'s, in order. A value cut at its start or end ('15' of '-15', '50' of '1,50'),
+    or with a word taken out of one item ('1.3' of '1.2.3', '2025-31' of '2025-12-31'), is another value."""
+    if part[:1] != whole[:1] or part[-1:] != whole[-1:]:
+        return False
+    items = iter(item for item in LIST_ITEM_GAP.split(whole) if item)
+    return all(any(item == its for its in items) for item in LIST_ITEM_GAP.split(part) if item)
 
 
 NAME = re.compile(r'[./]*\w+(?:(?:[./-]|::?|: )\w+)+/?')  # a value that is all one name, 'key: value' included

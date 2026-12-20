@@ -16,7 +16,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
 from whittlelib.fingerprint import Lines, remains_of, strict, whole_alike  # noqa: E402
-from whittlelib.masking import Source, mask  # noqa: E402
+from whittlelib.masking import INPUT_WORD, Source, mask  # noqa: E402
 from whittlelib.output import InputScope  # noqa: E402
 
 
@@ -270,12 +270,14 @@ class MaskingWordsUnitTest(unittest.TestCase):
         scope = self.scope('prices.json', 'prices.whittled.json')
         orig = said.format('1,50')
         lines = Lines([orig], Source(src, is_source=False), scope)
-        for kept in (',', ',50', '1,'):
+        for kept in (',', ',50'):
             ans = said.format(kept)
             self.assertTrue(whole_alike(strict(orig, src), strict(ans, src)), kept)
             self.assertTrue(whole_alike(strict(orig, src), strict(ans, src), unordered=True), kept)  # no crash
             self.assertEqual(lines.new([ans]), '', kept)
-        for wrong in ('', ' ', '5', ';'):
+        # '1,' and '50' are no longer what is left of '1,50': a short value that still holds a word must keep the first
+        # and the last character of the copy (see test_a_short_value_that_holds_a_word_of_the_copy_is_another_value)
+        for wrong in ('', ' ', '5', ';', '1,', '50', '1'):
             ans = said.format(wrong)
             self.assertFalse(whole_alike(strict(orig, src), strict(ans, src)), wrong)
             self.assertNotEqual(lines.new([ans]), '', wrong)
@@ -288,6 +290,33 @@ class MaskingWordsUnitTest(unittest.TestCase):
         merged_src = '{"float": 1, "items": [{"price": "1,50"}]}\n'
         self.assertTrue(whole_alike(strict(orig, merged_src), strict(said.format(','), merged_src)))
         self.assertFalse(whole_alike(strict(orig, merged_src), strict(said.format(''), merged_src)))
+        for wrong in ('50', '1,', '1'):  # the word of the quoted value is no part of the input word that runs into it
+            self.assertFalse(whole_alike(strict(orig, merged_src), strict(said.format(wrong), merged_src)), wrong)
+
+    def test_a_short_value_that_holds_a_word_of_the_copy_is_another_value(self):
+        # review 3 H-1 and item 2: a short literal value with a word in it may stand for the target's copy only when
+        # it keeps the copy's first and last character and its list items ('1,3' of '1,2,3'); '15' of '-15' (the
+        # sign), '50' of '1,50', '5' of '0.5', '1.3' of '1.2.3' and '2025-31' of '2025-12-31' are other values
+        def word(part):  # what matched_echoes says of a literal value
+            return ('', '') if INPUT_WORD.search(part) else None
+        for part, whole in (('15', '-15'), ('50', '1,50'), ('5', '0.5'), ('1', '1,000'), ('3', '3.14'), ('b', 'a.b'),
+                            ('1,', '1,50'), ('1.3', '1.2.3'), ('2025-31', '2025-12-31'), ('10.0.1', '10.0.0.1'),
+                            ('12', '12:30'), ('a', 'a b'), ('3', '1,2,3'), ('2,3', '1,2,3'), ('1,2', '1,2,3')):
+            self.assertFalse(remains_of(part, whole, split_long=False, literal_word=word(part)), (part, whole))
+        for part, whole in ((',', '1,50'), (';', '1;50'), ('1,3', '1,2,3'), ('1, 3', '1, 2, 3'), ('1 3', '1 2 3'),
+                            ('1,3', '1,2,3'), ('5,9', '5,2,9'), ('1,50', '1,50')):
+            self.assertTrue(remains_of(part, whole, split_long=False, literal_word=word(part)), (part, whole))
+        scope = self.scope('in.txt', 'in.whittled.txt')
+        said = "ValueError: bad value '{}'\n"
+        for src, one, other in (('a=-15\nb=15\n', '-15', '15'), ('a=1,25\na=1,50\nb=25\nb=50\n', '1,50', '50'),
+                                ('p=0.5\nq=5\n', '0.5', '5'), ('a=1,000\nb=1\n', '1,000', '1'),
+                                ('p=3.14\nq=3\n', '3.14', '3'), ('k=a.b\nm=b\n', 'a.b', 'b'),
+                                ('d=2025-12-31\n', '2025-12-31', '2025-31'), ('v=1.2.3\n', '1.2.3', '1.3'),
+                                ('v=10.0.0.1\n', '10.0.0.1', '10.0.1')):
+            source = Source(src, is_source=False)
+            self.assertFalse(whole_alike(strict(said.format(one), source), strict(said.format(other), source)),
+                             (one, other))
+            self.assertNotEqual(Lines([said.format(one)], source, scope).new([said.format(other)]), '', (one, other))
 
     def test_a_quoted_value_made_of_input_numbers_is_compared_to_the_letter(self):
         # item 2 (review H-1): a quoted value composed from separate input numbers ('5,2' of ax=5 ay=2, '2025-13',
@@ -523,6 +552,65 @@ class MaskingWordsCliTest(CliTest):
         self.assertIn('+ ax=5', out)
         self.assertNotIn('+ bx=7', out)
         self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
+
+    def write_range_check(self, name, refused):
+        # point a is checked only when mode=strict, point b always; a value that `refused` says is refused
+        return self.write(
+            name,
+            'import sys\n'
+            'cfg = {}\n'
+            "for line in open(sys.argv[1]).read().split('\\n'):\n"
+            "    k, sep, v = line.partition('=')\n"
+            '    if sep:\n'
+            '        cfg[k.strip()] = v.strip()\n'
+            "order = (['a'] if cfg.get('mode') == 'strict' else []) + ['b']\n"
+            'for k in order:\n'
+            "    v = cfg.get(k, '0')\n"
+            f'    if {refused}:\n'
+            "        raise ValueError(f'value {v!r} is no good')\n",
+        )
+
+    def test_diff_keeps_the_sign_of_a_short_value(self):
+        # review 3 H-1 end to end: BAD fails on a=-15 (strict), b=15 fails too but is another value, not '-15' with
+        # its sign gone. Round 2 read '15' as what is left of '-15' and blamed b alone ('BAD - these fails that way 3/3')
+        prog = self.write_range_check('rg.py', 'not 0 <= int(v) <= 10')
+        good = self.write('goodr.txt', 'b=5\nmode=lax\na=5\n')
+        bad = self.write('badr.txt', 'b=15\nmode=strict\na=-15\n')
+        code, out = whittle('diff', good, bad, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 3 changes cause it', out)
+        self.assertIn('+ a=-15', out)
+        self.assertNotIn('+ b=15', out)
+        self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
+
+    def test_diff_keeps_the_first_item_of_a_short_list_value(self):
+        # review 3 H-1: '50' is no remains of '1,50' (b=50 refused too, with a different value)
+        prog = self.write_range_check('pv.py', "'50' in v.split(',')")
+        good = self.write('goodv.txt', 'b=25\nmode=lax\na=1,25\n')
+        bad = self.write('badv.txt', 'b=50\nmode=strict\na=1,50\n')
+        code, out = whittle('diff', good, bad, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 3 changes cause it', out)
+        self.assertIn('+ a=1,50', out)
+        self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
+
+    def test_shrink_keeps_the_sign_of_a_short_value(self):
+        # review 3 H-1: x=-15 is out of range from below; round 2 shrank it to x=15 (out of range from above) and
+        # said verified
+        prog = self.write(
+            'rs.py',
+            'import sys\n'
+            "for line in open(sys.argv[1]).read().split('\\n'):\n"
+            "    k, sep, v = line.partition('=')\n"
+            "    if sep and k.strip() == 'x':\n"
+            '        if not 0 <= float(v) <= 10:\n'
+            "            raise ValueError(f'value {v.strip()!r} out of range 0..10')\n",
+        )
+        path = self.write('neg.txt', 'name=demo\nx=-15\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'neg.whittled.txt')).strip(), b'x=-15')
 
     def test_shrink_drops_middle_number_from_quoted_numeric_list(self):
         # item 3 (review M-2) end to end: a quoted numeric list shrinks from '1,2,3' to '1,3' and stays verified

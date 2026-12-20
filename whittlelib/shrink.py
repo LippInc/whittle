@@ -348,7 +348,9 @@ def shrink(args, runner):
     if (original and checked.verified and not in_place
             and (not data or uses_stdin(runner)) and has_room(runner, 1)):
         run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
-        checked.disk_checked, checked.ignored_input = reads_original(run_answer, place, target)
+        checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
+            reads_original(run_answer, place, data, target, runner)
+        )
     for line in [place.put_back()] + siblings.remove():
         if line:
             print(line, file=sys.stderr)
@@ -376,23 +378,54 @@ def shrink(args, runner):
     return 0 if checked.verified and not saved.error else 1
 
 
-def reads_original(run_answer, place, target):
+def reads_original(run_answer, place, data, target, runner):
     """A verified answer checked without running in place (every verified stdin answer, or an empty
-    verified `{}` answer): run the answer once with the original file emptied on disk. Cost: one
-    extra run per verified stdin answer (and per empty verified `{}` answer). Returns
-    `(probed, changed)`: `probed` is True when the disk check ran; `changed` is the probe's
-    outcome when emptying the original changed the failure (so the command read the original from
-    disk and the answer is NOT verified), else None."""
+    verified `{}` answer): run the answer once with `data` written in the original's place on disk
+    (emptying the original for an empty answer; putting the answer in its place for a non-empty
+    stdin answer). Cost: one extra run on the happy path; up to two more runs only on a mismatch to
+    tell a flaky run from reading the original from disk. Returns `(probed, ignored, flaky, error)`:
+    - `(True, None, None, None)`: disk check ran and matched the target (verified).
+    - `(True, probe, None, None)`: `data` in place consistently changed the failure, and putting the
+      original back reproduced the target (the command reads the original from disk).
+    - `(True, None, probe, None)`: the probe changed on one run, but retrying with `data` in place
+      reproduced the target or putting the original back also failed to reproduce it (flaky).
+    - `(False, None, None, reason)`: the disk check could not run or finish; answer is NOT verified."""
+    name = os.path.basename(place.path)
+
+    def alike(outcome):
+        return same_in_full(target, outcome) \
+            and (target.lines is None or not target.lines.new([outcome.text or '']))
+
     try:
         place.take()
-    except OSError:
-        return False, None
-    place.write(b'')
+    except OSError as error:
+        return False, None, None, f'could not move {name} aside: {error.strerror or error}'
+    try:
+        place.write(data)
+    except OSError as error:
+        return False, None, None, f'could not write {name}: {error.strerror or error}'
     probe = run_answer().outcome
-    if same_in_full(target, probe) \
-            and (target.lines is None or not target.lines.new([probe.text or ''])):
-        return True, None
-    return True, probe
+    if alike(probe):
+        return True, None, None, None
+    # One mismatch could be a flaky run rather than reading the original from disk: retry once with
+    # `data` still in place, then put the original back and confirm the target still reproduces.
+    if not has_room(runner, 1):
+        return False, None, None, (f'--max-runs {runner.args.max_runs} ran out before whittle '
+                                   'could confirm the change')
+    try:
+        place.write(data)
+    except OSError as error:
+        return False, None, None, f'could not write {name}: {error.strerror or error}'
+    if alike(run_answer().outcome):
+        return True, None, probe, None
+    if place.put_back():
+        return False, None, None, f'could not put {name} back to confirm the change'
+    if not has_room(runner, 1):
+        return False, None, None, (f'--max-runs {runner.args.max_runs} ran out before whittle '
+                                   'could confirm the change')
+    if alike(run_answer().outcome):
+        return True, probe, None, None
+    return True, None, probe, None
 
 
 def runs_as_here(runner, target, copied, side, name, place, siblings):
@@ -481,16 +514,30 @@ def verdict(checked, runner):
         return ('NOT verified: the stricter search stopped before it could shrink the input\n'
                 f'the earlier search found {prev_what}, which was set aside because '
                 f'it {prev_reason}')
+    if checked.disk_error is not None:
+        name = os.path.basename(runner.args.inputs[0])
+        return (f'NOT verified: whittle could not check whether the command also reads {name} '
+                f'from disk ({checked.disk_error})')
+    if checked.disk_flaky is not None:
+        return (f'NOT verified: the answer failed as the target in {checked.confirmed}/{runs} '
+                f'{noun(runs, "run")}, but then ended with {checked.disk_flaky} on an extra check '
+                'run, so the failure is flaky (`whittle check` shows how often) or depends on '
+                'something outside the input' + checked.late)
     if checked.ignored_input is not None:
         name = os.path.basename(runner.args.inputs[0])
         if uses_stdin(runner):
-            how = (f'the command reads {name} from disk too, so the answer reproduces only with '
-                   f'{name} unchanged on disk'
-                   if checked.answer else f'the command reads {name} from disk instead of stdin')
+            if checked.answer:
+                return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "
+                        f"but putting the answer in place of {name} on disk changed the failure "
+                        f"({checked.ignored_input})\n"
+                        f"the command reads {name} from disk too, so the answer does not reproduce "
+                        f"when used as {name}: if it takes a file path, pass `{{}}`; if it reads "
+                        f"{name} by name, use `whittle diff GOOD BAD -- ...` on two folders")
             return (f"NOT verified: no `{{}}` in the command, so whittle sent candidates on stdin, "
                     f"but emptying {name} on disk changed the failure ({checked.ignored_input})\n"
-                    f"{how}: if it takes a file path, pass `{{}}`; if it reads {name} by name, "
-                    'use `whittle diff GOOD BAD -- ...` on two folders')
+                    f"the command reads {name} from disk instead of stdin: if it takes a file path, "
+                    f"pass `{{}}`; if it reads {name} by name, use `whittle diff GOOD BAD -- ...` "
+                    'on two folders')
         return (f"NOT verified: the command ignored the candidate passed for `{{}}` and read "
                 f"{name} from disk instead (emptying {name} changed the failure to: "
                 f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "

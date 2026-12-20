@@ -250,6 +250,8 @@ class Checked:
         self.max_runs = runner.args.max_runs
         self.ignored_input = None
         self.disk_checked = False
+        self.disk_error = None
+        self.disk_flaky = None
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
@@ -264,8 +266,9 @@ class Checked:
     def verified(self):
         """Did every run of the check fail as the target, in full, printing nothing the original
         never did?"""
-        return not self.budget_exhausted and self.ignored_input is None \
-            and self.confirmed == self.verified_runs and not self.new
+        return (not self.budget_exhausted and self.ignored_input is None
+                and self.disk_error is None and self.disk_flaky is None
+                and self.confirmed == self.verified_runs and not self.new)
 
     @property
     def label(self):

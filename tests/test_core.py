@@ -1240,6 +1240,21 @@ class Round4FormatsTest(unittest.TestCase):
             scope = InputScope(link, paths=[os.path.join(link, 'data.json')], names=['data.json'])
             self.assertTrue(scope.is_input(os.path.join(os.path.realpath(link), 'data.json')))
 
+    def test_an_input_file_reached_through_a_link_is_still_the_input_by_its_resolved_path(self):
+        # the same, for a file given by the link (a project reached through one): the program names it resolved, and no
+        # run folder or input name is there to tell it
+        with tempfile.TemporaryDirectory() as real, tempfile.TemporaryDirectory() as root:
+            link = real + '-link'
+            if os.name == 'nt':
+                subprocess.run(['cmd', '/c', 'mklink', '/J', link, real], capture_output=True, check=True)
+            else:
+                os.symlink(real, link)
+            self.addCleanup(os.rmdir if os.name == 'nt' else os.remove, link)
+            scope = InputScope(root, paths=[os.path.join(link, 'data.json')])
+            self.assertTrue(scope.is_input(os.path.join(os.path.realpath(link), 'data.json')))
+            self.assertTrue(scope.is_input(os.path.join(link, 'data.json')))
+            self.assertFalse(scope.is_input(os.path.join(os.path.realpath(link), 'other.json')))
+
     def test_a_rust_panic_keeps_its_program_place_in_every_form(self):
         # round 5, tester B t19 (a named thread, its id, a Windows drive: the place was masked) and t04
         # (RUST_BACKTRACE=1: frame `8: core::hint::black_box` was read as the error, at panicking.rs)
@@ -1515,6 +1530,23 @@ class LinesTest(unittest.TestCase):
         # the input's name without its extension (tester B t17, pylint), but not another name
         self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.whittled\n'), '')
         self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progress\n'), '')
+
+    def test_the_inputs_name_with_or_without_its_extension_or_in_another_case_is_one_name(self):
+        # a tool that names the input module by its stem (pylint's `Module prog`) in one run and by its file in another,
+        # or in the other case on a system that ignores it, did not print another line
+        self.assertEqual(self.new(['*** Module prog\n'], '*** Module prog.rs\n'), '')
+        self.assertEqual(self.new(['*** Module Prog\n'], '*** Module prog\n'), '')
+        self.assertEqual(self.new(['*** Module prog.rs\n'], '*** Module PROG\n'), '')
+        self.assertNotEqual(self.new(['*** Module prog\n'], '*** Module progs.rs\n'), '')
+
+    def test_a_folder_named_like_the_inputs_name_is_a_folder_not_the_input(self):
+        # `Orders.whittled\Orders.java`: the input's name without its extension, followed by a slash, is a folder of the
+        # program's own, and reads as a path like any other (the line's `<path>:N`), not as `<input>`
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['prog.rs', 'prog.whittled.rs'])
+        lines, _ = Lines(['error in prog/mod.rs:3\n'], Source(''), scope).lines('error in prog/mod.rs:3\n')
+        self.assertEqual(lines[0][1], 'error in <path>:N')
+        self.assertEqual(self.new(['error in prog/mod.rs:3\n'], 'error in other/mod.rs:3\n'), '')
+        self.assertNotEqual(self.new(['error in prog/mod.rs:3\n'], 'error in other/mod.rs:3\nerror in prog.rs:3\n'), '')
 
     def test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more(self):
         original = 'error[E0308]: mismatched types\n --> prog.rs:3:9\n  |\n3 |     let x: i32 = "a";\n' \
@@ -2795,6 +2827,68 @@ class Round6Test(unittest.TestCase):
         rs = b'fn one(customer: &str) -> String { x }'
         rs_rems = [[b''.join(u) for u, can in r([rs]) if can] for r in item_rounds(rs)]
         self.assertTrue(any(b'customer: &str' in items for items in rs_rems), rs_rems)
+
+    def test_a_failure_about_the_inputs_own_folder_named_like_a_work_folder_is_not_whittles(self):
+        # class 4e: only a failure about a whittle work folder is whittle's doing. A folder the input lies in is the
+        # user's own, though it be named like one (a project folder `whittle-...` under the temp folder here)
+        runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False))
+        try:
+            home = os.path.join(tempfile.gettempdir(), 'whittle-abcdefgh', 'cfg.ini')
+            about = f"FileNotFoundError: No such file or directory: '{os.path.dirname(home)}'\n"
+            runner.inputs = InputScope(runner.workspace.root, paths=[home])
+            self.assertFalse(getattr(runner.fingerprint(1, about), 'own_folder', None))
+            # the same line about a folder so named that is not the input's is whittle's doing (another whittle's)
+            runner.inputs = InputScope(runner.workspace.root, paths=[os.path.join(tempfile.gettempdir(), 'cfg.ini')])
+            self.assertTrue(getattr(runner.fingerprint(1, about), 'own_folder', None))
+        finally:
+            runner.close()
+
+    def test_a_loggers_line_under_a_python_message_is_not_part_of_it(self):
+        # class 2 (Python logging): what follows an exception's message past a blank line is the message's, but a
+        # logger's status line printed there is the program's own output: it changes from run to run, and split one
+        # failure in two
+        said = ('Traceback (most recent call last):\n  File "x.py", line 1, in <module>\n'
+                'ValueError: Invalid configuration\n\n{after}')
+        for after in ('INFO: flushed 3 rows\n', '2026-12-19 20:00:01 INFO worker: flushed 3 rows\n',
+                      '{"level":30,"msg":"flushed 3 rows"}\n'):
+            self.assertEqual(signature(said.format(after=after)), 'ValueError: Invalid configuration in <module>', after)
+        # a logger's error line is no status line: it stays in what is compared
+        self.assertIn('disk full', signature(said.format(after='ERROR: disk full\n')))
+
+    def test_a_loggers_line_between_an_errors_message_and_its_frames_is_not_part_of_it(self):
+        # class 2 (Node): a message above a blank line, and under the blank line the program's own logger line before the
+        # frames. The logger's status line changes from run to run and is no part of the message; its error line is
+        stack = ('    at validate (C:\\app\\ledger.js:8:11)\n'
+                 '    at Module._compile (node:internal/modules/cjs/loader:1:1)\n')
+        said = 'Error: Invalid configuration\n\n{log}\n' + stack
+        for log in ('INFO: flushed 3 rows', 'INFO: flushed 9 rows now', '{"level":30,"msg":"flushed 3 rows"}'):
+            self.assertEqual(signature(said.format(log=log)), 'Error: Invalid configuration in validate', log)
+        self.assertIn('disk full', signature(said.format(log='ERROR: disk full')))
+
+    def test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line(self):
+        # class 2 (error_lines): with neither traceback nor diagnostic, the error line is the last one that looks like
+        # an error. A logger's status line printed after it holds words like `failure` or `error`, and was taken for it
+        for noise in ('INFO: retrying after failure\n', '2026-12-19 20:00:01 INFO worker: still failing\n',
+                      '{"level":30,"msg":"giving up after error"}\n'):
+            self.assertEqual(signature('Divide by zero error.\n' + noise), 'Divide by zero error.', noise)
+        # a logger's error line is never left out: last, it is the error
+        self.assertIn('bad checksum',
+                      signature('Divide by zero error.\n2026-12-19 20:00:01 ERROR worker: bad checksum\n'))
+
+    def test_an_answer_that_keeps_a_banners_heading_alone_loses_the_first_error(self):
+        # class 3 (Elm, CMake): the blank line under a banner heading is crossed, so the paragraph under the heading is
+        # part of its first error: the heading alone is not that error
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['Main.elm'])
+        elm = ('-- TYPE MISMATCH -------------------------------------------- src/Main.elm\n\n'
+               'The 1st argument to `add` is not what I expect:\n'
+               '    4| add "one" 2\n'
+               'This argument is a String, but `add` needs an Int.\n\n'
+               '-- NAMING ERROR --------------------------------------------- src/Main.elm\n\n'
+               'I cannot find a `missing` variable.\n')
+        first = elm.split('-- NAMING ERROR', 1)[0]
+        self.assertEqual(Lines([elm], Source('add "one" 2'), scope).new([first]), '')  # the whole first error
+        heading = first.split('\n\n', 1)[0] + '\n\n'
+        self.assertNotEqual(Lines([elm], Source('add "one" 2'), scope).new([heading]), '')
 
 
 class Round6ReviewTest(unittest.TestCase):

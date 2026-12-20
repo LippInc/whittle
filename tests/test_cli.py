@@ -180,6 +180,34 @@ class ShrinkTest(CliTest):
         done = subprocess.run([PY, script, os.path.join(self.dir, 'table.whittled.json')], capture_output=True)
         self.assertIn("KeyError: 'item 2'", done.stderr.decode(), out)
 
+    def test_single_line_json_loses_whole_bracketed_parts_in_few_runs(self):
+        # the bracket rounds. The item rounds (round 6) find the same answer without them, only slower: this table took
+        # 116 runs instead of 91 with -j 1, so the 250 above no longer saw them go
+        rows = [{'item 1': f'row {i}', 'item 2': i + 0.5} for i in range(16)]
+        del rows[11]['item 2']
+        path = self.write('table.json', json.dumps({'rows': rows}))  # single-line JSON
+        script = self.write('sum_items.py', 'import json, sys\n\ndef total(rows):\n    s = 0\n'
+                            '    for row in rows:\n        label = row["item 1"]\n        s += row["item 2"]\n'
+                            '    return s\nprint(total(json.load(open(sys.argv[1]))["rows"]))\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')  # -j 1: the same runs on every machine
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'item 2' in total", out)
+        self.assertLess(len(read(os.path.join(self.dir, 'table.whittled.json'))), 30)
+        runs = int(re.search(r'in (\d+) runs', out)[1])
+        self.assertLess(runs, 100, out)
+
+    def test_commas_left_leading_by_removed_items_are_tidied_in_one_run(self):
+        # items taken out of the front of a list leave `[, , x25` : the tidy drops all those commas, not one at a time,
+        # or each of the candidates that leaves two or more in front is a run lost (15 runs here, 17 when it drops one)
+        items = ', '.join('BOOM' if i == 25 else f'x{i}' for i in range(40))
+        script = self.write('names.py', 'import collections, sys\nt = open(sys.argv[1]).read()\n'
+                            'eval(t, {}, collections.defaultdict(int))  # a SyntaxError for `[, x]`, another failure\n'
+                            'if "BOOM" in t:\n    raise ValueError("boom")\n')
+        code, out = whittle('shrink', self.write('list.txt', f'[{items}]'), '-j', '1', '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'list.whittled.txt')), b'BOOM')
+        self.assertLessEqual(int(re.search(r'in (\d+) runs', out)[1]), 16, out)
+
     def test_octal_and_consecutive_escapes_keep_their_bug(self):
         # octal (\777 vs \444) and consecutive (\x81\x82 vs \x91\x92) escapes became <path> and shrank to 0 bytes
         path = self.write('oct.txt', 'HEADER\nnoise1\nnoise2\nBAD_OCT\n')
@@ -309,6 +337,20 @@ class ShrinkTest(CliTest):
                                        'else: sys.exit(0)\nprint("LOG_LINE\\n" * 12000)\nsys.stdout.flush()\n'
                                        'sys.stderr.write(said)\nsys.stderr.flush()\nprint("LOG_LINE\\n" * 12000)\n'
                                        'sys.exit(1)\n')
+        code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: RuntimeError: real crash', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
+
+    def test_an_error_on_stderr_survives_a_flood_of_error_looking_lines_on_stdout(self):
+        # the middle of a long stream is searched for error lines, 100 at most. In one merged stream the error would sit
+        # among 6000 `failed` lines before it, past those 100 and in neither end: the streams are read apart
+        script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
+                                       'if "HEADER" not in d: said = "ValueError: missing header\\n"\n'
+                                       'elif "BOOM" in d: said = "RuntimeError: real crash\\n"\n'
+                                       'else: sys.exit(0)\nsys.stdout.write("failed to retry\\n" * 6000)\nsys.stdout.flush()\n'
+                                       'sys.stderr.write(said)\nsys.stderr.flush()\n'
+                                       'sys.stdout.write("failed to retry\\n" * 6000)\nsys.exit(1)\n')
         code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('target: exit 1: RuntimeError: real crash', out)
@@ -1301,6 +1343,46 @@ class DiffTest(CliTest):
         self.assertIn(f"1 of 2 changes cause it", out)
         self.assertIn(f"    -     {alpha!r}: 1,\nverified: GOOD + these fails as the target 3/3; BAD - these fails that way "
                       '0/3\nso reverting just these ends this failure', out)
+
+    def test_a_diff_search_again_runs_no_candidate_the_first_search_ran(self):
+        # the same as shrink's: the second search of a diff takes the outcome of a candidate the first one ran from the
+        # first's run, and runs only the others. diff --env, where a candidate is the set of variables chosen (a file
+        # diff's rounds make new changes for most candidates). BAD fails on T_A2's value; GOOD + T_A1's fails on another
+        # one: searched again. 20 runs with each candidate run once, 23 when the second search runs them again
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+        prog = self.write('prog.py', 'import os\n'
+                          'for k in ("T_A2", "T_A1"):\n'
+                          '    if os.environ.get(k, "ok") != "ok":\n'
+                          '        raise ValueError(f"bad value {os.environ[k]!r}")\n')
+        fill = ''.join(f'T_F{i}=%d\n' for i in range(8))  # eight changes that matter to nothing: the rounds try many sets
+        good = self.write('good.env', 'T_A1=ok\nT_A2=ok\n' + fill % ((0,) * 8))
+        bad = self.write('bad.env', f'T_A1={beta}\nT_A2={alpha}\n' + fill % ((1,) * 8))
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--', PY, prog)
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle searches again from the start, comparing whole errors', out)
+        self.assertIn('1 of 10 changes cause it', out)
+        self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 21, out)
+
+    def test_a_second_search_that_would_run_out_of_runs_is_not_begun(self):
+        # --max-runs 19 pays for the first search and its check, not for a second search: the first answer, which fails
+        # with another whole error, is reported NOT verified as it is. (With 30 runs the second search is made.)
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+        prog = self.write('prog.py', 'import os\n'
+                          'for k in ("T_A2", "T_A1"):\n'
+                          '    if os.environ.get(k, "ok") != "ok":\n'
+                          '        raise ValueError(f"bad value {os.environ[k]!r}")\n')
+        fill = ''.join(f'T_F{i}=%d\n' for i in range(8))
+        good = self.write('good.env', 'T_A1=ok\nT_A2=ok\n' + fill % ((0,) * 8))
+        bad = self.write('bad.env', f'T_A1={beta}\nT_A2={alpha}\n' + fill % ((1,) * 8))
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--max-runs', '19', '--', PY, prog)
+        self.assertEqual(code, 1, out)
+        self.assertIn('NOT verified: GOOD + these fails as the target 0/3', out)
+        self.assertIn('it fails as the target by its fingerprint, but with another whole error', out)
+        self.assertNotIn('searches again', out)
+        self.assertNotIn('stopped early', out)
+        code, out = whittle('diff', good, bad, '--env', '-j', '1', '--max-runs', '30', '--', PY, prog)
+        self.assertEqual(code, 0, out)
+        self.assertIn('searches again', out)
 
     def test_diff_drops_a_whole_added_if_block(self):
         # pytest #15412 in small: an added function body with two checks; only the second one fails. Line by line,
@@ -2471,6 +2553,21 @@ class Round6CliTest(CliTest):
         self.assertIn('2 of 3 changes cause it', out)
         self.assertIn('so reverting just these ends this failure\n', out)
         self.assertNotIn('broken revert', out)
+
+    def test_a_set_of_names_printed_in_a_random_order_is_one_failure(self):
+        # class 5e: names in braces that no quote or number marks (masking sorts quoted items and numbers itself) come
+        # in another order every run; the original's runs would be five different failures, and no answer would match
+        prog = self.write('names.py', 'import random, sys\n'
+                          't = open(sys.argv[1], encoding="utf-8").read()\n'
+                          'if "BOOM" in t:\n'
+                          '    names = ["red", "green", "blue", "amber", "violet", "cyan"]\n'
+                          '    random.shuffle(names)\n'
+                          '    raise ValueError("unknown tags {" + ", ".join(names) + "}")\n')
+        code, out = whittle('shrink', self.write('tags.txt', 'a' * 30 + 'BOOM' + 'b' * 30), '-j', '2', '--runs', '5',
+                            '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'tags.whittled.txt')), b'BOOM')
+        self.assertIn('verified: fails as the target in 5/5 runs', out)
 
     def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
         # class 5a (message with random token + long echoed input shrinks to minimal input)

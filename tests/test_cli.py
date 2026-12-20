@@ -1396,7 +1396,7 @@ class DiffTest(CliTest):
     def test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran(self):
         # the same for two files: the by-hunk round refined every edit a second time, so no
         # candidate from round 2 on was known again by diff's memory and the second search ran them all again. Ten
-        # one-line changes, each between kept lines; the answer is A2's. 24 runs here, 27 when they run again
+        # one-line changes, each between kept lines; the answer is A2's. 25 runs here, 28 when they run again
         alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
 
         def prog(a1, a2, f):
@@ -1405,7 +1405,9 @@ class DiffTest(CliTest):
                 lines += [f'F{i} = {f}\n', '# keep\n']
             return ''.join(lines) + 'for v in (A2, A1):\n    if v != "ok":\n        raise ValueError(f"bad value {v!r}")\n'
         good, bad = self.write('g.py', prog('ok', 'ok', 0)), self.write('b.py', prog(beta, alpha, 1))
-        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, '{}')
+        # --timeout 60: no run is near it, and with one given a run that a loaded machine slows past the timeout whittle
+        # would set (3x the slowest first run + 1 s) is not run again: that extra run made 26 of the 25 counted below
+        code, out = whittle('diff', good, bad, '-j', '1', '--timeout', '60', '--', PY, '{}')
         self.assertEqual(code, 0, out)
         self.assertIn('so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('1 of 10 changes cause it', out)

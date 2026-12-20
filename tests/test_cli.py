@@ -1278,13 +1278,13 @@ class DiffTest(CliTest):
         os.remove(os.path.join(repo, 'main'))
         self.write('repo/main/a.txt', 'a folder named like the branch\n')
         code, out = whittle('diff', 'main~1', 'main', '--', PY, '-c', touch, cwd=repo)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('whittle: main is a folder here and also a git revision', out)
         folder, file = os.path.dirname(self.write('gdir/ok.txt', 'ok\n')), self.write('bfile.txt', 'ok\nBAD\n')
         for good, bad, said in ((folder, file, 'GOOD is a folder and BAD is a file'),
                                 (file, folder, 'GOOD is a file and BAD is a folder')):
             code, out = whittle('diff', good, bad, '--', PY, '-c', touch, cwd=self.dir)
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 4, out)
             self.assertIn(f'whittle: {said}; diff compares two files, or two trees (folders or git revisions)', out)
         self.assertFalse(os.path.exists(os.path.join(repo, 'TOUCHED')) or os.path.exists(os.path.join(self.dir, 'TOUCHED')))
         self.assertCleanExit(out)

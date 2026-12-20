@@ -195,7 +195,7 @@ class PlacesTest(CliTest):
 
     def test_a_build_output_a_run_leaves_is_seen_by_the_next_as_yours_is(self):
         # a failed compile leaves the last run's `prog` behind (`cc -o prog {}; ./prog`). The lead's
-        # rule (loc-r8, R1): no reset between runs, as the user's own runs see it; what whittle
+        # rule: no reset between runs, as the user's own runs see it; what whittle
         # says of the answer must then be what the user's next run of it in that folder shows
         self.write('make.py', 'import os, sys\nsrc = open(sys.argv[1]).read()\n'
                               'try:\n    compile(src, "x", "exec")\n'

@@ -151,7 +151,7 @@ class InputFolderTest(unittest.TestCase):
             self.assertEqual(self.scope.normalize(hostile), hostile)  # a NUL in a path, a long one: no crash, kept
 
     def test_a_run_of_slashes_is_read_in_bounded_time(self):
-        # driver's review: FOLDER_PART ending in `[\\/]+`, repeated, read n slashes in 2^n steps (24: 1.4 s; a 40-slash
+        # review: FOLDER_PART ending in `[\\/]+`, repeated, read n slashes in 2^n steps (24: 1.4 s; a 40-slash
         # comment banner quoted in a compiler error never ended)
         scope = InputScope(tempfile.gettempdir(), paths=[os.path.abspath('stats.py')], names=['stats.py'])
         for text in [' ' + '/' * 40 + ' x', ' ' + '/' * 40 + 'stats.pyc', ' ' + '\\' * 40 + 'stats.pyc',

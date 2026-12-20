@@ -322,7 +322,7 @@ class SignatureTest(unittest.TestCase):
         self.assertEqual(mask("KeyError: 'tmpxu30sxln'"), 'KeyError: <str>')
 
     def test_mask_keeps_keys_in_any_script(self):
-        # held-out attacker 6: KeyError 'žanr' and 'šokk' both read <str>, and the shrink drifted to the other key
+        # a held-out try: KeyError 'žanr' and 'šokk' both read <str>, and the shrink drifted to the other key
         for a, b in (('žanr', 'šokk'), ('цена', 'имя'), ('価格', '名前')):
             self.assertEqual(mask(f"KeyError: '{a}'"), f"KeyError: '{a}'")
             self.assertNotEqual(mask(f"KeyError: '{a}'"), mask(f"KeyError: '{b}'"))
@@ -794,7 +794,7 @@ class FormatsTest(unittest.TestCase):
         self.assertLess(sum(len(line) for line in failure(long)[0]), MESSAGE_TAIL + 100)
         for runner in ('\n\nFAILED t.py::test_a - ConfigError: x', '\n\nFAIL: test_a (t.Case)\n'):  # no rule above
             self.assertNotIn('FAIL', signature(PY_TRACE.format(said='ConfigError: x\n\nport') + runner))
-        # what the program prints right under the message, with no blank line, is still not part of it (row r6)
+        # what the program prints right under the message, with no blank line, is still not part of it
         self.assertEqual(signature(PY_TRACE.format(said='ValueError: negative amount\ncleanup: released lock of job abcdef')),
                          'ValueError: negative amount in validate')
 

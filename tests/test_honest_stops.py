@@ -233,7 +233,7 @@ class HonestStopsTest(CliTest):
         self.assertIn('diff two folders', after)
 
     def test_timeout_target_reading_disk_is_not_verified(self):
-        # MED-1: a timeout target must not skip the disk-read check; a hang that depends on the
+        # a timeout target must not skip the disk-read check; a hang that depends on the
         # original file on disk must NOT verify a 0-byte answer.
         helper_src = 'import time\nwhile True:\n    time.sleep(0.1)\n'
         self.write('hang/helper.py', helper_src)
@@ -251,7 +251,7 @@ class HonestStopsTest(CliTest):
         self.assertFalse(os.path.exists(os.path.join(hang_dir, 'helper.whittled.py')), out)
 
     def test_timeout_target_in_stdin_mode_includes_stdin_hint(self):
-        # MED-1 (hint): a timeout target in stdin mode must still mention stdin in hint().
+        # a timeout target in stdin mode must still mention stdin in hint().
         path = self.write('hang.txt', 'hello\nworld\n')
         code, out = whittle('shrink', path, '--timeout', '0.3', '--runs', '2',
                             '--', PY, '-c', 'import time; time.sleep(5)')
@@ -273,7 +273,7 @@ class HonestStopsTest(CliTest):
         self.assertIn('on stdin', after)
 
     def test_stdin_non_empty_answer_depending_on_disk_is_not_verified(self):
-        # MED-2: in stdin mode, run the disk-emptying probe for every verified answer, not only
+        # in stdin mode, run the disk-emptying probe for every verified answer, not only
         # 0-byte ones. A command reading stdin AND helper.py from disk must NOT verify. The
         # answer stays saved and printed under the refusal (LOW-1, round 3): the refusal costs
         # the wording, not the answer.
@@ -529,7 +529,7 @@ class HonestStopsTest(CliTest):
         return lambda: k.CloseHandle(handle)
 
     def test_disk_probe_cannot_move_original_aside_is_not_verified(self):
-        # PRE-HIGH-1: when the disk check is needed but place.take() raises OSError (e.g. original
+        # when the disk check is needed but place.take() raises OSError (e.g. original
         # held open without share-delete on Windows, or unwritable folder on POSIX), whittle must
         # NOT print `verified`, must explain why in plain words, and must exit 1.
         helper_src = (
@@ -563,7 +563,7 @@ class HonestStopsTest(CliTest):
         self.assertEqual(read(helper_path), helper_src.encode())
 
     def test_stdin_answer_working_on_disk_too_is_verified(self):
-        # NEW-MED-1: for a non-empty stdin answer, the disk probe writes the ANSWER (not b'') in
+        # for a non-empty stdin answer, the disk probe writes the ANSWER (not b'') in
         # the original's place on disk, so both (a) a command reading stdin + file where the answer
         # itself reproduces on disk, and (b) an unshrunk original under tight --max-runs, verify.
         # (a) Reads stdin AND helper.py; answer `BAD` reproduces when put in helper.py's place.
@@ -605,7 +605,7 @@ class HonestStopsTest(CliTest):
         self.assertEqual(read(os.path.join(c1m8_dir, 'helper.whittled.py')), helper_src.encode())
 
     def test_flaky_disk_probe_does_not_blame_disk(self):
-        # NEW-MED-2: a flaky pass on the disk-probe run must NOT blame the disk.
+        # a flaky pass on the disk-probe run must NOT blame the disk.
         # (a) Passes on exactly its 13th call (the probe run), then fails on call 14.
         counter_a = os.path.join(self.dir, 'fl_a_count.txt')
         self.write('fl_a/data.txt', 'one\nBAD\nthree\n')
@@ -729,7 +729,7 @@ class HonestStopsTest(CliTest):
             self.assertNotIn('NOT verified', out)
 
     def test_slow_probe_run_on_a_busy_machine_still_verifies(self):
-        # MED-1 (round 3): the probe runs get the same patience a check run gets past whittle's
+        # the probe runs get the same patience a check run gets past whittle's
         # own timeout (Runner.repeat): with no --timeout, a run past the 3x-slowest+1 s timeout
         # whittle set itself runs once more at PATIENCE times as long before 'timeout' counts.
         # One slow run on a busy machine must not refuse a right answer, nor blame the disk.

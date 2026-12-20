@@ -334,7 +334,7 @@ def go_panic(text, inputs=None):
     its goroutines (` [recovered]` and each `\\tpanic: ` raised while it ran), and the innermost frame of the first
     goroutine that is the program's (not Go's runtime nor its test runner), with its place when that is not the input.
     None when the output holds no such crash. Read by its frame line alone, `index out of range [12] with length 10`
-    and a nil dereference on one line were one failure (c36)."""
+    and a nil dereference on one line were one failure."""
     for head in GO_PANIC.finditer(text):
         stack = GOROUTINE.search(text, head.start())
         if not stack:

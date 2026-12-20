@@ -1,5 +1,5 @@
-"""A fresh attacker's breaks on 340d5ef (kickoff/free/strict-c/attack-fresh-report.md): c36, Go's panic read by its
-frame line alone; c33, Rust's HashMap printed in a new order each run; c05, jq's `name/0` masked as a path.
+"""What a fresh test set broke: Go's panic read by its
+frame line alone; Rust's HashMap printed in a new order each run; jq's `name/0` masked as a path.
 
 Run from the repository root:   python -m unittest discover -s tests -p test_fresh.py
 """
@@ -23,8 +23,8 @@ except ImportError:
 from whittlelib.scope import InputScope  # noqa: E402
 
 
-# Go's own output, as `go run` printed it on GitHub's Linux runner (q41fresh/out/ci/c36-go-panic-same-line.pre.txt
-# and c15-go-data.pre.txt); no Go is installed where these tests were written
+# Go's own output, as `go run` printed it on GitHub's Linux runner; no Go is installed where these tests were
+# written
 C36_INDEX = ('panic: runtime error: index out of range [12] with length 10\n\n'
              'goroutine 1 [running]:\nmain.main()\n'
              '\t/home/runner/work/_temp/work/c36-go-panic-same-line/main.go:41 +0x43e\nexit status 2\n')
@@ -72,7 +72,7 @@ class GoPanicTest(unittest.TestCase):
         self.assertNotIn('in main', signature('panic: not really\nexit status 1\n'))
 
 
-# c36 in small, for a CLI run without Go: the program's lines as main.go reads them, its crashes printed as Go prints
+# The Go panic in small, for a CLI run without Go: the program's lines as main.go reads them, its crashes printed as Go prints
 # them, exit 1 as `go run` exits. `n K` makes K empty slots, `node I V` fills one, `edge A B` links A to B (line 41).
 GRAPH = r'''import sys
 nodes = None
@@ -118,7 +118,7 @@ class GoPanicShrinkTest(CliTest):
         self.assertNotIn(b'edge 7', answer, out)
 
 
-# rustc --test's report of the attacker's registry.rs (q41fresh/cases/c33-rust-hashmap-order), run twice here with
+# rustc --test's report of a fresh test's registry.rs, run twice here with
 # rustc 2021 edition on Windows: the HashMap printed in another order each run
 C33 = ('running 3 tests\ntest tests::counts_services ... ok\ntest tests::all_services_are_healthy_after_restart ... FAILED\n'
        'test tests::sum_is_55 ... ok\n\nfailures:\n\n---- tests::all_services_are_healthy_after_restart stdout ----\n\n'
@@ -171,7 +171,7 @@ class PrintedMapTest(unittest.TestCase):
         self.assertLess(time.process_time() - start, 2)
 
 
-# c33 in small: six services in the program, those the input marks down are down, and the failure prints the registry
+# Rust's HashMap in small: six services in the program, those the input marks down are down, and the failure prints the registry
 # as Rust prints a HashMap, in a new order each run
 REGISTRY = r'''import random, sys
 up = {name: True for name in ["auth", "billing", "search", "mail", "cache", "queue"]}
@@ -231,7 +231,7 @@ class ArityTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which('jq'), 'jq not installed')
 class JqShrinkTest(CliTest):
     def test_an_undefined_function_keeps_its_arity_in_the_answer(self):
-        # c05: the filter calls currency_symbol (arity 0), defined nowhere; an answer calling currency_symbol(x)
+        # the filter calls currency_symbol (arity 0), defined nowhere; an answer calling currency_symbol(x)
         # fails with currency_symbol/1, another error, which read as the same on 340d5ef
         path = self.write('report.jq', 'def money: . * 100 | round / 100;\n'
                                        'def currency_symbol(x): x;\n'

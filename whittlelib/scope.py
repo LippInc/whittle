@@ -28,7 +28,7 @@ WORK_ERR_LINE = re.compile(
 
 # one folder of a path in front of a name, as an output prints it unquoted: no blank, quote, bracket or colon in it.
 # It ends in ONE separator, so a run of them (`tests//x.py`, a `////` banner) is read one way only: with `[\\/]+` here,
-# repeated, 40 slashes took 2^40 steps (driver's review of fix/alike)
+# repeated, 40 slashes took 2^40 steps (found in review)
 FOLDER_PART = r'[^\s"\'`<>|()\[\]{}:,;=*?\\/]*[\\/]'
 # a pytest report line whose test id has an empty file part (`FAILED ::test_a - KeyError`, `::test_a FAILED`): pytest
 # writes it so for a test file on another drive than the folder it runs in (a project on D:, the copy in C:\...\Temp)

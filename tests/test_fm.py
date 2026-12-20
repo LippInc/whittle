@@ -501,7 +501,7 @@ class EndingFailureWithNoStackOfItsOwnTest(unittest.TestCase):
         self.assertIn('no rate for XXX', signature(no_main, SCOPE))  # no main thread: the last panic
 
 
-# --- fix round 2 (review of the FM round, MED-1 and MED-2): real captures, node 24 and rustc 1.94 on Windows (node
+# --- the failure that ended the run, two more shapes: real captures, node 24 and rustc 1.94 on Windows (node
 # writes its uncaught block with CRLF there), paths cut to C:\repro, a forced backtrace cut to three frames
 ESM_THROWN = (  # an ES module (.mjs): console.error(err) of the handled row, then `throw `no rate for ${code}``
     'TypeError: not a number: x\n'
@@ -537,8 +537,8 @@ RUST_DOUBLE_ALONE = RUST_CAUGHT_ALONE + DESTRUCTOR
 
 
 class FixRound2Test(unittest.TestCase):
-    """Review of the FM round: MED-1 (node under ES modules names its own line, not the program's, above a value
-    thrown) and MED-2 (a panic main caught is printed by the hook all the same: main's last panic ends the run)."""
+    """Two more shapes of the failure that ended the run: node under ES modules names its own line, not the program's, above a value
+    thrown; a panic main caught is printed by the hook all the same: main's last panic ends the run."""
 
     def test_a_value_thrown_under_es_modules_ends_the_run(self):
         # on f1ef598: `TypeError: not a number: x in parseAmount (esm.mjs:8)` (the handled error), and the decoy-free

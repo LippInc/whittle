@@ -2403,7 +2403,7 @@ class EveryLineTest(CliTest):
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 
 
-# a stand-in for a Go program (no Go on this machine), line for line as c36's main.go: `n N` makes N nodes, `node I V`
+# a stand-in for a Go program (no Go on this machine), line for line as the fresh test's main.go: `n N` makes N nodes, `node I V`
 # sets one, `edge A B` links two; an index past the end panics as Go does, naming the line of main.go it is on
 GRAPH = r'''import sys
 nodes = []  # Go's nil slice: length 0
@@ -2442,10 +2442,10 @@ print("total", sum(n[0] for n in nodes if n))
 
 class NumbersTest(CliTest):
     """An answer must say the original's numbers too: the fingerprints mask them, so `got 1005` and `got 0` read
-    alike (attack-fresh2 t04, t26; attack-fresh c36)."""
+    alike (three tries of the fresh test sets)."""
 
     def test_a_go_panic_with_other_indexes_is_searched_again_keeping_them(self):
-        # c36: `index out of range [12] with length 10` shrank to `edge 0 6`, which panics on the same line as
+        # a Go panic: `index out of range [12] with length 10` shrank to `edge 0 6`, which panics on the same line as
         # `[0] with length 0` (no nodes at all), and was verified
         lines = ['n 10'] + [f'node {i} {10 * i + 3}' for i in range(10)] + ['edge 1 2', 'edge 3 4', 'edge 12 3',
                                                                              'edge 5 6']
@@ -2505,7 +2505,7 @@ class NumbersTest(CliTest):
         self.assertIn(b'AssertionError: 95 != 100', ran.stderr, out)
 
     def test_a_number_that_says_where_in_the_input_may_change(self):
-        # a place moves as the input shrinks (jq's `line 21` was `line 4`, c05), also where the input holds the word
+        # a place moves as the input shrinks (jq's `line 21` was `line 4`), also where the input holds the word
         # `line` (read as copied from it, then the number was compared)
         path = self.write('cfg.json', '{\n' + ''.join(f'  "line{i}": {i},\n' for i in range(30))
                           + '  "column": "char",\n  "bad": nope\n}\n')

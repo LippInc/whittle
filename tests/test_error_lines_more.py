@@ -461,7 +461,7 @@ class LauncherExceptionTest(unittest.TestCase):
         # An earlier logged and handled exception above a launcher's traceback is never the failure (the
         # program caught it and went on), so the launcher's own statement names the run's failure — round 3
         # kept the logged ConnectionError as the head with the launcher statement as its cause; review 3's
-        # HIGH-1: a retry logged in some runs only made one stable failure read as two, and shrink refused to start.
+        # a retry logged in some runs only made one stable failure read as two, and shrink refused to start.
         logged = (
             'ERROR:root:upload attempt 1 failed, retrying\n'
             'Traceback (most recent call last):\n'
@@ -517,7 +517,7 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertNotIn('sync.py', mixed)
 
     def test_a_childs_own_crash_after_a_log_line_is_its_failure(self):
-        # Review 4, HIGH-1: a log line right above a child's traceback is often the child's last progress line or a
+        # a log line right above a child's traceback is often the child's last progress line or a
         # log-and-reraise, not a handled exception. When the exception was raised in a file the launcher's command
         # names, it is the child's own failure: two different child crashes must read as two (D-40, D-41, D-41b, D-56),
         # while a retry the parent logged (S-13) stays noise.
@@ -551,7 +551,7 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertNotEqual(a, b)  # D-56
 
     def test_logged_exception_above_a_silent_child_is_not_the_failure(self):
-        # The launcher's own statement is the failure whatever the run logged before it (review 3, HIGH-1):
+        # The launcher's own statement is the failure whatever the run logged before it:
         # a retry logged in only some runs, another exception type, or another retry count is noise, and
         # one stable failure must never read as two (shrink refuses to start on two).
         logged_retry = (
@@ -605,7 +605,7 @@ class LauncherExceptionTest(unittest.TestCase):
     def test_application_status_exception_is_not_a_launcher(self):
         # `Command failed with status FAILED: ...` — a business status in those words — is the application's
         # own exception, not a launcher: the launcher heads are `Command failed with exit code <n>` (execa,
-        # yarn, pnpm) and `Command failed with status (<n>)` (Rake) only (review 3, HIGH-2; Rake stays covered
+        # yarn, pnpm) and `Command failed with status (<n>)` (Rake) only (Rake stays covered
         # by the lane test above).
         py_status = (
             'ERROR:root:cache warmup failed, continuing\n'
@@ -639,7 +639,7 @@ class LauncherExceptionTest(unittest.TestCase):
 
     def test_colon_error_keeps_command_failed_and_npm_payload_lines(self):
         # The first line under a colon head is payload, however much it looks like a driver's own
-        # `command failed` / `npm error` trailer (review 3, HIGH-3): two different failures stay two.
+        # `command failed` / `npm error` trailer: two different failures stay two.
         colon_a = signature(
             'ERROR: release aborted:\n'
             'command failed: docker push registry.example.com/app:1.2: '
@@ -659,7 +659,7 @@ class LauncherExceptionTest(unittest.TestCase):
     def test_node_apps_own_command_failed_error_is_not_a_launcher(self):
         # A Node app's own `Error: Command failed: ...` (a CQRS bus here) is a launcher statement only where
         # the output shows node's child_process — its frames, or the error's `status:`/`cmd:` property line;
-        # a `console.error` line above is never the failure either way (review 3, MED-1).
+        # a `console.error` line above is never the failure either way.
         node_a = (
             'Error reading fixture cache, rebuilding\n'
             '/app/bus.js:30\n'
@@ -781,7 +781,7 @@ class StackHeaderTest(unittest.TestCase):
 
         # A generic `Backtrace:` with no frames of a known form keeps the message above it, with the first
         # frame line that has a word as its place (round 2 pinned this and round 3 deferred it away, losing
-        # the message; review 3, MED-2 restores it: the message is the failure, the frame may be in the target)
+        # the message; a later round restored it: the message is the failure, the frame may be in the target)
         bt_a = (
             'Loaded 10 records\n'
             'budget underflow for account A42\n'
@@ -795,8 +795,8 @@ class StackHeaderTest(unittest.TestCase):
 
     def test_generic_stack_trace_keeps_message_and_first_frame_as_place(self):
         # `Stack trace:` with `#0 func at file.c:NN` frames of no known form and no R/rlang heading above:
-        # the message is the failure and the first frame line that has a word is its place (review 3,
-        # MED-2) — read by its last line alone, two different messages over the same frames were one failure.
+        # the message is the failure and the first frame line that has a word is its place:
+        # read by its last line alone, two different messages over the same frames were one failure.
         st_a = (
             'starting ledger check\n'
             'ledger mismatch: debit 40 != credit 41\n'

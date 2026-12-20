@@ -36,7 +36,7 @@ class JestCodeFrameTest(unittest.TestCase):
         self.assertEqual(strict(a, ''), strict(a2, ''))
 
     def test_another_received_value_is_another_failure_in_the_final_check(self):
-        # the drift the fresh attacker saw: parseDuration("2h30m") -> 120 shrunk to parseDuration("2") -> 0
+        # the drift a fresh test saw: parseDuration("2h30m") -> 120 shrunk to parseDuration("2") -> 0
         a, b = captured('a.txt'), captured('b.txt')
         self.assertEqual(signature(a), signature(b))  # the search masks the numbers ...
         self.assertNotEqual(strict(a, ''), strict(b, ''))  # ... the check of the answer keeps them

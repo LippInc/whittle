@@ -56,7 +56,7 @@ PATH = re.compile(
     rf'|(?<![\w./-])[\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\.[A-Za-z0-9]{{1,8}}(?![\w/])))'
 )  # absolute or relative paths (not prose a/b, nor escapes \z, \777, \x81\x82, \u00e9clair, \\, \*); a / glued to a
 #    name with a number alone after it starts none: jq's `currency_symbol/0`, Erlang's and Elixir's `fun/2` name a
-#    function by its arity (c05)
+#    function by its arity (jq's `name/0`)
 # keep digits inside escapes (\x81, \u00e9, \777, \033) and a function's arity after its name (`f/0` is not `f/1`),
 # the name copied from the input too (then a slot, `<...>`, when this runs)
 NUMBER = re.compile(rf'(\\{ESCAPE}|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')
@@ -287,7 +287,7 @@ def mask(text, source=None, size=None, key_error=False, numbers=False, stems=Fal
     and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone
     did not tell the input's two keys apart. A printed set's items are read in one order (sorted): the original's
     runs can agree on one order and an answer's print another; so are a printed map's, each with its value (Rust's
-    HashMap printed in a new order each run read as many failures, c33)."""
+    HashMap printed in a new order each run read as many failures)."""
     text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)
     text = sorted_maps(text)
     for pattern, placeholder in VOLATILE_FIRST:

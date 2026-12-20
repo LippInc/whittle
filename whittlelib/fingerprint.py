@@ -81,7 +81,7 @@ ERROR_START = re.compile(rf'{ERRORISH.pattern}|\binvalid\b|uninitiali[sz]ed|out 
 INPUT_PLACE = re.compile(r'<input>(?:[:(]\d|",? line \d| line \d)')
 # a number that says where in the input (`line 21`, `column 5 (char 4)`, `row 1847`, an item of a list read from it:
 # `rows[1].tax`) or how long a run took (`0.2 s`): it moves with the input or the clock, so an answer may
-# say another one (see Lines.other_numbers). A subscript after a blank is a value (`index out of range [12]`, c36)
+# say another one (see Lines.other_numbers). A subscript after a blank is a value (`index out of range [12]`)
 WHERE_OR_WHEN = re.compile(r'\b(?:line|column|col|row|offset|position|pos|char|character|byte)s?\s*[:#]?\s*\d+'
                            r'(?:\s*[,:-]\s*\d+)?|\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|[µu]s|ns|min|minutes?)\b'
                            r'|(?<=[\w\]])\[\d+\]', re.I)
@@ -822,7 +822,7 @@ def numbers_said(parsed, source):
     if form == 'tests':
         return {name: numbers_said(sub, source).get('', []) for name, sub in said if sub}
     statements = ([[diagnostic(said)[1]]] if form == 'diagnostic' else [said] * bool(said)) + list(causes)
-    # places and positions go first: the strict mask reads `line` as <in> where the input has that word (c05)
+    # places and positions go first: the strict mask reads `line` as <in> where the input has that word
     messages = [WHERE_OR_WHEN.sub(' ', PLACE.sub(' ', ' '.join(line.strip() for line in statement if line.strip())))
                 for statement in statements]
     return {'': NUMERAL.findall(' '.join(mask(message, source, 2000, numbers=True) for message in messages))}

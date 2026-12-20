@@ -7,6 +7,7 @@ import contextlib
 import io
 import os
 import re
+import signal
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from whittlelib.cli import main  # noqa: E402
+from whittlelib.runner import Runner  # noqa: E402
 
 INPUT = b'line one\nline two\nline three\n'
 SAVED = re.compile(r'details in (.+)$')
@@ -78,9 +80,39 @@ class InternalError(unittest.TestCase):
         self.assertIn('whittle: internal error (RuntimeError: boom);', said)
         self.assertIn('the details could not be saved', said)
 
-    def test_a_refusal_still_ends_with_1(self):
+    def test_a_sentence_of_no_class_ends_with_3_never_1(self):
+        # 1 says that there is an answer and it is not verified; a bare SystemExit with a sentence has no answer
         code, said = self.run_main('shrink', [self.path], SystemExit('whittle: that is not something to shrink'))
-        self.assertEqual((code, said), (1, 'whittle: that is not something to shrink\n'))
+        self.assertEqual((code, said), (3, 'whittle: that is not something to shrink\n'))
+
+    def test_a_bug_in_the_cleanup_is_one_sentence_and_70_and_the_answer_stays_printed(self):
+        closes = Runner.close
+
+        def close_then_break(runner):
+            closes(runner)  # the work folders go, as they must even here
+            runner.workspace.said.append('whittle: a line the end says of the user folders')
+            raise RuntimeError('close broke')
+        handlers = {name: signal.getsignal(getattr(signal, name)) for name in ('SIGTERM', 'SIGINT')}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(Runner, 'close', close_then_break), contextlib.redirect_stderr(stderr), \
+                contextlib.redirect_stdout(stdout):
+            try:
+                code = main(['check', '--runs', '1', '--', sys.executable, '-c', 'pass'])
+            except SystemExit as stop:
+                code = stop.code
+        said = stderr.getvalue()
+        self.assertEqual(code, 70, said)
+        self.assertNotIn('Traceback', said)
+        self.assertIn('whittle: internal error (RuntimeError: close broke);', said)
+        match = SAVED.search(said.splitlines()[-1])
+        self.assertTrue(match, said)
+        self.addCleanup(os.remove, match.group(1))
+        with open(match.group(1), encoding='utf-8') as f:
+            self.assertIn('RuntimeError: close broke', f.read())
+        self.assertIn('whittle: a line the end says of the user folders', said)  # the restore lines still ran
+        self.assertIn('x  ', stdout.getvalue())  # the answer printed before stays printed
+        for name, before in handlers.items():  # the signal handlers are back
+            self.assertEqual(signal.getsignal(getattr(signal, name)), before)
 
     def test_ctrl_c_still_ends_with_130(self):
         code, said = self.run_main('shrink', [self.path], KeyboardInterrupt())
@@ -92,9 +124,9 @@ class InternalError(unittest.TestCase):
         self.assert_one_sentence('recover', [self.path], RuntimeError('setup broke'), 'RuntimeError', 'setup broke',
                                  run_as='shrink')
 
-    def test_a_folder_whittle_cannot_use_while_starting_is_one_sentence_and_1(self):
+    def test_a_folder_whittle_cannot_use_while_starting_is_one_sentence_and_4(self):
         code, said = self.run_main('recover', [self.path], PermissionError(13, 'Permission denied', 'locked'), 'shrink')
-        self.assertEqual((code, said), (1, 'whittle: Permission denied: locked\n'))
+        self.assertEqual((code, said), (4, 'whittle: Permission denied: locked\n'))
 
 
 if __name__ == '__main__':

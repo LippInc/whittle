@@ -376,7 +376,7 @@ def shrink(args, runner):
         print(f'whittle: could not write {saved.error_at}: {saved.error.strerror or saved.error}', file=sys.stderr)
     if checked.interrupted:
         return 130
-    if saved.error:
+    if saved.error and not saved.discarded:  # a discarded non-answer needs no file: it is the check that failed
         return FILE_PROBLEM  # no file holds the answer
     return 0 if checked.verified else 1
 
@@ -697,6 +697,8 @@ class AnswerFile:
         (`moved`), else `data` is written there (the answer could not be saved for its check, or the search was
         stopped before one)."""
         if verified:
+            if not moved and data is not None:  # stopped: the file may hold a step of the search, not the answer
+                self.save(data)
             self.remove_checkpoint()
             return
         final = self.unverified
@@ -706,6 +708,7 @@ class AnswerFile:
                 os.replace(self.path, final)
             else:
                 write_file(final, data)
+            self.error = self.error_at = None  # a file holds the answer after all, though its other name could not
         except OSError as error:
             if self.error is None:
                 self.error, self.error_at = error, final

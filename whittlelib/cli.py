@@ -173,14 +173,20 @@ def main(argv=None, as_program=False):
     finally:
         for number in handled:  # a second signal must not stop the cleanup halfway (SIGINT too: see on_signals)
             signal.signal(number, signal.SIG_IGN)
+        broke = None
         try:
             runner.close()
+        except Exception as error:  # a bug in whittle, as in the body: one sentence (made here, for the traceback)
+            broke = internal_error(error, given)
         finally:
             for number, before in handled.items():
                 signal.signal(number, before)
             sys.stdout.flush()  # the answer first, then what the end says of the user's folders
             for line in runner.workspace.said:  # what could not be put back in the user's folders
                 print(line, file=sys.stderr)
+        if broke is not None:  # replaces what the body ended with: the answer it printed stays printed
+            print(broke.code, file=sys.stderr)
+            raise SystemExit(INTERNAL_ERROR)
     return 128 + runner.signalled if runner.signalled else code
 
 

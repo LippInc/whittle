@@ -465,7 +465,7 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'm.whittled.txt')), b'BOOM')
         code, out = whittle('shrink', '--match', '^OTHER$', path, '--', PY, script, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn("--match '^OTHER$' was not found in the output", out)
         self.assertNotIn('passes', out)
         self.assertCleanExit(out)
@@ -707,7 +707,7 @@ class FormatShrinkTest(CliTest):
         path = self.write(name, data)
         code, out = whittle('shrink', path, *options, '--', *command)
         stem, ext = os.path.splitext(path)
-        return code, out, read(f'{stem}.whittled{ext}')
+        return code, out, read(f'{stem}.{"whittled" if code == 0 else "unverified"}{ext}')  # the name says which
 
     def test_a_custom_exception_keeps_its_bug(self):
         code, out, answer = self.shrink('balances.txt', '100\n200\n-50\n400\n', PY, fixture('balances.py'), '{}')
@@ -1273,7 +1273,7 @@ class DiffTest(CliTest):
         self.assertIn('ok.txt:2\n    + BAD', out)
         self.write('repo/main', 'a file named like the branch\n')
         code, out = whittle('diff', 'main~1', 'main', '--', PY, '-c', touch, cwd=repo)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('whittle: main is a file here and also a git revision', out)
         os.remove(os.path.join(repo, 'main'))
         self.write('repo/main/a.txt', 'a folder named like the branch\n')
@@ -1325,7 +1325,7 @@ class DiffTest(CliTest):
 
     def test_a_revision_git_cannot_read_says_why(self):
         code, out = whittle('diff', 'v0.1', 'v0.2', '--', PY, '-c', 'pass', cwd=self.dir)  # not a repository
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('v0.1 is not a file, a directory or a git revision of the repository here\ngit says: ', out)
         self.assertCleanExit(out)
 
@@ -1333,7 +1333,7 @@ class DiffTest(CliTest):
         os.mkdir(os.path.join(self.dir, 'adir'))
         code, out = whittle('diff', '--env', os.path.join(self.dir, 'adir'), self.write('bad.env', 'A=1\n'), '--', PY,
                             '-c', 'pass')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('adir is a folder; diff --env compares two environment dumps', out)
 
     def test_an_env_dump_with_no_variables_is_one_sentence(self):
@@ -1342,7 +1342,7 @@ class DiffTest(CliTest):
         for empty in ('', '# only a comment\n\n', 'Name  Value\n----  -----\n'):
             code, out = whittle('diff', '--env', self.write('good.env', empty), self.write('bad.env', 'A=1\n'), '--',
                                 PY, '-c', 'pass')
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 4, out)
             self.assertIn('good.env holds no KEY=VALUE lines, so it is no environment dump', out)
             self.assertCleanExit(out)
 
@@ -1881,7 +1881,7 @@ class HostileTest(CliTest):
             self.write(f'{side}/a.txt', text)
         self.write('check.py', 'import sys\nsys.exit("BOOM" in open("a.txt").read())\n')
         code, out = whittle('diff', 'good', 'bad', '--', PY, 'check.py', cwd=self.dir)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('name a file outside it by its full path', out)
         self.assertCleanExit(out)
         code, out = whittle('diff', 'good', 'bad', '--', PY, os.path.join(self.dir, 'check.py'), cwd=self.dir)
@@ -1889,21 +1889,21 @@ class HostileTest(CliTest):
 
     def test_command_not_found(self):
         code, out = whittle('check', '--', 'no-such-command-xyz')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 4)
         self.assertIn('no-such-command-xyz', out)
         self.assertCleanExit(out)
 
     def test_a_revision_with_no_git_installed_is_one_sentence(self):
         env = dict(os.environ, PATH=os.path.join(self.dir, 'nothing-here'))  # no git to be found
         code, out = whittle('diff', 'v1.0', 'v1.1', '--', PY, '-c', 'pass', cwd=self.dir, env=env)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 4)
         self.assertIn('v1.0 is not a file or a directory, and git is not installed', out)
         self.assertCleanExit(out)
 
     def test_a_timeout_too_short_for_a_diff_says_to_raise_it(self):
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
         code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('GOOD fails the same way too', out)
         self.assertIn('raise --timeout', out)
 
@@ -1920,7 +1920,7 @@ class HostileTest(CliTest):
                                 f'if "BOOM" in open(sys.argv[1]).read() or n {op} 8:\n'
                                 '    raise ValueError("boom")\n')
             code, out = whittle('diff', good, bad, '-j', '1', '--', PY, script, '{}', counter)
-            self.assertEqual(code, 1, (op, out))
+            self.assertEqual(code, 3, (op, out))
             self.assertIn('GOOD failed as the target during the search, after passing 3/3', out)
             self.assertNotIn('0 of', out)
             self.assertCleanExit(out)
@@ -1936,7 +1936,7 @@ class HostileTest(CliTest):
         for extra in ([], ['--max-runs', '18']):
             counter = self.state(f'runs_{len(extra)}.txt', '0')
             code, out = whittle('diff', good, bad, '-j', '1', *extra, '--', PY, script, '{}', counter)
-            self.assertEqual(code, 1, (extra, out))
+            self.assertEqual(code, 3, (extra, out))
             self.assertIn('GOOD failed as the target during the search', out)
             self.assertNotIn('\nverified:', out)
             self.assertCleanExit(out)
@@ -1947,7 +1947,7 @@ class HostileTest(CliTest):
         bad2 = self.write('b2.txt', 'BOOM\nb=20\nc=30\nd=40\n')
         code, out = whittle('diff', good, bad2, '-j', '1', '--', PY, script2, '{}',
                             self.state('runs_b2.txt', '0'))
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('GOOD failed as the target during the search', out)
         self.assertNotIn('\nverified:', out)
 
@@ -1967,13 +1967,13 @@ class HostileTest(CliTest):
     def test_input_that_does_not_fail(self):
         path = self.write('ok.json', price_list(items=3, bad_at=99))
         code, out = whittle('shrink', path, '--', PY, fixture('price.py'), '{}')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('passes in all 3 runs, so there is nothing to find', out)
         self.assertCleanExit(out)
 
     def test_empty_input(self):
         code, out = whittle('shrink', self.write('empty.txt', b''), '--', PY, fixture('contains.py'), '{}', 'x')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('passes in all 3 runs, so there is nothing to find', out)
         self.assertCleanExit(out)
 
@@ -2010,7 +2010,7 @@ class HostileTest(CliTest):
         git('commit', '-q', '-m', 'v2')
         code, out = whittle('diff', 'HEAD~1', 'HEAD', '--', PY, 'check.py', cwd=repo)
         if ignores_case(self.dir):
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 4, out)
             self.assertIn('BAD holds README and readme', out)
         else:
             self.assertEqual(code, 0, out)
@@ -2041,7 +2041,7 @@ class HostileTest(CliTest):
             root = git('mktree', input=f'040000 tree {inner}\t{part}\n'.encode()).stdout.decode().strip()
             bad = git('commit-tree', root, '-m', part).stdout.decode().strip()
             code, out = whittle('diff', 'v1', bad, '--', PY, '-c', f'open({marker!r}, "w").close()', cwd=repo)
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 4, out)
             self.assertIn(f'holds {part}/file.txt', out)
             self.assertIn('git refuses it on Windows', out)
             self.assertFalse(os.path.exists(marker), 'refused revision must not write or run anything')
@@ -2078,7 +2078,7 @@ class HostileTest(CliTest):
                            (['diff', '--env', os.devnull, self.write('b.env', 'A=1\n')], 'is not a regular file'),
                            (['diff', '', self.write('b.txt', 'x\n')], 'the file name is empty')):
             code, out = whittle(*argv, '--', PY, '-c', 'pass')
-            self.assertEqual(code, 1, (argv, out))
+            self.assertEqual(code, 4, (argv, out))
             self.assertIn(said, out)
             self.assertCleanExit(out)
 
@@ -2099,7 +2099,7 @@ class HostileTest(CliTest):
         answer = os.path.join(self.dir, 'in.whittled.txt')
         os.mkdir(answer)  # a folder where the answer goes: said before any run, not after the whole search
         code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('which is a folder or read-only', out)
         self.assertNotIn('target:', out)
         os.rmdir(answer)
@@ -2109,7 +2109,7 @@ class HostileTest(CliTest):
         if os.access(answer, os.W_OK):
             self.skipTest('running as root: a read-only file is still writable')
         code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('which is a folder or read-only', out)
 
     @unittest.skipUnless(os.name == 'nt', 'Hidden and System file attributes are Windows only')
@@ -2131,14 +2131,14 @@ class HostileTest(CliTest):
 
     def test_an_unwritable_answer_file_still_prints_the_answer(self):
         # held-out attack: when saving fails (a folder appears at the answer path mid-search, or another program holds
-        # the file open on Windows), whittle never loses the answer: it prints it, says why it could not write, exit 1
+        # the file open on Windows), whittle never loses the answer: it prints it, says why it could not write, exit 4 (no file holds the answer)
         path = self.write('mid.txt', 'a\nb\nBOOM\nc\n')
         answer = os.path.join(self.dir, 'mid.whittled.txt')
         script = self.write('block.py', 'import os, sys\n'
                                         f'os.makedirs({answer!r}, exist_ok=True)\n'
                                         'if "BOOM" in open(sys.argv[1]).read(): sys.exit("ERROR_42")\n')
         code, out = whittle('shrink', path, '--', PY, script, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('---\nBOOM\n', out)
         self.assertIn(f'whittle: could not write {answer}: ', out)
         self.assertCleanExit(out)
@@ -2152,7 +2152,7 @@ class HostileTest(CliTest):
                 code, out = whittle('shrink', locked_in, '--', PY, fixture('contains.py'), '{}', 'BOOM')
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
-            self.assertEqual(code, 1, out)
+            self.assertEqual(code, 4, out)
             self.assertIn('---\nBOOM\n', out)
             self.assertIn(f'whittle: could not write {locked_out}: Permission denied', out)
             self.assertEqual(read(locked_out), b'old\n')
@@ -2161,20 +2161,20 @@ class HostileTest(CliTest):
     def test_shrinking_a_folder_says_to_use_diff(self):
         os.makedirs(os.path.join(self.dir, 'adir'))
         code, out = whittle('shrink', os.path.join(self.dir, 'adir'), '--', PY, '-c', 'pass')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 4)
         self.assertIn('is a folder; shrink takes one file', out)
         self.assertCleanExit(out)
 
     def test_a_nul_byte_in_an_env_dump_is_one_sentence(self):
         good, bad = self.write('good.env', b'A=1\n'), self.write('bad.env', b'A=1\nBAD=hi\x00there\nTRIGGER=1\n')
         code, out = whittle('diff', good, bad, '--env', '--', PY, '-c', 'pass')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('BAD holds a NUL byte', out)
         self.assertCleanExit(out)
 
     def test_missing_input(self):
         code, out = whittle('shrink', os.path.join(self.dir, 'nope.json'), '--', PY, '-c', 'pass')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 4)
         self.assertIn('nope.json', out)
         self.assertCleanExit(out)
 
@@ -2199,7 +2199,7 @@ class HostileTest(CliTest):
             self.skipTest('folder permissions are not enforced here (root or sandbox)')
         code, out = whittle('diff', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'), '--', PY, '-c',
                             'import sys; sys.exit("BOOM" in open("a.txt").read())')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)
         self.assertIn('whittle:', out)
         self.assertIn('locked', out)
         self.assertNotIn('target:', out)
@@ -2208,7 +2208,7 @@ class HostileTest(CliTest):
     def test_flaky_input_is_refused(self):
         counter = self.state('count')
         code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, fixture('flaky.py'), counter)
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('ends in more than one way', out)
         self.assertCleanExit(out)
 
@@ -2217,7 +2217,7 @@ class HostileTest(CliTest):
         script = self.write('rand.py', 'import random, string\n'
                                        'raise KeyError("".join(random.choice(string.ascii_letters) for _ in range(12)))\n')
         code, out = whittle('shrink', self.write('x.txt', 'abc'), '-j', '1', '--', PY, script)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('ends in more than one way', out)
         code, out = whittle('shrink', self.write('y.txt', 'abc'), '--match', 'KeyError', '--', PY, script)
         self.assertEqual(code, 0, out)
@@ -2226,14 +2226,14 @@ class HostileTest(CliTest):
     def test_good_equal_to_bad(self):
         path = self.write('same.toml', self.config_text())
         code, out = whittle('diff', path, path, '--', PY, fixture('config.py'), '{}')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('GOOD fails the same way too', out)
         self.assertCleanExit(out)
 
     def test_good_fails_too(self):
         good, bad = self.write('g.toml', self.config_text()), self.write('b.toml', self.config_text() + 'extra = 1\n')
         code, out = whittle('diff', good, bad, '--', PY, fixture('config.py'), '{}')
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 3)
         self.assertIn('GOOD fails the same way too', out)
         self.assertCleanExit(out)
 
@@ -2271,7 +2271,7 @@ class HostileTest(CliTest):
         done = subprocess.run([PY, WHITTLE, 'check', '--runs', '1', '--match', '(a+)+b', '--', PY, '-c',
                                "print('a' * 40000)"], capture_output=True, timeout=120)
         out = (done.stdout + done.stderr).decode('utf-8', 'replace')
-        self.assertEqual(done.returncode, 1, out)
+        self.assertEqual(done.returncode, 2, out)
         self.assertIn("--match '(a+)+b' searched one output for over 10 s", out)
         self.assertLess(time.monotonic() - start, 60)
         self.assertCleanExit(out)
@@ -2309,7 +2309,7 @@ class EveryLineTest(CliTest):
     def shrink(self, *flags):
         path = self.write('job.cfg', self.CONFIG)
         code, out = whittle('shrink', path, '-j', '4', '--', PY, fixture('shards.py'), *flags, '{}')
-        return code, out, read(os.path.join(self.dir, 'job.whittled.cfg'))
+        return code, out, read(os.path.join(self.dir, f'job.{"whittled" if code == 0 else "unverified"}.cfg'))  # the name says which
 
     def test_a_new_line_above_the_same_last_line_is_searched_again(self):
         # a cmd.exe script: the last line was the target, and 0 bytes printed `Missing operand.` above it,
@@ -2352,7 +2352,8 @@ class EveryLineTest(CliTest):
                                 '--', PY, prog, '{}')
             said = re.search(r'^605 bytes -> (\d+) bytes .*; saved to ', out, re.M)
             self.assertIsNotNone(said, out)
-            self.assertEqual(len(read(os.path.join(self.dir, 'blk.whittled.txt'))), int(said[1]), out)
+            kept = os.path.join(self.dir, 'blk.unverified.txt' if runs == 16 else 'blk.whittled.txt')  # not verified, or verified
+            self.assertEqual(len(read(kept)), int(said[1]), out)
             if runs == 16:
                 self.assertEqual(code, 1, out)
                 self.assertIn('NOT verified', out)
@@ -2657,7 +2658,7 @@ class MixedOutputCliTest(CliTest):
         self.assertIn('set aside', out)
         said = re.search(r'^\d+ bytes -> (\d+) bytes .*; saved to ', out, re.M)
         self.assertIsNotNone(said, out)
-        self.assertEqual(len(read(os.path.join(self.dir, 'big.whittled.txt'))), int(said[1]), out)
+        self.assertEqual(len(read(os.path.join(self.dir, 'big.unverified.txt'))), int(said[1]), out)  # NOT verified
 
     def test_test_file_with_run_folder_in_nodeids_shrinks_and_verifies(self):
         # the test runner prints the run folder's path in its test ids
@@ -2703,7 +2704,7 @@ class MixedOutputCliTest(CliTest):
         )
         path = self.write('test_x.py', 'def test_one(): assert False\n')
         code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}')
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 3, out)
         self.assertIn('whittle-7epfwsnw', out)
         self.assertNotIn('verified', out)
         self.assertNotIn('an empty input fails the same way', out)

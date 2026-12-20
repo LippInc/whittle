@@ -287,16 +287,19 @@ def shrink(args, runner):
         if not saved.save(data) or (place.taken and not placeholder):
             # with no `{}` the program reads FILE by its name: the answer is checked there
             return [outcome for outcome, _ in runner.repeat(attempt, data)], True
-        def fits(outcomes):  # every run fails as the target, printing no line the original never did
-            return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes) \
-                and (target.lines is None
-                     or not target.lines.new([outcome.text or '' for outcome in outcomes]))
+        def all_in_full(outcomes):  # every run fails as the target, its whole error too
+            return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes)
+
+        def fits(outcomes):  # and prints no line the original never did
+            return all_in_full(outcomes) and (
+                target.lines is None
+                or not target.lines.new([outcome.text or '' for outcome in outcomes]))
         ended = saved.run(runner, here, data)
         # each run past the check's own must fit under --max-runs too
         if fits(ended) or not has_room(runner, 1):
             return ended, True
         probe = attempt(data).outcome
-        if not saved.kept_name and fits([probe]):  # only the `.whittled.` file name broke the tool
+        if not saved.kept_name and all_in_full([probe]):  # only the `.whittled.` name broke it
             if not has_room(runner, args.runs):
                 return ended, True
             # a test runner: a module name with no dot, beside the original (and its conftest.py);
@@ -307,10 +310,13 @@ def shrink(args, runner):
             for as_long in (False, True):
                 if (beside or test_stem) and saved.move_to_sibling_name(data, as_long):
                     ended = saved.run(runner, here, data)
-                    if fits(ended) or not has_room(runner, args.runs):
+                    # a new line the candidate printed too, under a name as long as the
+                    # original's, is not the name's doing: a longer name would not help
+                    if fits(ended) or not has_room(runner, args.runs) \
+                            or all_in_full(ended) and not fits([probe]):
                         break
             else:
-                if saved.move_to_original_name(data):
+                if not all_in_full(ended) and saved.move_to_original_name(data):
                     runner.inputs.add_path(saved.path)
                     ended = saved.run(runner, here, data)
             # run as the search ran it, it fails as the target: if saved it does not, its name may

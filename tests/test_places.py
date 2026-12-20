@@ -526,6 +526,18 @@ CUTS = ('import os, sys\np = sys.argv[1]\n'
         '    print(("summary " + os.path.basename(p) + " one failed, two passed, in a while, '
         'more text")[:60])\n'
         '    raise ValueError("the total is over the limit")\n')
+# a stand-in for pytest that needs the conftest.py beside the test file, cannot import a module
+# name with a dot in it, and first says which rows it collected (pytest: "collected 10 items"), so
+# any shorter input prints a line the original never did, whatever its name
+COLLECTS = ('import os, sys\np = sys.argv[1]\n'
+            'here = os.path.dirname(os.path.abspath(p))\n'
+            'if not os.path.exists(os.path.join(here, "conftest.py")):\n'
+            '    print("ERROR: fixture limit not found"); sys.exit(4)\n'
+            'if "." in os.path.basename(p)[:-3]:\n'
+            '    print("ImportError: no module named", os.path.basename(p)[:-3]); sys.exit(2)\n'
+            'text = open(p, "rb").read()\n'
+            'print("collected rows", "".join(chr(97 + i) for i in range(text.count(b"# row"))))\n'
+            'if b"BUG" in text:\n    raise ValueError("the total is over the limit")\n')
 # a stand-in for jest: runs only files named *.test.js or *.spec.js (others: "No tests found")
 JEST = ('import re, sys\np = sys.argv[1]\n'
         'if not re.search(r"\\.(test|spec)\\.js$", p):\n'
@@ -567,6 +579,18 @@ class ToolNamesTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('saved to test_ordewd.py', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
+
+    def test_an_answer_printing_a_new_line_under_any_name_gets_a_name_the_tool_imports(self):
+        self.write('conftest.py', 'LIMIT = 3\n')
+        self.write('runner.py', COLLECTS)
+        self.write('test_orders.py', ''.join(f'# row {i}\n' for i in range(6)) + '# BUG\n')
+        # --match: a search that compares whole errors only, as pytest's ended up doing when the
+        # answer's assert said other numbers than the original's
+        code, out = self.run_here('shrink', 'test_orders.py', '--match', 'over the limit', '--',
+                                  PY, 'runner.py', '{}')
+        self.assertIn('saved to test_orders_whittled.py', out)
+        self.assertNotIn('NOT verified', out)
+        self.assertEqual(code, 0, out)
 
     def test_a_jest_test_files_answer_keeps_the_ending_jest_looks_for(self):
         self.write('jest.py', JEST)

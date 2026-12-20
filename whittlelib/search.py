@@ -196,7 +196,7 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
     try:
         active = None
         for number, regroup in enumerate(rounds, 1):
-            runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), 'piece')} left')
+            runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), "piece")} left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
 
@@ -208,7 +208,7 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
                 nonlocal kept
                 kept = pick(set(chosen), groups)
                 save(kept)
-                runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), 'piece')} left')
+                runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), "piece")} left')
 
             cache = {}
             chosen = ddmin(removable, fails, runner, better,

@@ -240,7 +240,6 @@ class InputScope:
         self.raw_names = [n for n in names if n]
         self.relative_is_input = relative_is_input
         self.kept_dirs = set()
-        self.run_roots = set()
         self.ancestors = set()
         self._add_ancestors(os.getcwd())
         for p in paths:
@@ -267,26 +266,12 @@ class InputScope:
             self._add_ancestors(path)
             self._build_normalizers()
 
-    def add_run_root(self, folder):
-        """Record an additional staging folder root if staging ever runs outside `temp`."""
-        if not folder:
-            return
-        norm = os.path.normcase(os.path.abspath(folder))
-        if norm != self.temp and norm not in self.run_roots:
-            try:
-                if os.path.commonpath([self.temp, norm]) == self.temp:
-                    return
-            except ValueError:
-                pass
-            self.run_roots.add(norm)
-            self._build_normalizers()
-
     def _build_normalizers(self):
         """Compile regexes that strip this whittle's work/run folder prefixes (in absolute,
         relative, slash, backslash, and dotted module spellings) and map saved answer name
         spellings back to the original input's name."""
         roots = []
-        for root in [self.temp, self.real_temp] + sorted(self.run_roots):
+        for root in [self.temp, self.real_temp]:
             if root and root not in roots:
                 roots.append(root)
         # 1. Exact absolute temp root (may hold spaces in user profile path), + optional run subdir

@@ -48,6 +48,18 @@ def ddmin(units, fails, runner, on_better, try_chunks=True, rotate=False, step=2
     the answer is 1-minimal: removing any one unit makes the failure disappear. Candidates are tuples of the units'
     original indices, so the cache knows a subset however ddmin reached it. A round's candidates run in parallel, but
     the winner is always the first failing one in list order: the answer never depends on -j or on timing.
+
+    The defaults are the textbook ddmin (a test pins its exact runs); shrink changes three of them to save runs:
+    - `try_chunks=False`: try only the complements (at n = 2 the two chunks are each other's complement). A chunk
+      that fails removes all but 1/n of the units at once, which pays on a big input; in what is left of a
+      multi-line input after the line rounds almost every chunk alone passes, and each one tried is a run spent.
+    - `rotate=True`: after a complement fails, go on from the next chunk, not from the first, and skip the chunks
+      until the next restart: a sweep over n chunks costs about n runs, not n for each unit it removes. Still
+      1-minimal.
+    - `step`: how many times finer each split is when nothing failed. 4 reaches single tokens in half the splits, on
+      source code whose lines are already 1-minimal, so most of its tokens must stay.
+    Together with shrink's comment and whitespace passes, they took a 33-line Java file (about 1 s a run) from no
+    answer in 6 minutes to one in 1,056 runs (2026-12-19).
     """
     cache = {}  # key(candidate) -> does it fail?
 

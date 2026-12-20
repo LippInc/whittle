@@ -26,7 +26,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from whittlelib.checking import late_runs  # noqa: E402
 from whittlelib.cli import main, parse  # noqa: E402
-from whittlelib.edits import describe, materialize, plan, refine  # noqa: E402
+from whittlelib.edits import _pair_lines, describe, materialize, plan, refine  # noqa: E402
 from whittlelib.files import rmtree, write_file  # noqa: E402
 from whittlelib.fingerprint import fails_otherwise, failure, Lines, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
 from whittlelib.inputs import escapes, load, read_env  # noqa: E402
@@ -2655,6 +2655,12 @@ class Round6Test(unittest.TestCase):
         # negative: a new user frame still fails Lines
         bad_user = node_orig.replace('test_cart.test.js:10:5', 'other.test.js:99:1')
         self.assertNotEqual(Lines([node_orig], Source(''), scope).new([bad_user]), '')
+
+    def test_a_tie_in_pairing_replaced_lines_pairs_the_later_line(self):
+        # two old lines pair with one new line equally well (same key): the later one is paired, both ways round,
+        # so a diff names the same change on every run
+        self.assertEqual(_pair_lines([b'x = 1', b'x = 2'], [b'x = 3']), [(1, 0)])
+        self.assertEqual(_pair_lines([b'x = 3'], [b'x = 1', b'x = 2']), [(0, 1)])
 
     def test_unequal_diff_replace_hunk_pairs_matching_lines(self):
         # class 4f (E t04: 3 old lines replaced by 4 new lines in a JSON object)

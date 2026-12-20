@@ -386,11 +386,17 @@ class MaskingWordsUnitTest(unittest.TestCase):
                             ('/', 'log/http/level'),
                             ('level', 'log/http/level'), (': on', 'arrow: on'), (':', 'arrow: on'),
                             ('arrow:', 'arrow: on'), ('load app/main', 'load src/app/main'), ('1.2', 'v1.2'),
-                            ('row on', 'arrow on'), ('id auto', 'grid auto')):  # no name, but a word cut short
+                            ('row on', 'arrow on'), ('id auto', 'grid auto'),  # no name, but a word cut short
+                            # review 3 M-2: a name that lost a number word, its leading / or its ../
+                            ('v1', 'v1.2'), ('host', 'host-10'), ('python3', 'python3.9'), ('api/v', 'api/v2'),
+                            ('users/posts', 'users/42/posts'), ('/users/posts', '/users/42/posts'),
+                            ('etc/app/conf', '/etc/app/conf'), ('lib/util', '../lib/util'),
+                            ('run.sh', './run.sh'), ('load users/posts', 'load /users/42/posts'), ('load etc/app', 'load /etc/app')):
             self.assertFalse(remains_of(part, whole), (part, whole))
         for part, whole in (('a.b.c', 'a.b.c'), ('arrow:on', 'arrow: on'), ('[BAD]', '[7, BAD]'), (',', '1,50'),
                             ('n/', 'n/a'), ('13', '2025-13'), ('BAD', 'n1 n2 BAD'), ('load', 'load src/app/main'),
-                            ('v1', 'v1.2'), ('BAD', 'alpha: hello world, culprit: BAD')):
+                            ('/users/42/posts', '/users/42/posts'), ('../lib/util', '../lib/util'),
+                            ('load', 'load /users/42/posts'), ('BAD', 'alpha: hello world, culprit: BAD')):
             self.assertTrue(remains_of(part, whole), (part, whole))
         said = "ValueError: option {!r} is not supported here\n"
         src = 'server/port = 80\nlog/http/level = debug\n'
@@ -686,6 +692,25 @@ class MaskingWordsCliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertIn(b'log/http/level', read(os.path.join(self.dir, 'keys.whittled.txt')))
+
+    def test_shrink_keeps_the_route_a_checker_rejects(self):
+        # review 3 M-2 end to end: the router knows /users and /users/42 but not /users/42/posts. Round 2 verified
+        # 'GET users/posts' (no route 'users/posts'), another route, and round 1 'GET posts'
+        prog = self.write(
+            'route.py',
+            'import sys\n'
+            "ROUTES = {'/users', '/users/42'}\n"
+            "for line in open(sys.argv[1]).read().split('\\n'):\n"
+            "    if line.startswith('GET '):\n"
+            '        path = line[4:].strip()\n'
+            '        if path and path not in ROUTES:\n'
+            "            raise LookupError(f'no route {path!r}')\n",
+        )
+        path = self.write('route.txt', 'host=example\nGET /users/42/posts\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertIn(b'/users/42/posts', read(os.path.join(self.dir, 'route.whittled.txt')))
 
     def test_shrink_keeps_the_setting_name_before_its_value(self):
         # item 4, review M-1 end to end: the program skips lines with no value and fails on an unknown name, printing

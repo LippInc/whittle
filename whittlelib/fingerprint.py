@@ -800,11 +800,11 @@ def remains_of(part, whole, split_long=True, literal_word=None):
     than 16 characters, which shrink's letters round splits ('BAD' of 'aaa...BAD...bbb')? A word cut short names
     another thing: 'id: auto' is no remains of 'grid: auto', nor 'A10' of 'A42'.
 
-    So does a name that lost a word that starts with a letter or _ ('b.c' of 'a.b.c', 'main' of 'src/app/main',
-    ': on' of 'arrow: on'): a name is words joined by . / - or :: ('a.b.c', 'src/app.py', 'v1.2'), and, when it is
-    all of `whole`, by ': ' too ('arrow: on'); see is_name for what is no name ('n/a'). A name may lose its number
-    words ('v1' of 'v1.2'), or go whole ('BAD' of 'load src/a.py BAD'). Data loses words freely: ',' of '1,50', '[BAD]'
-    of '[7, BAD]', '13' of '2025-13' (no word of it starts with a letter).
+    So does a name that lost a word ('b.c' of 'a.b.c', 'main' of 'src/app/main', ': on' of 'arrow: on', 'v1' of
+    'v1.2', 'users/posts' of 'users/42/posts') or its leading / or ../ ('etc/app/conf' of '/etc/app/conf'): a name is
+    words joined by . / - or :: ('a.b.c', 'src/app.py', 'v1.2'), and, when it is all of `whole`, by ': ' too
+    ('arrow: on'); see is_name for what is no name ('n/a'). A name may go whole ('BAD' of 'load src/a.py BAD'). Data
+    loses words freely: ',' of '1,50', '[BAD]' of '[7, BAD]', '13' of '2025-13' (no word of it starts with a letter).
 
     But not a short quoted value that is no copy of the input on its own and holds a word (`literal_word`, the text
     around it in `part` as matched_echoes gives it): that value may lose only middle items of a list ('1,3' of
@@ -817,7 +817,7 @@ def remains_of(part, whole, split_long=True, literal_word=None):
     if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):
         return False  # a literal value with a word: '15' of '-15', '50' of '1,50', '1.3' of '1.2.3' are other values
     if NAME.fullmatch(whole.strip()) and is_name(whole):  # all of it one name ('arrow: on')
-        return letter_words(part) == letter_words(whole) and is_words_of(part, whole)
+        return same_name(part, whole)
     units = iter(name_units(whole))
     return all(any(unit_remains(unit, its, split_long) for its in units) for unit in name_units(part))
 
@@ -846,13 +846,9 @@ def is_list_remains(part, whole):
 
 
 NAME = re.compile(r'[./]*\w+(?:(?:[./-]|::?|: )\w+)+/?')  # a value that is all one name, 'key: value' included
-UNIT = re.compile(r'\w+(?:(?:[./-]|::)\w+)*')  # a word, or words joined into a name ('a.b.c', 'src/app/main')
+LEAD = re.compile(r'[./]*')  # a name's start: '/' of '/etc/app', '../' of '../lib/util'
+UNIT = re.compile(r'(?<!\w)[./]*\w+(?:(?:[./-]|::)\w+)*')  # a word, or words joined into a name ('a.b.c', '/src/app/main')
 LETTER_WORD = re.compile(r'(?<!\w)[^\W\d]\w*')  # a word that starts with a letter or _
-
-
-def letter_words(text):
-    """The words of `text` that start with a letter or _, in order."""
-    return LETTER_WORD.findall(text)
 
 
 def is_name(joined):
@@ -863,17 +859,18 @@ def is_name(joined):
     return LETTER_WORD.search(joined) is not None and (len(words) >= 3 or any(len(word) >= 2 for word in words))
 
 
-def is_words_of(part, whole):
-    """Is each word of `part` one of `whole`'s, in order?"""
-    words = iter(INPUT_WORD.findall(whole))
-    return all(any(word == its for its in words) for word in INPUT_WORD.findall(part))
+def same_name(part, whole):
+    """Is `part`, which is `whole` with some characters left out, the same name? It has all of its words (letter
+    words and number words: 'v1' is no remains of 'v1.2', nor '/users/posts' of '/users/42/posts') and its leading
+    / or ../ ('etc/app/conf' is no remains of '/etc/app/conf'). Only a joiner may go: 'arrow:on' of 'arrow: on'."""
+    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]
 
 
 def name_units(text):
     """The words of `text`, with words joined into a name (one of them starting with a letter or _) as one unit."""
     units = []
     for m in UNIT.finditer(text):
-        if m[0] != INPUT_WORD.match(m[0])[0] and is_name(m[0]):
+        if len(INPUT_WORD.findall(m[0])) > 1 and is_name(m[0]):
             units.append(m[0])
         else:
             units.extend(INPUT_WORD.findall(m[0]))
@@ -882,13 +879,13 @@ def name_units(text):
 
 def unit_remains(unit, its, split_long):
     """Is the answer's word or name `unit` what is left of the original's `its`? A word is the same word, or a piece
-    of a long one (`split_long`); a name keeps all of its words that start with a letter or _."""
+    of a long one (`split_long`); a name keeps all of its words, the number words too, and its leading / or ../."""
     if unit == its:
         return True
     if INPUT_WORD.fullmatch(its):
         return split_long and len(its) > SPLIT_LONGER and INPUT_WORD.fullmatch(unit) is not None \
             and in_order(unit, its)
-    return letter_words(unit) == letter_words(its) and is_words_of(unit, its)
+    return same_name(unit, its)
 
 
 SPLIT_LONGER = 16  # shrink's letters round splits a run of letters or of digits longer than this (shrink.letters)

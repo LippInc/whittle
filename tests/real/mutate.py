@@ -432,7 +432,7 @@ MUTANTS = [
     ('lines rejects shrunk short quote', '                    matched_ck = self._match_in_key(key)', '                    matched_ck = None', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
     ('composed input numbers masked to N', '                            or parts and all(n.isdigit() and n in source.words for n in parts):', ':', 'test_a_quoted_value_made_of_input_numbers_is_compared_to_the_letter'),
     ('merged echo before shrunk quote not matched', "SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})(?:{SLOT_GAP}(?:<in>|{QUOTED.pattern}))*'", "SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})'", 'test_a_quoted_list_of_input_numbers_may_shrink_to_some_of_them'),
-    ('a name that lost a letter word remains of it', '        return letter_words(part) == letter_words(whole) and is_words_of(part, whole)', '        return is_words_of(part, whole)', 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    ('a name that lost a letter word remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return set(INPUT_WORD.findall(part)) <= set(INPUT_WORD.findall(whole)) and LEAD.match(part)[0] == LEAD.match(whole)[0]", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),  # re-pointed a3-mask round 3: same_name holds the word rule
     ('a name inside a longer copy read word by word', '            units.append(m[0])', '            units.extend(INPUT_WORD.findall(m[0]))', 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
     ('two one-letter words read as a name', '    return LETTER_WORD.search(joined) is not None and (len(words) >= 3 or any(len(word) >= 2 for word in words))', '    return LETTER_WORD.search(joined) is not None', 'test_an_empty_quoted_value_is_no_echo_of_the_input'),
     ('unordered match of a shrunk quote crashes', '            target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)', '            target, whole = canon_sets(target), canon_sets(whole)', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
@@ -445,6 +445,10 @@ MUTANTS = [
     ('diff reads a copy of the input as shrink does', "    target.exact_echoes = True", "    target.exact_echoes = False", 'test_diff_keeps_the_sign_of_a_held_value'),
     ('diff compares a held value by what is left of it', "    left = (lambda echo, of, **_: echo == of) if exact else remains_of", "    left = remains_of", 'test_diff_compares_a_copy_of_the_input_to_the_letter'),
     ("diff's lines compare a held value by what is left of it", "        if self.exact:\n            return any(norm", "        if False:\n            return any(norm", 'test_diff_compares_a_copy_of_the_input_to_the_letter'),
+    # a3-mask round 3, M-2 (tests/test_masking_words.py): a name keeps its number words and its leading / or ../
+    ('a name that lost a number word remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return LETTER_WORD.findall(part) == LETTER_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    ('a name that lost its leading slash remains of it', "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole) and LEAD.match(part)[0] == LEAD.match(whole)[0]", "    return INPUT_WORD.findall(part) == INPUT_WORD.findall(whole)", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    ('a name inside a longer copy starts after its slash', "UNIT = re.compile(r'(?<!\\w)[./]*\\w+", "UNIT = re.compile(r'\\w+", 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

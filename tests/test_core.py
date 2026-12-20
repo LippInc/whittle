@@ -1758,6 +1758,7 @@ class FingerprintTest(unittest.TestCase):
             self.assertEqual(pointed_at(['bad key (at line 3)'], path), frozenset({'ключ'}))
             self.assertIsNone(pointed_at(['bad key (at line 4)'], path))  # the empty line after the last line end
             self.assertEqual(pointed_at(['bad key (at line 5)'], path), PAST_END)
+            self.assertIsNone(pointed_at(['bad key (at line 0)'], path))  # no line of any file
             self.assertIsNone(pointed_at(['could not load rules.py:', 'bad value (at line 2)'], path))
             empty = os.path.join(temp, 'empty.txt')
             write_file(empty, b'')
@@ -1765,7 +1766,10 @@ class FingerprintTest(unittest.TestCase):
             self.assertEqual(pointed_at(said, empty), PAST_END)
         target, past, nowhere, other = Outcome('x'), Outcome('x'), Outcome('x'), Outcome('x')
         target.pointed, past.pointed, other.pointed = frozenset({'bravo', 'two'}), PAST_END, frozenset({'alpha'})
-        self.assertTrue(pointed_alike(target, past))
+        target.said_line = past.said_line = 2
+        self.assertTrue(pointed_alike(target, past))  # the same N past the answer's end counts none of its lines
+        past.said_line = 40  # review of 10517e4: another N past its end (a default's line) is another place
+        self.assertFalse(pointed_alike(target, past))
         self.assertFalse(pointed_alike(target, nowhere))
         self.assertFalse(pointed_alike(target, other))
         self.assertTrue(pointed_alike(past, other))

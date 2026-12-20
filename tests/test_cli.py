@@ -635,6 +635,23 @@ class ShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')).strip(), b'BAD\nWORSE', out)
 
+    def test_a_default_line_past_the_answers_end_is_another_place(self):
+        # review of 10517e4: the input's BAD is on line 7; with no [main] section the program reads its own defaults,
+        # whose line 40 is bad. Masked, both read `bad value at line N`; a line past an answer's end matched any N,
+        # so an empty answer was verified and called a failure that does not depend on the input
+        check = self.write('check.py', 'import sys\nlines = open(sys.argv[1]).read().splitlines()\n'
+                                       'for i, line in enumerate(lines, 1):\n'
+                                       '    if "BAD" in line:\n'
+                                       '        sys.exit(f"settings error: bad value at line {i}")\n'
+                                       'if "[main]" not in lines:\n'
+                                       '    sys.exit("settings error: bad value at line 40")\n')
+        path = self.write('app.ini', '[main]\nname = demo\nport = 8080\nhost = example\nmode = fast\nlevel = 3\n'
+                                     'key = BAD\nuser = me\n')
+        code, out = whittle('shrink', path, '--', PY, check, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('does not depend on the input', out)
+        self.assertIn(b'BAD', read(os.path.join(self.dir, 'app.whittled.ini')), out)
+
     def test_a_json_error_at_a_line_still_shrinks_and_verifies(self):
         # json names only where it stopped (`line 41 column 7`): the answer keeps a word of that line, and is small
         loader = self.write('load.py', 'import json, sys\njson.loads(open(sys.argv[1]).read())\n')
@@ -2000,9 +2017,8 @@ class CheckTest(CliTest):
         self.assertIn('no error message was read (exit code and summary line only)', out)
 
     def test_check_splits_no_weak_failure_on_a_line_only_one_run_prints(self):
-        # the known-bad for the split above: each run prints another line the masking keeps (lines that differ in more
-        # than one word, so not one changing word); no two runs share one, so it tells nothing, and the runs are one
-        # way of ending
+        # the known-bad for the split above: each run prints another line the masking keeps; no two runs share one, so
+        # it tells nothing, and the runs are one way of ending
         counter = self.state('count')
         script = self.write('one_way.py', 'import sys\n'
                             'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
@@ -2022,13 +2038,29 @@ class CheckTest(CliTest):
                           'open(sys.argv[1], "w").write(str(n + 1))\n'
                           f'print({lines!r}[n % {len(lines)}])\nprint("FAILED")\nsys.exit(1)\n')
 
-    def test_check_splits_no_weak_failure_on_one_word_that_changes(self):
-        # review of 3af477f: with 8 runs each of the four names recurs twice, and a stable failure read as four ways
+    def test_check_tells_apart_runs_by_a_word_that_changes(self):
+        # review of 10517e4: reading lines that differ in one word as one line made two errors one way (`ENOSPC` /
+        # `EACCES`), so a name that changes splits the runs too; each way shows the line, for the user to judge
         script = self.cycling('names.py', ['worker alpha started', 'worker bravo started', 'worker charlie started',
                                            'worker delta started'])
         code, out = whittle('check', '--runs', '8', '-j', '1', '--', PY, script, self.state('count'))
-        self.assertEqual(code, 0, out)
-        self.assertIn('8x  exit 1: FAILED  (', out)
+        self.assertEqual(code, 1, out)
+        for name in ('alpha', 'bravo', 'charlie', 'delta'):
+            self.assertIn(f'2x  exit 1: FAILED  (also printed: worker {name} started)  (', out)
+
+    def test_check_tells_apart_two_error_codes_and_lines_printed_together(self):
+        # review of 10517e4: two error codes, and two lines some runs print together where others print none, were
+        # read as one way and the check said stable (exit 0)
+        script = self.cycling('codes.py', ['write log: ENOSPC', 'write log: EACCES'])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('codes'))
+        self.assertEqual(code, 1, out)
+        for said in ('write log: EACCES', 'write log: ENOSPC'):
+            self.assertIn(f'2x  exit 1: FAILED  (also printed: {said})  (', out)
+        script = self.cycling('stages.py', ['stage one done\nstage two done', ''])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('stages'))
+        self.assertEqual(code, 1, out)
+        self.assertIn('2x  exit 1: FAILED  (also printed: stage one done / stage two done)  (', out)
+        self.assertIn('2x  exit 1: FAILED  (none of the lines the others print)  (', out)
 
     def test_check_splits_no_weak_failure_on_a_set_printed_in_another_order(self):
         # review of 3af477f: a set of unquoted items prints in hash order, which changes from process to process

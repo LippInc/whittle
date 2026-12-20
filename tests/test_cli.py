@@ -330,6 +330,20 @@ class ShrinkTest(CliTest):
         self.assertIn('target: exit 1: RuntimeError: real crash', out)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
 
+    def test_an_error_on_stderr_survives_a_flood_of_error_looking_lines_on_stdout(self):
+        # the middle of a long stream is searched for error lines, 100 at most. In one merged stream the error would sit
+        # among 6000 `failed` lines before it, past those 100 and in neither end: the streams are read apart
+        script = self.write('prog.py', 'import sys\nd = open(sys.argv[1]).read()\n'
+                                       'if "HEADER" not in d: said = "ValueError: missing header\\n"\n'
+                                       'elif "BOOM" in d: said = "RuntimeError: real crash\\n"\n'
+                                       'else: sys.exit(0)\nsys.stdout.write("failed to retry\\n" * 6000)\nsys.stdout.flush()\n'
+                                       'sys.stderr.write(said)\nsys.stderr.flush()\n'
+                                       'sys.stdout.write("failed to retry\\n" * 6000)\nsys.exit(1)\n')
+        code, out = whittle('shrink', self.write('in.txt', 'HEADER\nline1\nline2\nBOOM\n'), '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('target: exit 1: RuntimeError: real crash', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'HEADERBOOM')
+
     def test_an_error_before_a_long_dump_on_the_same_stream_is_seen(self):
         # held-out attack: a traceback, then 78 KB of state dump on the same stderr; a 64 KB tail lost the traceback and
         # the shrink drifted to an empty file with "verified". The first 64 KB are read too. The dump here is 156 KB,

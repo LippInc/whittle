@@ -74,7 +74,7 @@ MUTANTS = [
     ('an empty tree is a traceback', "        if entry:\n            info, name = entry.split(b'\\t', 1)", "        if True:\n            info, name = entry.split(b'\\t', 1)", 'test_an_empty_revision_is_an_empty_tree'),  # re-pointed 2026-12-19: batch B rewrote the old text
     ("git's reason left out", "+ (f'\\ngit says: {said}' if said else ''))", "+ '')", 'test_a_revision_git_cannot_read_says_why'),
     ('\\ names written on Windows', "if os.name == 'nt' else []", "if False else []", 'test_a_name_with_a_backslash'),  # caught only on Windows
-    ('stderr merged into stdout', "stdout=out, stderr=err", "stdout=out, stderr=out", 'test_an_error_on_stderr_survives'),
+    ('stderr merged into stdout', "stdout=out, stderr=err", "stdout=out, stderr=out", 'test_an_error_on_stderr_survives_a_flood_of_error_looking_lines_on_stdout'),
     ('no word on a replaced answer', "self.replaced = ' (replacing the file that was there)' if self.path.exists() else ''", "self.replaced = ''", 'test_an_earlier_answer_is_replaced'),
     ('no top for --timeout', 'MAX_TIMEOUT = 11 * 24 * 3600', "MAX_TIMEOUT = float('inf')", 'test_a_bad_number_names'),  # re-pointed 2026-12-19: batch B rewrote the old text
     ('an unconfirmed shrink says verified', "    if checked.verified:\n        return f'{checked.label}: fails as the target in", "    if True:\n        return f'{checked.label}: fails as the target in", 'test_an_answer_that_does_not_fail_again'),

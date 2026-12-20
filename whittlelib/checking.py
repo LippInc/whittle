@@ -319,28 +319,18 @@ def compared_by(target):
     return f'; compared by {target.basis}' if target.basis else ''
 
 
-REGEX_META = re.compile(r'([\\^$.|?*+()\[\]{}])')
-
-
-def match_pattern(line):
-    """A --match regex that pins `line` literally, turning `<input>` back into a wildcard."""
-    parts = line[:200].split('<input>')
-    return '.*'.join(REGEX_META.sub(r'\\\1', part) for part in parts)
-
-
 def quote_arg(word):
-    """Quote one argument so a shell takes it as a single word."""
+    """`word` in quotes, so a shell takes it as one argument."""
     if os.name == 'nt':
-        quoted = subprocess.list2cmdline([word])
+        quoted = subprocess.list2cmdline([word])  # a quote in it is escaped, as a Windows program reads one
         if quoted.startswith('"') and quoted.endswith('"'):
             return quoted
         return '"' + re.sub(r'(\\+)$', r'\1\1', quoted) + '"'
-    quoted = shlex.quote(word)
-    return quoted if quoted.startswith("'") else f"'{quoted}'"
+    return "'" + word.replace("'", "'\\''") + "'"
 
 
 def rerun_with_match(runner, pattern):
-    """The command to run whittle again with `--match <pattern>`."""
+    """The command to run whittle again, as it was given, with `--match PATTERN`."""
     args = runner.args
     head = ['whittle', args.mode, *args.inputs]
     if getattr(args, 'env', False):
@@ -356,27 +346,28 @@ def rerun_with_match(runner, pattern):
 
 
 def weak_refusal(answer, ended, target, runner):
-    """On a weak basis only (`target.basis`), refuse verification when the answer is empty or lost
-    a line the original printed; returns the refusal text, or '' when verification may stand."""
+    """On a weak basis only (`target.basis`: no error message was read): why an answer that failed as the target
+    in every check run is not verified all the same. The runs were compared by their exit code and one line at
+    most, so an answer may fail for another reason: one that is empty, or that lost a line the original printed.
+    Says what was compared, the lost lines, and the command to run again with `--match` holding on to one.
+    '' when verification may stand."""
     if not target.basis:
         return ''
-    empty = answer == b''
-    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else ''
-    if not empty and not lost:
-        return ''
-    if lost:
-        why = ('the answer is empty and lost a line the original printed'
-               if empty else 'the answer lost a line the original printed')
-        cmd = rerun_with_match(runner, match_pattern(lost))
-        return (f'compared by {target.basis}; {why}:\n'
-                f'  original: {cut(lost, 200)}\n'
-                f'run again with `--match` to pin it:\n'
-                f'  {cmd}')
-    cmd = rerun_with_match(runner, '<pattern>')
-    return (f'compared by {target.basis}; the answer is empty, so whittle cannot tell if the failure still depends '
-            f'on the input\n'
-            f'if the command can print the failure, run again with `--match`:\n'
-            f'  {cmd}')
+    lost = target.lines.lost([outcome.text for outcome in ended]) if target.lines is not None else []
+    if not lost:
+        if answer != b'':
+            return ''
+        return (f'is empty: whittle compared the runs by {target.basis}, and the command printed nothing else, so '
+                f'an empty input that fails for another reason looks the same\n'
+                'run again with `--match` naming what the real failure prints, or with `--any-failure` to count every '
+                'non-zero exit as the failure:\n'
+                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target))
+    shown = ''.join(f'\n  original: {cut(line, 200)}' for line in lost[:3])
+    more = f'\n  ... and {len(lost) - 3} more' if len(lost) > 3 else ''
+    return (f'{"is empty and loses" if answer == b"" else "loses"} {len(lost)} line{"s" * (len(lost) > 1)} the '
+            f'original printed, which whittle did not compare (it compared the runs by {target.basis}):{shown}{more}\n'
+            f'run again with `--match` to hold on to {"the last" if len(lost) > 1 else "it"}:\n'
+            f'  {rerun_with_match(runner, target.lines.pin(lost[-1][:200]))}')
 
 
 def hint(runner, target):

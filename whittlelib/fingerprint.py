@@ -100,7 +100,9 @@ class Lines:
     copy of a source line and the marks under it, a runner's progress and lines that only close
     brackets are left out: they change with the input. Tokens that differ between the original's own
     runs are wildcards. The original's lines are masked once, when first needed; an answer's only
-    when not printed by the original."""
+    when not printed by the original. Where no error message was read (a weak basis), only these lines
+    can tell two failures apart, so an answer that loses any of them is not verified (`lost`), and the
+    pattern that holds on to one is made for it (`pin`)."""
 
     def __init__(self, texts, source, inputs):
         self.source, self.inputs = source, inputs
@@ -111,7 +113,14 @@ class Lines:
         self.names = names and re.compile('|'.join(
             rf'(?<![\w.-]){re.escape(name)}(?![\w.-]' + ('' if name in names else r'|[\\/]') + ')'
             for name in sorted(names | stems, key=len, reverse=True)), re.I)
-        self.texts, self.others, self.seen, self.first, self.every, self.raw = list(texts), [], None, None, [], {}
+        self.texts, self.others, self.seen, self.first, self.every, self.printed = list(texts), [], None, None, [], {}
+        # what a --match pattern made of a line must not hold on to (see pin): a number of its own, and a path to the
+        # input (by its name: the answer runs under another)
+        moving = r'(?<![\w.])\d+(?:\.\d+)?(?![\w.])'
+        if names:
+            moving += r'|\S*(?P<name>(?<![\w.-])(?:' + '|'.join(
+                re.escape(name) for name in sorted(names, key=len, reverse=True)) + r')(?![\w.-]))\S*'
+        self.free = re.compile(moving, re.I)
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
         self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
 
@@ -129,7 +138,7 @@ class Lines:
         text = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
         if self.inputs is not None:
             text = self.inputs.normalize(text)
-        as_printed_lines = text.split('\n') if keep else None
+        as_printed = text.split('\n') if keep else None
         if self.names:
             text = self.names.sub('<input>', text)
         out, places, marks_input, warned = [], set(), False, False
@@ -177,7 +186,7 @@ class Lines:
                     continue
             key = self.key(plain, keep)
             if keep and key:
-                self.raw.setdefault(compact(key), ' '.join(as_printed_lines[idx].split()))
+                self.printed.setdefault(compact(key), ' '.join(as_printed[idx].split()))
             marks_input = '<in>' in key
             for path, number in PLACE.findall(plain):
                 if not self.inputs.is_input(path):
@@ -204,7 +213,7 @@ class Lines:
         with self.learning:
             if self.seen is not None:
                 return
-            self.raw = {}
+            self.printed = {}
             runs = [self.lines(text, True) for text in self.texts]
             seen = {compact(key): plain for lines, _ in runs for plain, key in lines if key}
             for lines, _ in (self.lines(text, True) for text in self.others):
@@ -225,12 +234,13 @@ class Lines:
             self.canon_seen = {ck for ck, ks in canons.items() if len(ks) >= 2}
             all_keys = [{compact(key) for _, key in lines if key} for lines, _ in runs]
             common = set.intersection(*all_keys) if all_keys else set()
-            self.every, seen_every = [], set()
+            # every line the original printed in each run (a weak basis asks whether an answer lost one, see lost)
+            self.every, counted = [], set()
             for plain, key in (runs[0][0] if runs else []):
                 ck = compact(key)
-                if key and ck in common and ck not in seen_every:
-                    self.every.append((ck, self.raw.get(ck, plain)))
-                    seen_every.add(ck)
+                if key and ck in common and ck not in counted:
+                    self.every.append((ck, self.printed.get(ck, plain)))
+                    counted.add(ck)
             firsts = [first_error(lines) for lines, _ in runs]
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
@@ -273,17 +283,28 @@ class Lines:
         return ''
 
     def lost(self, texts):
-        """For a weak basis: the last line printed by every run of the original that is gone from
-        any output in `texts` (after the same masking as `new`), or '' when all stay."""
+        """For a weak basis: the lines the original printed in every run that an output in `texts` does not
+        (masked as `new` masks), as printed, in the original's order; [] when each output prints them all. The
+        first output's that lacks any."""
         if self.seen is None:
             self.learn()
         for text in texts:
-            lines, _ = self.lines(text or '')
-            keys = {compact(key) for _, key in lines if key}
-            gone = [plain for ck, plain in self.every if ck not in keys]
+            keys = {compact(key) for _, key in self.lines(text or '')[0]}
+            gone = [line for key, line in self.every if key not in keys]
             if gone:
-                return gone[-1]
-        return ''
+                return gone
+        return []
+
+    def pin(self, line):
+        """A --match pattern that holds on to `line`, one of the original's as it printed it, but lets move what
+        moves as the input shrinks (`free`): a number of its own (`row 11`, `(11 lines)`) and a path to the input,
+        which the answer has under another name."""
+        out, at = [], 0
+        for found in self.free.finditer(line):
+            out += [re.escape(line[at:found.start()]).replace('\\ ', ' '),
+                    r'\S+' if found.lastgroup == 'name' else r'\d+(?:\.\d+)?' if '.' in found[0] else r'\d+']
+            at = found.end()
+        return ''.join(out) + re.escape(line[at:]).replace('\\ ', ' ')
 
     def other_numbers(self, text):
         """'' when the error in `text` says the numbers the original's did, else both errors as printed. Each

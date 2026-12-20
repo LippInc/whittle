@@ -349,6 +349,14 @@ MUTANTS = [
     ("any folder read as the input's (alike)", "            found = bool(self.root_name) and", "            found = True or bool(self.root_name) and", 'test_a_test_in_another_file_keeps_its_folder'),
     ("pytest's empty file part left empty (alike)", "            if self.only_name:\n", "            if False:\n", 'test_an_empty_file_part_is_the_input_only_for_one_input_file'),
     ("the input's own folders not read (alike)", "            text = self._own_folder_re.sub('', text)", "            pass", 'test_lines_read_the_inputs_folder_as_nothing'),
+    # fresh attacker 2026-12-20 (strict-c/attack-fresh-report.md): one per fix
+    ("Go's panic not read (c36)", "    go = go_panic(text, inputs)\n", "    go = None\n", 'test_two_crashes_on_one_line_are_two_failures'),
+    ("Go's runtime frame taken (c36)", "            if GO_RUNTIME.search(func) or GO_RUNTIME.search(path) or func.startswith('created by '):", "            if False:", 'test_a_go_panic_is_read_by_its_message_and_frame'),
+    ('printed maps left in their order (c33)', '    text = sorted_maps(text)\n', '', 'test_a_map_printed_in_another_order_is_the_same_failure'),
+    ('map items sorted without their values (c33)', "'{' + ', '.join(sorted(sorted_maps(item) for item in items)) + '}'", "'{' + ', '.join(sorted(item.split(':')[0] for item in items)) + '}'", 'test_a_map_whose_values_differ_still_differs'),
+    ('a quoted , ends a map item (c33)', "            i = quoted.end() if quoted else i + 1\n            continue\n", "            i += 1\n            continue\n", 'test_a_map_whose_values_differ_still_differs'),
+    ("an arity read as a path (c05)", r"|(?<![\w)\]])/|/(?!\d+(?![\w./\\-]))|", r"|/|", 'test_a_function_named_by_its_arity_keeps_it'),
+    ("an arity's number masked (c05)", r"|(?<=[A-Za-z_>]/)\d+(?!\w|\.\d))|\d+')", r")|\d+')", 'test_a_function_named_by_its_arity_keeps_it'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

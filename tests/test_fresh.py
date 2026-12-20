@@ -152,6 +152,9 @@ class PrintedMapTest(unittest.TestCase):
         self.assertNotEqual(mask('{"a": "x", "b": "y"}'), mask('{"a": "y", "b": "x"}'))  # keys keep their values
         self.assertNotEqual(mask('{"a": "x, y", "b": "z"}'), mask('{"a": "x", "b": "y, z"}'))  # a , in quoted text
         self.assertEqual(mask('{"b}": 1, "a{": 2}'), mask('{"a{": 2, "b}": 1}'))  # a brace in quoted text
+        # mask() reads such quoted text as <str> after: the map's own reading, before that
+        self.assertEqual(sorted_maps('{"b}": 1, "a{": 2}'), '{"a{": 2, "b}": 1}')
+        self.assertEqual(sorted_maps('{"b": "x, y", "a": 1}'), '{"a": 1, "b": "x, y"}')
 
     def test_what_is_no_map_is_left_in_its_order(self):
         self.assertEqual(mask('Service { zone: 8000, area: 1 }'), 'Service { zone: N, area: N }')  # a struct's fields

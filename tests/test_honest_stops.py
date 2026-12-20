@@ -531,7 +531,7 @@ class HonestStopsTest(CliTest):
     def test_disk_probe_cannot_move_original_aside_is_not_verified(self):
         # when the disk check is needed but place.take() raises OSError (e.g. original
         # held open without share-delete on Windows, or unwritable folder on POSIX), whittle must
-        # NOT print `verified`, must explain why in plain words, and must exit 1.
+        # NOT print `verified`, must explain why in plain words, and must exit 1 (4 where the answer cannot be written).
         helper_src = (
             'def compute_ratio(a, b):\n'
             '    return a / b\n'
@@ -554,7 +554,11 @@ class HonestStopsTest(CliTest):
                 release()
             elif os.name != 'nt':
                 os.chmod(lo_dir, 0o755)
-        self.assertEqual(code, 1, out)
+        if os.name == 'nt':
+            self.assertEqual(code, 1, out)  # an answer that is NOT verified
+        else:  # the read-only folder also stops the answer file: no file holds the answer, a file problem
+            self.assertEqual(code, 4, out)
+            self.assertIn('could not write helper.whittled.py', out)
         self.assertIn('NOT verified:', out)
         self.assertIn('could not check whether the command also reads helper.py from disk', out)
         self.assertIn('could not move helper.py aside', out)

@@ -2103,7 +2103,7 @@ class HostileTest(CliTest):
         temp, env = os.path.join(self.dir, 'temp'), dict(os.environ, TMPDIR=os.path.join(self.dir, 'temp'))
         os.makedirs(temp)
         code, out = whittle('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM', env=env, timeout=60)
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 4, out)  # a file problem, like a folder in the way (next test)
         self.assertIn('which is a folder or read-only, or a pipe or a device', out)
         self.assertNotIn('target:', out)
 

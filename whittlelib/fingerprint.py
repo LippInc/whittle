@@ -792,9 +792,9 @@ def remains_of(part, whole, split_long=True):
 
     So does a name that lost a word that starts with a letter or _ ('b.c' of 'a.b.c', 'main' of 'src/app/main',
     ': on' of 'arrow: on'): a name is words joined by . / - or :: ('a.b.c', 'src/app.py', 'v1.2'), and, when it is
-    all of `whole`, by ': ' too ('arrow: on'); see is_name for what is no name ('n/a'). A name may lose its number words ('v1' of 'v1.2'), or go whole ('BAD'
-    of 'load src/a.py BAD'). Data loses words freely: ',' of '1,50', '[BAD]' of '[7, BAD]', '1,3' of '1,2,3', '13' of
-    '2025-13' (no word of it starts with a letter)."""
+    all of `whole`, by ': ' too ('arrow: on'); see is_name for what is no name ('n/a'). A name may lose its number
+    words ('v1' of 'v1.2'), or go whole ('BAD' of 'load src/a.py BAD'). Data loses words freely: ',' of '1,50', '[BAD]'
+    of '[7, BAD]', '1,3' of '1,2,3', '13' of '2025-13' (no word of it starts with a letter)."""
     rest = iter(whole)
     if not all(char in rest for char in part):
         return False

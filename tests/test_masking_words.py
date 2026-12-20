@@ -331,7 +331,8 @@ class MaskingWordsUnitTest(unittest.TestCase):
     def test_a_quoted_name_that_lost_a_word_names_another_thing(self):
         # item 4: a quoted value of words joined by . / - :: (or all of it 'key: value') is a name; an answer whose copy
         # dropped one of its letter words names another thing. Data still loses words ('[BAD]' of '[7, BAD]')
-        for part, whole in (('b.c', 'a.b.c'), ('.c', 'a.b.c'), ('http/level', 'log/http/level'), ('/', 'log/http/level'),
+        for part, whole in (('b.c', 'a.b.c'), ('.c', 'a.b.c'), ('http/level', 'log/http/level'),
+                            ('/', 'log/http/level'),
                             ('level', 'log/http/level'), (': on', 'arrow: on'), (':', 'arrow: on'),
                             ('arrow:', 'arrow: on'), ('load app/main', 'load src/app/main'), ('1.2', 'v1.2'),
                             ('row on', 'arrow on'), ('id auto', 'grid auto')):  # no name, but a word cut short
@@ -344,7 +345,8 @@ class MaskingWordsUnitTest(unittest.TestCase):
         src = 'server/port = 80\nlog/http/level = debug\n'
         orig = strict(said.format('log/http/level'), src)
         self.assertEqual(orig.echoes, ('log/http/level',))
-        lines = Lines([said.format('log/http/level')], Source(src, is_source=False), self.scope('k.txt', 'k.whittled.txt'))
+        lines = Lines([said.format('log/http/level')], Source(src, is_source=False),
+                      self.scope('k.txt', 'k.whittled.txt'))
         for other in ('/http/level', 'http/level', 'level', '/', 'log'):
             self.assertFalse(whole_alike(orig, strict(said.format(other), src)), other)
             self.assertNotEqual(lines.new([said.format(other)]), '', other)
@@ -356,7 +358,8 @@ class MaskingWordsUnitTest(unittest.TestCase):
             self.assertFalse(whole_alike(strict(rule.format('arrow: on'), src), strict(rule.format(other), src)), other)
         self.assertTrue(whole_alike(strict(rule.format('arrow: on'), src), strict(rule.format('arrow:on'), src)))
         payload = '{"a": 1, "items": [7, BAD]}'
-        self.assertTrue(whole_alike(strict("ValueError: bad '[7, BAD]'\n", payload), strict("ValueError: bad '[BAD]'\n", payload)))
+        self.assertTrue(whole_alike(strict("ValueError: bad '[7, BAD]'\n", payload),
+                                    strict("ValueError: bad '[BAD]'\n", payload)))
 
 
 class MaskingWordsCliTest(CliTest):

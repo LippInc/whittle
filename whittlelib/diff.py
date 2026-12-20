@@ -77,6 +77,7 @@ class Diff:
         self.target = None  # how BAD fails (trust_bad)
 
     def good_failed(self):
+        """GOOD failed as the target during the search: the failure is flaky, or depends on more than GOOD and BAD."""
         raise Refused(f'whittle: GOOD failed as the target during the search, after passing {self.args.runs}/'
                       f'{self.args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
                       'on something outside GOOD and BAD')
@@ -104,8 +105,8 @@ class Diff:
         return ''.join(self.changes.show(edit, before) for before, edit in zip([None] + answer, answer))
 
     def trust_bad(self):
-        """BAD's first runs, where the search runs them, set the target; a copy of the input in its error is read to
-        the letter, as diff never shrinks the input."""
+        """BAD's runs before the search set the target (trust). A copy of the input in its error must be the target's
+        to the letter: diff never shrinks the input."""
         runner, args, changes = self.runner, self.args, self.changes
         runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
         runner.inputs = changes.scope
@@ -160,13 +161,15 @@ class Diff:
         answer = reduce(runner, self.changes.rounds, self.edits, fails, lambda chosen: None)
         if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
             self.good_failed()
+        # GOOD once more, as the cap allows: each round ran it once (ddmin's cache), so one that began to fail later
+        # went unseen
         cap = search_cap(runner)
         if not runner.stopped and (cap is None or runner.run_count < cap) and alike(target, self.attempt([]).outcome):
             self.good_failed()
         return answer
 
     def check(self, answer, strict):
-        """The answer's check runs, and done: diff searches again only when they fail otherwise (search_and_check)."""
+        """The answer's check runs. Never done with it here (False): search_and_check decides on a second search."""
         return [outcome for outcome, _ in self.runner.repeat(self.attempt, answer)], False
 
     def revert(self, answer):

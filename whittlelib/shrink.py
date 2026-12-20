@@ -149,6 +149,7 @@ class GuardedRuns:
         self.runner, self.place = runner, place
 
     def run(self, *given, **named):
+        """runner.run(*given, **named) between the guard's two steps; only a run at FILE tells after_run about FILE."""
         at_file = bool(given) and given[0] is not None \
             and os.path.abspath(given[0]) == self.place.path
         self.place.before_run()
@@ -451,6 +452,7 @@ class Search:
         self.cache = {}  # blake2b(data) -> bool, shared across rounds of this search only
 
     def fails(self, data):
+        """Does a candidate of these bytes fail `alike` the target? Its outcome is remembered for every search."""
         digest = hashlib.blake2b(data, digest_size=16).digest()
         hit = self.cache.get(digest)
         if hit is None:
@@ -461,6 +463,7 @@ class Search:
         return hit
 
     def shrink_by(self, rounds, units, build, try_chunks=True, rotate=False, step=2):
+        """reduce() over `rounds`, `build` making a candidate's bytes; each smaller failing case is kept at once."""
         return reduce(self.runner, rounds, units, lambda kept: self.fails(build(kept)),
                       lambda kept: self.job.saved.checkpoint(build(kept)),
                       try_chunks=try_chunks, rotate=rotate, step=step)

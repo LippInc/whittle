@@ -1997,7 +1997,7 @@ class InputTest(unittest.TestCase):
                         contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = main(['shrink', path, *extra, '--', sys.executable, '-c',
                                          'import sys; sys.exit("BOOM" in open(sys.argv[1]).read())', '{}'])
-                self.assertEqual(code, 1, out.getvalue() + err.getvalue())
+                self.assertEqual(code, 4, out.getvalue() + err.getvalue())
                 self.assertIn('; not saved\n', out.getvalue())
                 self.assertIn('---\n' + want, out.getvalue())
                 self.assertIn(f'whittle: could not write {answer}: Permission denied', err.getvalue())
@@ -2383,7 +2383,8 @@ class WaitTest(unittest.TestCase):
             self.assertEqual(os.listdir(work), [])
             self.assertIn('not verified: stopped by Ctrl-C', out.getvalue())
             self.assertNotIn('\nverified:', out.getvalue())
-            self.assertTrue(os.path.isfile(os.path.join(folder, 'in.whittled.txt')))
+            self.assertTrue(os.path.isfile(os.path.join(folder, 'in.unverified.txt')))  # its name says it is not verified
+            self.assertFalse(os.path.exists(os.path.join(folder, 'in.whittled.txt')))
             # diff too: Ctrl-C during search exits 130 with no verification runs
             runs_d, hangs_d = os.path.join(folder, 'runs_d'), os.path.join(folder, 'hangs_d')
             os.makedirs(runs_d)

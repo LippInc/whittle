@@ -393,6 +393,7 @@ MUTANTS = [
     ('control bytes printed raw', "    return CONTROL.sub(lambda found:", "    return text.replace('\\r\\n', '\\n') if text else CONTROL.sub(lambda found:", 'test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are'),
     ('the revert search skips the cache', "lambda chosen: alike_fin(target, outcome_of(chosen))", "lambda chosen: alike_fin(target, attempt(chosen).outcome)", 'test_a_revert_that_is_searched_for_runs_no_candidate_it_ran_before'),
     ('a remembered candidate counted again', "                if key is None or key not in self.slip_seen:", "                if True:", 'test_a_remembered_candidate_asked_about_again_is_counted_once'),
+    ('diff counts every question', "return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))", "return runner.count_slip(outcome, alike(target, outcome))", 'test_diff_counts_a_candidate_it_asks_about_again_once'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

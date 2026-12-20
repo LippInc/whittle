@@ -295,10 +295,10 @@ class HonestStopsTest(CliTest):
         self.assertIn('putting the answer in place of helper.py on disk changed the failure', out)
         self.assertNotIn('emptying', out)
         self.assertIn('reads helper.py from disk', out)
-        self.assertIn('; saved to helper.whittled.py', out)
+        self.assertIn('; saved to helper.unverified.py', out)
         self.assertNotIn('not saved', out)
         self.assertEqual(read(os.path.join(c1_dir, 'helper.py')), helper_src.encode())
-        self.assertEqual(read(os.path.join(c1_dir, 'helper.whittled.py')), b'run', out)
+        self.assertEqual(read(os.path.join(c1_dir, 'helper.unverified.py')), b'run', out)
 
     def test_diff_clean_revert_cap_says_search_stopped(self):
         # LOW-1: when diff's clean-revert search hits its internal cap or --max-runs without
@@ -779,9 +779,9 @@ class HonestStopsTest(CliTest):
         self.assertIn('NOT verified:', out)
         self.assertIn('putting the answer in place of data.txt on disk changed the failure (pass)', out)
         self.assertIn('the command reads data.txt from disk too', out)
-        self.assertIn('; saved to data.whittled.txt', out)
+        self.assertIn('; saved to data.unverified.txt', out)
         self.assertNotIn('not saved', out)
-        self.assertEqual(read(os.path.join(fxp_dir, 'data.whittled.txt')), b'BAD', out)
+        self.assertEqual(read(os.path.join(fxp_dir, 'data.unverified.txt')), b'BAD', out)
         self.assertIn('---\nBAD', out)  # the kept answer prints under the refusal
         self.assertEqual(read(os.path.join(fxp_dir, 'data.txt')), b'one\nBAD\nthree\n', out)
 
@@ -814,7 +814,7 @@ class HonestStopsTest(CliTest):
                           'twice (', out)
             self.assertIn(f'), and --max-runs {cap} ran out before whittle could confirm it', out)
             self.assertIn('stopped early', out)
-            self.assertIn('; saved to helper.whittled.py', out)  # the answer is saved, just unproven
+            self.assertIn('; saved to helper.unverified.py', out)  # the answer is saved, just unproven
             self.assertEqual(read(os.path.join(case_dir, 'helper.py')), helper_src.encode(), out)
 
     def test_disk_probe_cannot_write_in_place_is_not_verified(self):

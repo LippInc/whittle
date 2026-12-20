@@ -692,6 +692,52 @@ class SelfChangingTest(Project):
         self.assertEqual(sorted(name for name in os.listdir(self.dir) if name.startswith('in')),
                          ['in.txt'], out)
 
+    def test_a_hard_kill_during_the_first_run_of_a_command_that_rewrites_its_input_loses_nothing(
+            self):
+        # no backup exists yet then (whittle does not know yet that the command writes its input):
+        # a copy in whittle's temp folder holds the input, and the next start puts it back
+        for how in ('rewrite', 'delete'):
+            with self.subTest(how=how):
+                self.write('cmd.py', CHANGES)
+                original = self.lines(10, 4).encode()
+                self.write('in.txt', original)
+                counter = os.path.join(self.temp, 'count-' + how)
+                proc, log = self.start('shrink', 'in.txt', '--', PY, 'cmd.py', '{}',
+                                       env=dict(self.env, WT_COUNTER=counter, SLOW='3', HOW=how))
+                self.wait_until(proc, lambda: os.path.exists(counter))
+                time.sleep(0.5)  # the first run has changed the input and sleeps
+                proc.kill()  # TerminateProcess on Windows, SIGKILL elsewhere: no clean-up runs
+                self.finish(proc, log)
+                self.assertNotEqual(places.read_or_none(os.path.join(self.dir, 'in.txt')),
+                                    original, 'the kill came after the first run changed it')
+                code, out = self.run_here('check', '--runs', '1', '--', PY, '-c', 'pass')
+                self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
+                self.assertIn('it is back as it was', out)
+                for name in os.listdir(self.dir):
+                    if name.startswith('in.txt.whittle-killed'):  # the command's rewrite, named
+                        self.assertIn(name, out)
+                        os.remove(os.path.join(self.dir, name))
+                sessions = os.path.join(self.temp, 'whittle.sessions')
+                self.assertEqual(os.listdir(sessions) if os.path.isdir(sessions) else [], [], out)
+
+    def test_one_run_of_a_command_that_rewrites_its_input_puts_it_back_and_blames_no_one(self):
+        # with --runs 1 no second run of the original at in.txt comes: what the first run left is
+        # kept beside it, the original goes back, and whittle does not call the change someone's
+        self.write('fmt.py', FORMATTER)
+        original = self.lines(8, 5, blank='   ').encode()
+        self.write('in.txt', original)
+        stamp = os.stat(os.path.join(self.dir, 'in.txt')).st_mtime_ns
+        code, out = self.run_here('shrink', '--runs', '1', 'in.txt', '--', PY, 'fmt.py', '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
+        self.assertEqual(os.stat(os.path.join(self.dir, 'in.txt')).st_mtime_ns, stamp, out)
+        self.assertNotIn("was not the command's", out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-original')), out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-backup')), out)
+        for name in os.listdir(self.dir):
+            if name.startswith('in.txt.whittle-left'):
+                self.assertIn(name, out)
+
 
 @unittest.skipUnless(os.name == 'nt' and shutil.which('conhost.exe'), 'a Windows console window')
 class ConsoleWindowTest(Project):

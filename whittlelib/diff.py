@@ -14,8 +14,8 @@ from .places import Original, Watch, in_the_way, names_work_folder, shown, told,
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, hit_internal_cap, reduce, search_cap
-from .checking import (Checked, Outcomes, compared_by, hint, refuse_in_place, search_and_check, trust,
-                       uses_stdin, with_lines)
+from .checking import (Checked, Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check,
+                       trust, uses_stdin, with_lines)
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
@@ -300,29 +300,8 @@ class Diff:
 def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
-        prev_what, prev_reason = checked.budget_exhausted
-        if checked.internal_limit is not None:
-            args = getattr(runner, 'args', None)
-            advice = ('if the changes cannot be reduced without changing those lines, wrap the '
-                      'command to check only the error you want')
-            if not getattr(args, 'any_failure', False):
-                if getattr(args, 'match', None):
-                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
-                else:
-                    advice += ' (or use --any-failure if any non-zero exit counts)'
-            return (f"the stricter search hit whittle's internal {checked.internal_limit}-run cap "
-                    'before it could reduce the changes\n'
-                    f'the earlier search found {prev_what}, which was set aside because it '
-                    f'{prev_reason}\n'
-                    f'{advice}')
-        if checked.max_runs:
-            return (f'--max-runs {checked.max_runs} ran out during the stricter search before '
-                    'it could reduce the changes\n'
-                    f'the earlier search found {prev_what}, which was set aside because it '
-                    f'{prev_reason}\nraise --max-runs to finish the stricter search')
-        return ('the stricter search stopped before it could reduce the changes\n'
-                f'the earlier search found {prev_what}, which was set aside because it '
-                f'{prev_reason}')
+        return ran_out(checked.budget_exhausted, checked.internal_limit, checked.max_runs, runner.args,
+                       'reduce the changes', 'the changes cannot be reduced without changing those lines')
     if checked.verified:
         if reverted:
             return 'other changes cause it too'

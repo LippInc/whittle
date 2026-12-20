@@ -17,7 +17,8 @@ from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, s
 from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
-from .checking import Outcomes, compared_by, hint, refuse_in_place, search_and_check, trust, uses_stdin
+from .checking import (Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check, trust,
+                       uses_stdin)
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -749,28 +750,9 @@ def verdict(checked, runner, saved):
     if checked.interrupted:
         return f'not verified: stopped by {runner.why}'
     if checked.budget_exhausted:
-        prev_what, prev_reason = checked.budget_exhausted
-        if checked.internal_limit is not None:
-            advice = ('if the input cannot shrink without changing those lines or numbers, wrap the '
-                      'command to check only the error you want')
-            if not runner.args.any_failure:
-                if runner.args.match:
-                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
-                else:
-                    advice += ' (or use --any-failure if any non-zero exit counts)'
-            return (f"NOT verified: the stricter search hit whittle's internal "
-                    f'{checked.internal_limit}-run cap before it could shrink the input\n'
-                    f'the earlier search found {prev_what}, which was set aside because '
-                    f'it {prev_reason}\n'
-                    f'{advice}')
-        if checked.max_runs:
-            return (f'NOT verified: --max-runs {checked.max_runs} ran out during the stricter '
-                    f'search before it could shrink the input\n'
-                    f'the earlier search found {prev_what}, which was set aside because '
-                    f'it {prev_reason}\nraise --max-runs to finish the stricter search')
-        return ('NOT verified: the stricter search stopped before it could shrink the input\n'
-                f'the earlier search found {prev_what}, which was set aside because '
-                f'it {prev_reason}')
+        return 'NOT verified: ' + ran_out(checked.budget_exhausted, checked.internal_limit, checked.max_runs,
+                                          runner.args, 'shrink the input',
+                                          'the input cannot shrink without changing those lines or numbers')
     if checked.disk_error is not None:
         name = os.path.basename(runner.args.inputs[0])
         return (f'NOT verified: whittle could not check whether the command also reads {name} '

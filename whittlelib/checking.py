@@ -296,6 +296,28 @@ class Checked:
         return f'{differs(self.target)}:\n{two_errors(self.target, self.other)}'
 
 
+def ran_out(set_aside, internal_limit, max_runs, args, goal, cannot):
+    """Why an answer is not verified when the search again ran out of runs before it found anything smaller
+    (Checked.budget_exhausted): what stopped it, under whittle's own cap (`internal_limit`) or --max-runs (`max_runs`);
+    what the first search found and why it was set aside (`set_aside`); what to do. `goal`: what the search could not
+    do; `cannot`: the case the advice under the internal cap is for. shrink's verdict and diff's say it so."""
+    found, reason = set_aside
+    earlier = f'the earlier search found {found}, which was set aside because it {reason}'
+    if internal_limit is not None:
+        advice = f'if {cannot}, wrap the command to check only the error you want'
+        if not args.any_failure:
+            if args.match:
+                advice += ' (or use --any-failure instead if any non-zero exit counts)'
+            else:
+                advice += ' (or use --any-failure if any non-zero exit counts)'
+        return (f"the stricter search hit whittle's internal {internal_limit}-run cap before it could {goal}\n"
+                f'{earlier}\n{advice}')
+    if max_runs:
+        return (f'--max-runs {max_runs} ran out during the stricter search before it could {goal}\n'
+                f'{earlier}\nraise --max-runs to finish the stricter search')
+    return f'the stricter search stopped before it could {goal}\n{earlier}'
+
+
 def search_again(runner, attempt, original, target, ended, what):
     """After the check of the first answer (`ended`: its runs), whether to search again comparing whole errors: the
     first run that fails as the target by its fingerprint but not in full, said with both errors, else None. When the

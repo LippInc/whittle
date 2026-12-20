@@ -1,82 +1,83 @@
 $ python3 tests/real/hostile_survey.py
-empty_shrink_fails | empty | exit 0 | 0.95s | SURVIVED | ---
-empty_shrink_passes | empty | exit 1 | 0.49s | SURVIVED | whittle: empty.txt passes in all 3 runs, so there is nothing to find
-empty_good_nonempty_bad | empty | exit 0 | 1.48s | SURVIVED | so reverting just these ends this failure
-empty_two_folders | empty | exit 1 | 0.64s | SURVIVED | the command runs inside a copy of each folder: name a file outside it by its full path
-empty_good_folder_nonempty_bad | empty | exit 0 | 1.34s | SURVIVED | so reverting just these ends this failure
-empty_env_dump | empty | exit 1 | 0.34s | SURVIVED | whittle: good.env holds no KEY=VALUE lines, so it is no environment dump; write one with `env > good
-empty_both_env_dumps | empty | exit 1 | 0.36s | SURVIVED | whittle: good.env holds no KEY=VALUE lines, so it is no environment dump; write one with `env > good
-empty_only_newlines | empty | exit 0 | 1.50s | SURVIVED | ---
-empty_cmd_output | empty | exit 0 | 1.02s | SURVIVED | BOOM
-malformed_random_binary | malformed | exit 0 | 2.83s | SURVIVED | \u07ad\ufffd\ufffd
-malformed_invalid_utf8 | malformed | exit 0 | 2.50s | SURVIVED | \ufffd\ufffd\ufffdBOOM
-malformed_nul_byte | malformed | exit 0 | 1.99s | SURVIVED | \x00BOOM\x00
-malformed_nul_after_8k_diff | malformed | exit 0 | 1.60s | SURVIVED | so reverting just these ends this failure
-malformed_mixed_line_endings | malformed | exit 0 | 2.07s | SURVIVED | BOOM
-malformed_truncated_json | malformed | exit 0 | 1.25s | SURVIVED | {
-malformed_no_final_newline | malformed | exit 0 | 1.39s | SURVIVED | BOOM
-malformed_no_final_newline_diff | malformed | exit 0 | 1.93s | SURVIVED | so reverting just these ends this failure
-malformed_5mb_single_line | malformed | exit 0 | 22.03s | SURVIVED | BOOM
-malformed_mixed_tabs_spaces | malformed | exit 0 | 1.86s | SURVIVED | BOOM
-malformed_env_dump | malformed | exit 0 | 1.04s | SURVIVED | so reverting just these ends this failure
-malformed_env_nul_byte | malformed | exit 1 | 0.35s | SURVIVED | a dump from `env -0` must end in one, as env -0 writes it
-malformed_file_vs_dir_diff | malformed | exit 0 | 1.00s | SURVIVED | so reverting just these ends this failure
-malformed_dir_vs_file_diff | malformed | exit 0 | 1.09s | SURVIVED | so reverting just these ends this failure
-malformed_64kb_error_line | malformed | exit timeout | 120.55s | HUNG | (no output)
-malformed_only_commas | malformed | exit 0 | 1.99s | SURVIVED | ,
-malformed_binary_stdout | malformed | exit 0 | 1.34s | SURVIVED | BOOM
-huge_20mb_text_one_line | huge | exit 0 | 12.38s | SURVIVED | BOOM
-huge_50k_files_diff | huge | exit timeout | 120.37s | HUNG | (no output)
-huge_50mb_stdout | huge | exit 0 | 18.45s | SURVIVED | BOOM
-ambiguous_flaky_50pct | ambiguous | exit 1 | 0.86s | SURVIVED | whittle: 1 file(s): cnt.txt changed while whittle ran (by its runs, by you or by another program); w
-ambiguous_good_also_fails | ambiguous | exit 1 | 1.05s | SURVIVED | whittle: GOOD fails the same way too, so the difference is not what causes it
-ambiguous_bad_passes | ambiguous | exit 1 | 0.58s | SURVIVED | whittle: BAD passes in all 3 runs, so there is nothing to find
-ambiguous_both_pass | ambiguous | exit 1 | 0.59s | SURVIVED | whittle: BAD passes in all 3 runs, so there is nothing to find
-ambiguous_changing_msg | ambiguous | exit 0 | 1.93s | SURVIVED | BOOM
-ambiguous_two_failures | ambiguous | exit 0 | 2.13s | SURVIVED | BUG_A
-ambiguous_pair_needed | ambiguous | exit 0 | 1.78s | SURVIVED | so reverting just these ends this failure
-ambiguous_good_fails_differently | ambiguous | exit 0 | 1.74s | SURVIVED | so reverting just these ends this failure, though BAD - these fails another way: exit 1: KeyError: '
-ambiguous_unmasked_word | ambiguous | exit 1 | 0.77s | SURVIVED | whittle: 1 file(s): cnt.txt changed while whittle ran (by its runs, by you or by another program); w
-opt_runs_0 | options | exit 2 | 0.38s | SURVIVED | whittle: error: --runs must be at least 1 and at most 100,000, not 0
-opt_runs_neg1 | options | exit 2 | 0.38s | SURVIVED | whittle: error: --runs must be at least 1 and at most 100,000, not -1
-opt_jobs_0 | options | exit 2 | 0.38s | SURVIVED | whittle: error: -j must be at least 1 and at most 256, not 0
-opt_jobs_1000 | options | exit 2 | 0.38s | SURVIVED | whittle: error: -j must be at least 1 and at most 256, not 1000
-opt_timeout_0 | options | exit 2 | 0.42s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not 0.0
-opt_timeout_neg1 | options | exit 2 | 0.43s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not -1.0
-opt_timeout_0001 | options | exit 0 | 0.58s | SURVIVED | ---
-opt_max_runs_1 | options | exit 2 | 0.38s | WRONG | whittle: error: --max-runs counts every run: shrink needs 6 for its first runs and the check of its 
-opt_match_bad_regex | options | exit 2 | 0.40s | SURVIVED | whittle: error: --match '[' is not a valid regular expression: unterminated character set at positio
-opt_match_empty | options | exit 2 | 0.38s | SURVIVED | whittle: error: --match needs a pattern: an empty one matches every output, passing runs too
-opt_match_never | options | exit 1 | 0.94s | SURVIVED | whittle: --match 'THIS_WILL_NEVER_MATCH_999' was not found in the output of in.txt in all 3 runs, so
-opt_any_failure_and_match | options | exit 2 | 0.39s | SURVIVED | whittle: error: use --match or --any-failure, not both
-opt_unknown | options | exit 2 | 0.39s | SURVIVED | whittle: error: unrecognized arguments: --no-such-option
-opt_after_dashdash | options | exit 0 | 1.78s | SURVIVED | BOOM
-opt_missing_dashdash | options | exit 2 | 0.42s | SURVIVED | whittle: error: unrecognized arguments: -c
-opt_nothing_after_dashdash | options | exit 2 | 0.41s | SURVIVED | whittle: error: put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.p
-opt_timeout_nan | options | exit 2 | 0.41s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not nan
-opt_timeout_inf | options | exit 2 | 0.43s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not inf
-opt_max_runs_neg1 | options | exit 2 | 0.42s | SURVIVED | whittle: error: --max-runs must be 0 (no limit) or more, not -1
-opt_env_with_shrink | options | exit 2 | 0.40s | SURVIVED | whittle: error: --env works with diff only: GOOD and BAD are then environment dumps
-cmd_not_found | command | exit 1 | 0.51s | SURVIVED | whittle: The system cannot find the file specified: nonexistent-whittle-prog-99999
-cmd_hangs | command | exit 0 | 16.77s | SURVIVED | loop
+empty_shrink_fails | empty | exit 0 | 0.68s | SURVIVED | ---
+empty_shrink_passes | empty | exit 3 | 0.41s | SURVIVED | if it fails for you only sometimes, `whittle check --runs 20 -- ~\anaconda3\python.exe 
+empty_good_nonempty_bad | empty | exit 0 | 1.08s | SURVIVED | so reverting just these ends this failure
+empty_two_folders | empty | exit 3 | 0.52s | SURVIVED | the command runs inside a copy of each folder: name a file outside it by its full path
+empty_good_folder_nonempty_bad | empty | exit 0 | 0.92s | SURVIVED | so reverting just these ends this failure
+empty_env_dump | empty | exit 4 | 0.28s | SURVIVED | whittle: good.env holds no KEY=VALUE lines, so it is no environment dump; write one with `env > good
+empty_both_env_dumps | empty | exit 4 | 0.29s | SURVIVED | whittle: good.env holds no KEY=VALUE lines, so it is no environment dump; write one with `env > good
+empty_only_newlines | empty | exit 0 | 1.07s | SURVIVED | ---
+empty_cmd_output | empty | exit 0 | 0.82s | SURVIVED | BOOM
+malformed_random_binary | malformed | exit 0 | 2.22s | SURVIVED | \u07ad\ufffd\ufffd
+malformed_invalid_utf8 | malformed | exit 0 | 2.00s | SURVIVED | \ufffd\ufffd\ufffdBOOM
+malformed_nul_byte | malformed | exit 0 | 1.47s | SURVIVED | \x00BOOM\x00
+malformed_nul_after_8k_diff | malformed | exit 0 | 1.08s | SURVIVED | so reverting just these ends this failure
+malformed_mixed_line_endings | malformed | exit 0 | 1.37s | SURVIVED | BOOM
+malformed_truncated_json | malformed | exit 0 | 0.95s | SURVIVED | {
+malformed_no_final_newline | malformed | exit 0 | 0.89s | SURVIVED | BOOM
+malformed_no_final_newline_diff | malformed | exit 0 | 1.04s | SURVIVED | so reverting just these ends this failure
+malformed_5mb_single_line | malformed | exit 0 | 17.62s | SURVIVED | BOOM
+malformed_mixed_tabs_spaces | malformed | exit 0 | 1.21s | SURVIVED | BOOM
+malformed_env_dump | malformed | exit 0 | 0.83s | SURVIVED | so reverting just these ends this failure
+malformed_env_nul_byte | malformed | exit 4 | 0.31s | SURVIVED | a dump from `env -0` must end in one, as env -0 writes it
+malformed_file_vs_dir_diff | malformed | exit 0 | 0.83s | SURVIVED | 1 candidate failed another way and was not taken
+malformed_dir_vs_file_diff | malformed | exit 0 | 0.82s | SURVIVED | 1 candidate failed another way and was not taken
+malformed_64kb_error_line | malformed | exit 0 | 3.62s | SURVIVED | BOOM
+malformed_only_commas | malformed | exit 0 | 1.13s | SURVIVED | ,
+malformed_binary_stdout | malformed | exit 0 | 0.78s | SURVIVED | BOOM
+huge_20mb_text_one_line | huge | exit 0 | 8.08s | SURVIVED | BOOM
+huge_50k_files_diff | huge | exit 0 | 105.09s | SURVIVED | so reverting just these ends this failure
+huge_50mb_stdout | huge | exit 0 | 12.77s | SURVIVED | BOOM
+ambiguous_flaky_50pct | ambiguous | exit 3 | 0.53s | SURVIVED | whittle: 1 file: cnt.txt changed while whittle ran (by its runs, by you or by another program); whit
+ambiguous_good_also_fails | ambiguous | exit 3 | 0.79s | SURVIVED | whittle: GOOD fails the same way too, so the difference is not what causes it
+ambiguous_bad_passes | ambiguous | exit 3 | 0.44s | SURVIVED | if it fails for you only sometimes, `whittle check --runs 20 -- ~\anaconda3\python.exe 
+ambiguous_both_pass | ambiguous | exit 3 | 0.41s | SURVIVED | if it fails for you only sometimes, `whittle check --runs 20 -- ~\anaconda3\python.exe 
+ambiguous_changing_msg | ambiguous | exit 0 | 1.27s | SURVIVED | BOOM
+ambiguous_two_failures | ambiguous | exit 0 | 1.38s | SURVIVED | BUG_A
+ambiguous_pair_needed | ambiguous | exit 0 | 1.36s | SURVIVED | so reverting just these ends this failure
+ambiguous_good_fails_differently | ambiguous | exit 0 | 1.25s | SURVIVED | 3 candidates failed another way and were not taken
+ambiguous_unmasked_word | ambiguous | exit 3 | 0.61s | SURVIVED | whittle: 1 file: cnt.txt changed while whittle ran (by its runs, by you or by another program); whit
+opt_runs_0 | options | exit 2 | 0.30s | SURVIVED | whittle: error: --runs must be at least 1 and at most 100,000, not 0
+opt_runs_neg1 | options | exit 2 | 0.31s | SURVIVED | whittle: error: --runs must be at least 1 and at most 100,000, not -1
+opt_jobs_0 | options | exit 2 | 0.28s | SURVIVED | whittle: error: -j must be at least 1 and at most 256, not 0
+opt_jobs_1000 | options | exit 2 | 0.30s | SURVIVED | whittle: error: -j must be at least 1 and at most 256, not 1000
+opt_timeout_0 | options | exit 2 | 0.33s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not 0.0
+opt_timeout_neg1 | options | exit 2 | 0.31s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not -1.0
+opt_timeout_0001 | options | exit 0 | 0.46s | SURVIVED | ---
+opt_max_runs_1 | options | exit 2 | 0.29s | SURVIVED | whittle: error: --max-runs counts every run: shrink needs 6 for its first runs and the check of its 
+opt_max_runs_6 | options | exit 0 | 0.64s | SURVIVED | verified: fails as the target in 3/3 runs
+opt_match_bad_regex | options | exit 2 | 0.30s | SURVIVED | whittle: error: --match '[' is not a valid regular expression: unterminated character set at positio
+opt_match_empty | options | exit 2 | 0.29s | SURVIVED | whittle: error: --match needs a pattern: an empty one matches every output, passing runs too
+opt_match_never | options | exit 3 | 0.74s | SURVIVED | if it fails for you only sometimes, `whittle check --runs 20 -- ~\anaconda3\python.exe 
+opt_any_failure_and_match | options | exit 2 | 0.32s | SURVIVED | whittle: error: use --match or --any-failure, not both
+opt_unknown | options | exit 2 | 0.29s | SURVIVED | whittle: error: unrecognized arguments: --no-such-option
+opt_after_dashdash | options | exit 0 | 1.29s | SURVIVED | BOOM
+opt_missing_dashdash | options | exit 2 | 0.32s | SURVIVED | whittle: error: unrecognized arguments: -c
+opt_nothing_after_dashdash | options | exit 2 | 0.32s | SURVIVED | whittle: error: put the command to run after `--`, e.g. whittle shrink crash.json -- python3 parse.p
+opt_timeout_nan | options | exit 2 | 0.35s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not nan
+opt_timeout_inf | options | exit 2 | 0.46s | SURVIVED | whittle: error: --timeout must be a number of seconds above 0 and at most 950,400, not inf
+opt_max_runs_neg1 | options | exit 2 | 0.32s | SURVIVED | whittle: error: --max-runs must be 0 (no limit) or more, not -1
+opt_env_with_shrink | options | exit 2 | 0.39s | SURVIVED | whittle: error: --env works with diff only: GOOD and BAD are then environment dumps
+cmd_not_found | command | exit 4 | 0.38s | SURVIVED | whittle: The system cannot find the file specified: nonexistent-whittle-prog-99999
+cmd_hangs | command | exit 0 | 16.56s | SURVIVED | loop
 cmd_signal | command | exit - | 0.00s | SKIPPED | POSIX-only case skipped on Windows
-cmd_outliving_child | command | exit 0 | 3.57s | SURVIVED | whittle: 11 file(s): childpid.146940, childpid.150876, childpid.158536, ... changed while whittle ra
-cmd_reads_stdin | command | exit 0 | 1.81s | SURVIVED | BOOM
-cmd_double_placeholder | command | exit 0 | 1.81s | SURVIVED | BOOM
-cmd_deletes_candidate | command | exit 1 | 0.90s | WRONG | whittle: 1 file(s): in.txt changed while whittle ran (by its runs, by you or by another program); wh
-cmd_rewrites_candidate | command | exit 1 | 0.75s | WRONG | whittle: 1 file(s): in.txt changed while whittle ran (by its runs, by you or by another program); wh
-path_missing | paths | exit 1 | 0.45s | SURVIVED | whittle: No such file or directory: does_not_exist.txt
-path_dir_to_shrink | paths | exit 1 | 0.44s | SURVIVED | whittle: adir is a folder; shrink takes one file (diff GOOD BAD compares two folders)
-path_spaces_unicode | paths | exit 0 | 1.73s | SURVIVED | BOOM
+cmd_outliving_child | command | exit 0 | 1.46s | SURVIVED | whittle: 11 files: childpid.11036, childpid.14712, childpid.26440, ... changed while whittle ran (by
+cmd_reads_stdin | command | exit 0 | 1.16s | SURVIVED | BOOM
+cmd_double_placeholder | command | exit 0 | 1.10s | SURVIVED | BOOM
+cmd_deletes_candidate | command | exit 0 | 1.40s | SURVIVED | BOOM
+cmd_rewrites_candidate | command | exit 0 | 1.60s | SURVIVED | BOOM
+path_missing | paths | exit 4 | 0.32s | SURVIVED | whittle: No such file or directory: does_not_exist.txt
+path_dir_to_shrink | paths | exit 4 | 0.28s | SURVIVED | whittle: adir is a folder; shrink takes one file (diff GOOD BAD compares two folders)
+path_spaces_unicode | paths | exit 0 | 1.10s | SURVIVED | BOOM
 path_readonly_out_dir | paths | exit - | 0.00s | SKIPPED | POSIX-only case skipped on Windows
-path_git_bad_rev | paths | exit 1 | 0.49s | SURVIVED | git says: fatal: Not a valid object name no-such-git-rev-999
-path_git_outside_repo | paths | exit 1 | 0.47s | SURVIVED | git says: fatal: not a git repository (or any of the parent directories): .git
-path_same_good_bad | paths | exit 1 | 1.04s | SURVIVED | whittle: GOOD fails the same way too, so the difference is not what causes it
-path_same_good_bad_dir | paths | exit 1 | 0.71s | SURVIVED | the command runs inside a copy of each folder: name a file outside it by its full path
-path_diff_file_and_dir | paths | exit 1 | 0.39s | SURVIVED | whittle: GOOD is a file and BAD is a folder; diff compares two files, or two trees (folders or git r
-path_diff_dir_and_file | paths | exit 1 | 0.41s | SURVIVED | whittle: GOOD is a folder and BAD is a file; diff compares two files, or two trees (folders or git r
-path_git_dash_rev | paths | exit 2 | 0.42s | SURVIVED | whittle: error: unrecognized arguments: --output=evil.tar
-path_dotfile_shrink | paths | exit 0 | 1.62s | SURVIVED | BOOM
+path_git_bad_rev | paths | exit 4 | 0.35s | SURVIVED | git says: fatal: Not a valid object name no-such-git-rev-999
+path_git_outside_repo | paths | exit 4 | 0.29s | SURVIVED | git says: fatal: not a git repository (or any of the parent directories): .git
+path_same_good_bad | paths | exit 3 | 0.72s | SURVIVED | whittle: GOOD fails the same way too, so the difference is not what causes it
+path_same_good_bad_dir | paths | exit 3 | 0.54s | SURVIVED | the command runs inside a copy of each folder: name a file outside it by its full path
+path_diff_file_and_dir | paths | exit 4 | 0.45s | SURVIVED | whittle: GOOD is a file and BAD is a folder; diff compares two files, or two trees (folders or git r
+path_diff_dir_and_file | paths | exit 4 | 0.42s | SURVIVED | whittle: GOOD is a folder and BAD is a file; diff compares two files, or two trees (folders or git r
+path_git_dash_rev | paths | exit 2 | 0.29s | SURVIVED | whittle: error: unrecognized arguments: --output=evil.tar
+path_dotfile_shrink | paths | exit 0 | 1.00s | SURVIVED | BOOM
 interrupt_sigint_shrink | interrupt | exit - | 0.00s | SKIPPED | POSIX-only case skipped on Windows
-survived 71 of 76; crashed 0; hung 2; wrong 3; skipped 3
-[538.5 s, exit 0]
+survived 77 of 77; crashed 0; hung 0; wrong 0; skipped 3
+[264.1 s, exit 0]

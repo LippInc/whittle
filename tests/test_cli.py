@@ -579,6 +579,98 @@ class ShrinkTest(CliTest):
         self.assertEqual(len(children), 2)
         self.assertFalse(any(alive(pid) for pid in children), 'a grandchild outlived the timeout')
 
+    def test_a_hang_is_a_weak_target_and_an_empty_answer_to_it_is_not_verified(self):
+        # a parser's endless loop was shrunk to one byte that hangs for another reason (a wait for a header that
+        # never comes), printed as a plain `verified`, exit 0; any hang reads as the target's
+        hang = self.write('hang.py', 'import sys, time\nd = open(sys.argv[1]).read()\n'
+                                     'if sys.argv[2] == "empty" and not d or not d.startswith("x") and d:\n'
+                                     '    time.sleep(60)  # waits for a header: another hang\n'
+                                     'if "LOOP" in d:\n    time.sleep(60)  # the real bug\n')
+        for how, said, exit_code in (('other', 'verified (by timeout only): fails as the target', 0),
+                                     ('empty', 'NOT verified: the answer fails as the target in 3/3 runs, but it is '
+                                               'empty: every run hung', 1)):
+            with self.subTest(how=how):
+                path = self.write(f'in-{how}.txt', 'x LOOP y\n')
+                code, out = whittle('shrink', path, '--timeout', '3', '-j', '4', '--', PY, hang, '{}', how)
+                self.assertIn('compared by timeout only', out)
+                self.assertIn(said, out)
+                self.assertEqual(code, exit_code, out)
+
+    # a loader that stops at the first key set twice in a section and names no key, only where it is (tomllib's
+    # `Cannot overwrite a value (at line 13, column 10)`), as python 3.9 has no tomllib
+    DUPLICATE_KEYS = ('import sys\nseen, section = set(), ""\n'
+                      'for number, line in enumerate(open(sys.argv[1]).read().split("\\n"), 1):\n'
+                      '    line = line.strip()\n'
+                      '    if line.startswith("["):\n        section = line\n        continue\n'
+                      '    if "=" not in line:\n        continue\n'
+                      '    key = (section, line.split("=")[0].strip())\n'
+                      '    if key in seen:\n'
+                      '        raise ValueError(f"Cannot overwrite a value (at line {number}, column {len(line) + 1})")\n'
+                      '    seen.add(key)\n')
+
+    def test_a_message_that_names_only_a_line_keeps_the_place_it_names(self):
+        # held-out attacker set 5, H08: a TOML file with two duplicate keys, `ttl` in [cache] first, then `pool` in
+        # [database]; the masked message reads alike for both, and whittle verified `pool=5\npool=10`, a place the
+        # original never failed at
+        loader = self.write('load.py', self.DUPLICATE_KEYS)
+        path = self.write('app.toml', '# settings\ntitle = "inventory"\nversion = 3\n\n[server]\nhost = "0.0.0.0"\n'
+                                      'port = 8080\n\n[cache]\nenabled = true\nttl = 60\nttl = 120\n\n[database]\n'
+                                      'url = "postgres://db/inventory"\npool = 5\npool = 10\n')
+        code, out = whittle('shrink', path, '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        answer = read(os.path.join(self.dir, 'app.whittled.toml'))
+        self.assertEqual(answer.count(b'ttl'), 2, out)
+        self.assertNotIn(b'pool', answer, out)
+
+    def test_a_line_number_of_another_file_named_in_the_message_holds_nothing(self):
+        # the known-bad for the rule above: `rules.py, line 2` is a line of the program's own file, not the input's,
+        # so the input's line 2 is no place to keep, and the answer is the two bad items alone. Two lines, so the
+        # answer has a line 2 of its own (a line past an answer's end pins nothing either way); reading `rules.py`'s
+        # line as the input's kept `two` above them
+        check = self.write('check.py', 'import sys\nlines = open(sys.argv[1]).read().splitlines()\n'
+                                       'if "BAD" in lines and "WORSE" in lines:\n'
+                                       '    raise ValueError("rule failed (rules.py, line 2)")\n')
+        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\nBAD\nWORSE\ndelta four\n')
+        code, out = whittle('shrink', path, '--', PY, check, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')).strip(), b'BAD\nWORSE', out)
+
+    def test_a_json_error_at_a_line_still_shrinks_and_verifies(self):
+        # json names only where it stopped (`line 41 column 7`): the answer keeps a word of that line, and is small
+        loader = self.write('load.py', 'import json, sys\njson.loads(open(sys.argv[1]).read())\n')
+        rows = [f'    {{\n      "name": "n{i}",\n      "price": {i},\n      "qty": {2 * i}\n    }}' for i in range(12)]
+        rows[7] = rows[7].replace('"price": 7,', '"price": 7')  # the next line, `"qty": 14`, is where it stops
+        path = self.write('doc.json', '{\n  "items": [\n' + ',\n'.join(rows) + '\n  ]\n}\n')
+        code, out = whittle('shrink', path, '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target', out)
+        answer = read(os.path.join(self.dir, 'doc.whittled.json'))
+        self.assertLess(len(answer), 40, out)
+        self.assertIn(b'qty', answer, out)  # the word after the missing comma, where json stopped
+
+    def test_a_line_the_message_names_that_counts_no_input_does_not_pin_the_answer(self):
+        # review of 92f256a: a program that names a line of its own settings failed the same for every input, but the
+        # input's line 3 was kept as the place, so the answer was 3 lines and not "does not depend on the input"
+        script = self.write('load.py', 'import sys\nopen(sys.argv[1]).read()\n'
+                                       'raise ValueError("bad setting (at line 3, column 1)")\n')
+        path = self.write('items.txt', 'alpha one\nbravo two\ncharlie three\ndelta four\necho five\n')
+        code, out = whittle('shrink', path, '--', PY, script, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('does not depend on the input', out)
+        self.assertEqual(read(os.path.join(self.dir, 'items.whittled.txt')), b'', out)
+
+    def test_diff_says_what_tells_apart_an_error_that_reads_as_the_target(self):
+        # review of 92f256a: BAD minus the answer (`ttl`'s duplicate) fails at the other duplicate key, a message that
+        # reads as the target's; the verdict listed it as failing "another way" with the target's own words
+        loader = self.write('load.py', self.DUPLICATE_KEYS)
+        good = '# settings\ntitle = "inventory"\n\n[cache]\nenabled = true\nttl = 60\n\n[database]\npool = 5\n'
+        bad = good.replace('ttl = 60\n', 'ttl = 60\nttl = 120\n').replace('pool = 5\n', 'pool = 5\npool = 10\n')
+        code, out = whittle('diff', self.write('good.toml', good), self.write('bad.toml', bad), '--', PY, loader, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('+ ttl = 120', out)
+        self.assertRegex(out, r'BAD - these fails another way: exit 1: ValueError: Cannot overwrite a value \(at line N, '
+                              r'column N\) in <module> \(load\.py:\d+\) \(at another line\)')
+
     @unittest.skipIf(os.name == 'nt', 'on Windows only a run that hangs has its tree killed')
     def test_what_a_run_leaves_in_the_background_is_killed(self):
         mark = os.path.join(self.dir, 'mark')
@@ -666,6 +758,21 @@ class ShrinkTest(CliTest):
         self.assertNotIn(b'Traceback', done.stderr)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
+
+    def test_a_reader_that_leaves_early_is_no_traceback(self):
+        # `whittle ... | head -n 1`, `| true`: the reader of stdout is gone before whittle prints; the flush at the end
+        # raised (BrokenPipeError, on Windows OSError EINVAL): a traceback and exit 120, in no row of the exit codes
+        path = self.write('in.txt', 'a\nb\nBOOM\n')
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM'],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc.stdout.close()  # the reader leaves at once
+        said = proc.stderr.read()
+        proc.wait(timeout=120)
+        self.assertNotIn(b'Traceback', said)
+        self.assertNotIn(b'Exception ignored', said)
+        self.assertEqual(proc.returncode, 0, said)  # the answer is verified, read or not
+        self.assertEqual(read(os.path.join(self.dir, 'in.whittled.txt')), b'BOOM')
+        self.assertEqual(read(path), b'a\nb\nBOOM\n')
 
     def test_an_error_after_a_flood_is_seen_in_bounded_time(self):
         start = time.monotonic()
@@ -1874,6 +1981,70 @@ class CheckTest(CliTest):
         for cause in (' (from ZeroDivisionError: division by zero)', " (from KeyError: 'k')", ''):
             self.assertRegex(out, rf'2x  exit 1: RuntimeError: x in <module> \(three_chains\.py:\d+\){re.escape(cause)}  \(')
 
+    def test_check_tells_apart_errors_printed_over_one_generic_last_line(self):
+        # held-out attacker set 5, H28: a batch file printed one of three ERR lines, then FAILED, exit 1; with no error
+        # message read (a weak basis), check showed one outcome, '22x exit 1: FAILED', and said nothing of its basis
+        counter = self.state('count')
+        script = self.write('flaky_err.py', 'import sys\n'
+                            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                            'open(sys.argv[1], "w").write(str(n + 1))\n'
+                            'said = [None, "ERR 0x1A bad header", "ERR 0x2B checksum mismatch",'
+                            ' "ERR 0x3C truncated record"][n % 4]\n'
+                            'if said is None:\n    print("all checks passed")\n    sys.exit(0)\n'
+                            'print(said)\nprint("FAILED")\nsys.exit(1)\n')
+        code, out = whittle('check', '--runs', '8', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 1, out)
+        for said in ('ERR 0x1A bad header', 'ERR 0x2B checksum mismatch', 'ERR 0x3C truncated record'):
+            self.assertRegex(out, rf'2x  exit 1: FAILED  \(also printed: {re.escape(said)}\)  \(', out)
+        self.assertIn('2x  pass', out)
+        self.assertIn('no error message was read (exit code and summary line only)', out)
+
+    def test_check_splits_no_weak_failure_on_a_line_only_one_run_prints(self):
+        # the known-bad for the split above: each run prints another line the masking keeps (lines that differ in more
+        # than one word, so not one changing word); no two runs share one, so it tells nothing, and the runs are one
+        # way of ending
+        counter = self.state('count')
+        script = self.write('one_way.py', 'import sys\n'
+                            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                            'open(sys.argv[1], "w").write(str(n + 1))\n'
+                            'print(["worker alpha started", "job bravo queued", "task charlie ran", "step delta began"]'
+                            '[n % 4])\n'
+                            'print("FAILED")\nsys.exit(1)\n')
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertIn('4x  exit 1: FAILED  (', out)
+        self.assertNotIn('also printed', out)
+
+    def cycling(self, name, lines):
+        """A script that prints lines[n % len(lines)] (n counts its runs), then FAILED, and exits 1: a weak basis."""
+        return self.write(name, 'import sys\n'
+                          'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+                          'open(sys.argv[1], "w").write(str(n + 1))\n'
+                          f'print({lines!r}[n % {len(lines)}])\nprint("FAILED")\nsys.exit(1)\n')
+
+    def test_check_splits_no_weak_failure_on_one_word_that_changes(self):
+        # review of 3af477f: with 8 runs each of the four names recurs twice, and a stable failure read as four ways
+        script = self.cycling('names.py', ['worker alpha started', 'worker bravo started', 'worker charlie started',
+                                           'worker delta started'])
+        code, out = whittle('check', '--runs', '8', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('8x  exit 1: FAILED  (', out)
+
+    def test_check_splits_no_weak_failure_on_a_set_printed_in_another_order(self):
+        # review of 3af477f: a set of unquoted items prints in hash order, which changes from process to process
+        script = self.cycling('sets.py', ['missing: {Color.RED, Color.BLUE}', 'missing: {Color.BLUE, Color.RED}'])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 0, out)
+        self.assertIn('4x  exit 1: FAILED  (', out)
+
+    def test_check_tells_apart_errors_that_differ_in_one_word(self):
+        # the known-bad for the two above: one changing word that says what went wrong still tells failures apart
+        script = self.cycling('errs.py', ['upload failed: disk full', 'upload failed: quota full'])
+        code, out = whittle('check', '--runs', '4', '-j', '1', '--', PY, script, self.state('count'))
+        self.assertEqual(code, 1, out)
+        for said in ('upload failed: disk full', 'upload failed: quota full'):
+            self.assertIn(f'2x  exit 1: FAILED  (also printed: {said})  (', out)
+
     def test_check_of_a_stable_command(self):
         code, out = whittle('check', '--runs', '3', '--', PY, '-c', 'pass')
         self.assertEqual(code, 0, out)
@@ -2068,8 +2239,9 @@ class HostileTest(CliTest):
         self.assertIn('an empty input fails the same way', out)
         # too short to start: a command that sleeps, so no run can end before its timeout on a busy machine (with
         # `pass`, a run that ended before whittle's timer thread woke read as a pass on loaded Linux: pass | timeout)
+        # (a hang is a weak target: an empty input that hangs is said, but NOT verified, 279b3cf)
         code, out = whittle('shrink', path, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
-        self.assertIn('an empty input fails the same way', out)
+        self.assertIn('but it is empty: every run hung', out)
         self.assertIn('raise --timeout', out)
 
     def test_braces_inside_code_are_named_when_the_input_does_not_matter(self):

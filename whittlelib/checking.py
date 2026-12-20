@@ -64,6 +64,8 @@ def trust(runner, args, what, attempt, candidate):
             target.sig_re, target.sig_exact_re = pat[1], pat[2]
     else:
         target = outcomes.pop()
+    if len({outcome.pointed for outcome, _ in results}) > 1:
+        target.pointed = None  # its runs point at other lines (one of two places, in hash order): no line pins it
     slowest = max(seconds for _, seconds in results)
     if runner.timeout is None:
         runner.timeout = 3 * slowest + 1  # later runs: 3x the slowest, plus 1 s
@@ -347,6 +349,8 @@ def steady(runner, attempt, candidate, target):
     if target.lines is not None:
         target.lines.add([outcome.text for outcome in again if outcome.text is not None])
     matching = [o for o in again if same(target, o)]
+    if any(o.pointed != target.pointed for o in matching):
+        target.pointed = None  # as in trust(): runs of the original that point at other lines pin none
     if all(in_full(outcome) == in_full(target) for outcome in matching):
         return True
     if target.full_re is not None and target.full is not None and all(
@@ -415,23 +419,29 @@ def rerun_with_match(runner, pattern):
     return f'{join(head)} --match {quote_arg(pattern)} -- {join(runner.typed)}'
 
 
-def weak_refusal(answer, ended, target, runner):
+def weak_refusal(answer, ended, target, runner, disk_checked=False):
     """On a weak basis only (`target.basis`: no error message was read): why an answer that failed as the target
     in every check run is not verified all the same. The runs were compared by their exit code and one line at
     most, so an answer may fail for another reason: one that is empty, or that lost a line the original printed.
     Says what was compared, the lost lines, and the command to run again with `--match` holding on to one.
-    '' when verification may stand."""
+    '' when verification may stand. `disk_checked`: as for hint()."""
     if not target.basis:
         return ''
     lost = target.lines.lost([outcome.text for outcome in ended], answer) if target.lines is not None else []
     if not lost:
         if answer != b'':
             return ''
+        if target == 'timeout':
+            return ('is empty: every run hung, and whittle compared the runs by that alone, so an empty input that '
+                    'hangs for another reason (a read that waits for more) looks the same\n'
+                    'run again with `--match` naming what the command prints just before the real hang (unbuffered, '
+                    'as `python -u` prints):\n'
+                    f'  {rerun_with_match(runner, "what it prints before it hangs")}' + hint(runner, target, disk_checked))
         return (f'is empty: whittle compared the runs by {target.basis}, and the command printed nothing else, so '
                 f'an empty input that fails for another reason looks the same\n'
                 'run again with `--match` naming what the real failure prints, or with `--any-failure` to count every '
                 'non-zero exit as the failure:\n'
-                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target))
+                f'  {rerun_with_match(runner, "what the real failure prints")}' + hint(runner, target, disk_checked))
     shown = ''.join(f'\n  original: {cut(line, 200)}' for line in lost[:3])
     more = f'\n  ... and {len(lost) - 3} more' if len(lost) > 3 else ''
     # a loop's progress about a good input item is no line to hold on to: the answer would keep that item, not the cause

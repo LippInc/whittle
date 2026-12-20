@@ -12,13 +12,13 @@ from .masking import Source
 from .scope import InputScope
 from .fingerprint import same, same_in_full
 from .files import regular, write_file
-from .places import (Original, Siblings, Watch, in_the_way, names_work_folder, same_length, shown,
-                     test_end, told, tool_caches)
+from .places import (Original, Siblings, Watch, first_run_said, in_the_way, names_work_folder, running_on,
+                     same_length, shown, test_end, told, tool_caches)
 from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
 from .checking import (Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check, trust,
-                       uses_stdin)
+                       uses_stdin, weak_refusal)
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -188,6 +188,8 @@ class Shrink:
         placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
         if os.path.lexists(place.backup):
             raise FileProblem(in_the_way(path, place.backup))
+        if running_on(path):
+            raise FileProblem(first_run_said(path))
         watch = watched(runner, path, place, saved, siblings)
         self.args, self.runner = args, runner
         self.path, self.name, self.ext, self.is_source = path, name, ext, is_source
@@ -254,7 +256,7 @@ class Shrink:
             guarded = place.first_ran(original, self.mode)
         except OSError as error:
             raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot '
-                              f'keep its original bytes beside it to give each run the same input '
+                              f'put its original bytes back there for each run '
                               f'({error.strerror or error}: {error.filename})')
         wrote = self.watch.first_run(tool_caches(runner.cmd))
         if guarded:  # the input is whittle's to watch now, and said below
@@ -382,15 +384,21 @@ class Shrink:
 
     def check_on_disk(self, checked):
         """A verified answer that ran without being written at FILE (every stdin answer, an empty `{}` one) runs once
-        more with FILE holding it: a command that reads FILE by its name would not have seen it (reads_original)."""
+        more with FILE holding it: a command that reads FILE by its name would not have seen it (reads_original). So
+        does one the weak-basis guard refused, whose refusal is then said again knowing that."""
         runner, saved, place, data = self.runner, self.saved, self.place, checked.answer
-        if (self.original and checked.verified and not self.in_place
+        # an answer the weak-basis guard refused failed as the target all the same: it gets the disk check too, as
+        # `the command reads FILE from disk` says more than `is empty` and drops a non-answer (`; not saved`)
+        if (self.original and (checked.verified or checked.weak) and not self.in_place
                 and (not data or uses_stdin(runner)) and has_room(runner, 1)):
             run_answer = (lambda: self.attempt(data)) if saved.error \
                 else (lambda: self.here(str(saved.path), saved.alias))
             checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
                 reads_original(place.probing(run_answer), place, data, self.target, runner)
             )
+        if checked.weak and (checked.disk_checked or self.in_place) and checked.ignored_input is None:
+            # the answer ran on disk as FILE: the refusal leaves out its advice for a command that reads FILE by name
+            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=True)
 
     def settle(self, checked):
         """The end: the original back at FILE, the siblings gone, and the answer in the file whose name says whether

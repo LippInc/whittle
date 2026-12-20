@@ -8,9 +8,10 @@ from .text import plural
 from .refusals import FileProblem, Refused
 from .masking import Source
 from .scope import InputScope
-from .fingerprint import Outcome, same, same_in_full
+from .fingerprint import Outcome, pointed_alike, same, same_in_full
 from .files import ignores_case
-from .places import Original, Watch, in_the_way, names_work_folder, shown, told, tool_caches
+from .places import (Original, Watch, first_run_said, in_the_way, names_work_folder, running_on, shown, told,
+                     tool_caches)
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, hit_internal_cap, reduce, search_cap
@@ -300,6 +301,13 @@ class Diff:
         return 0 if checked.verified and not left else 1
 
 
+def told_from(target, outcome):
+    """For an outcome listed as failing `another way` that reads as the target does: what tells it apart."""
+    if outcome != target:
+        return ''
+    return ' (at another line)' if not pointed_alike(target, outcome) else ' (with another whole error)'
+
+
 def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
@@ -308,7 +316,7 @@ def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     if checked.verified:
         if reverted:
             return 'other changes cause it too'
-        other = sorted({str(o) for o in reverted_runs if o != 'pass'})
+        other = sorted({str(o) + told_from(checked.target, o) for o in reverted_runs if o != 'pass'})
         if other:
             return ('so reverting just these ends this failure, though BAD - these fails '
                     f'another way: {" | ".join(other)}' + revert_note)
@@ -437,6 +445,8 @@ class InPlace:
         for original in (self.place, self.good):
             if os.path.lexists(original.backup):
                 raise FileProblem(in_the_way(original.path, original.backup))
+            if running_on(original.path):
+                raise FileProblem(first_run_said(original.path))
             with open(original.path, 'rb') as f:
                 original.whole = f.read()
             info = os.stat(original.path)
@@ -486,8 +496,8 @@ class InPlace:
                       'whittle puts them back at the end)')
         except OSError as error:
             raise FileProblem(f'whittle: the command changed {original.path} when it ran, and '
-                              'whittle cannot keep its original bytes beside it to give each run '
-                              f'the same input ({error.strerror or error}: {error.filename})')
+                              'whittle cannot put its original bytes back there for each run '
+                              f'({error.strerror or error}: {error.filename})')
 
     def run(self, data, is_bad):
         if self.where == 'place':  # GOOD too, where the search runs it

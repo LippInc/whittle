@@ -22,7 +22,7 @@ from .masking import Whole
 from .refusals import Usage
 from .scope import work_folder_error
 from .traces import ERRORISH
-from .fingerprint import Outcome, as_printed, failing_tests, failure, render, render_in_full
+from .fingerprint import Outcome, as_printed, failing_tests, failure, pointed_at, render, render_in_full
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
@@ -147,6 +147,7 @@ class Runner:
         self.stopped = False  # set when Ctrl-C or --max-runs ended the search: nothing more is searched
         self.interrupted = False  # set when Ctrl-C ended the search: exit 130 at once, no verification runs
         self.source = None  # the input (a Source), for the strict fingerprint; None: none is made (check)
+        self.keep_text = False  # check's: each failure keeps its output, to tell weak-basis runs apart by their lines
         self.why = 'Ctrl-C'  # what stopped whittle, when something did (a signal's name: see main)
         self.signalled = 0  # the number of the signal (SIGTERM, SIGHUP) that stopped whittle, if one did
         self.spawning = threading.Lock()  # a run starts, or reap() looks at whittle's children: one at a time
@@ -243,7 +244,7 @@ class Runner:
             text = head_and_tail(out) + '\n' + head_and_tail(err)
             if alias:
                 text = text.replace(*alias)
-            ran = Ran(self.fingerprint(code, text), time.monotonic() - start)
+            ran = Ran(self.fingerprint(code, text, arg), time.monotonic() - start)
             if code is None and not self.closing:  # killed at the timeout
                 ran = Late(*ran)
                 ran.runner, ran.limit = self, limit
@@ -280,15 +281,18 @@ class Runner:
                     return
                 time.sleep(0.005)  # then reap them, and take what they started, which comes back to whittle now
 
-    def fingerprint(self, code, text):
+    def fingerprint(self, code, text, arg=None):
         """pass, timeout, or exit/signal + the failure's signature; --match and --any-failure replace the last part.
-        Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too."""
+        Once shrink or diff has set `source` (the input), a failure carries its strict fingerprint too, and the words
+        of the line of `arg` (the file run) its message points at (pointed_at)."""
         if self.args.match:
             if not self.matches(text):
                 return Outcome('no match')
             return self.with_text(Outcome('output matches'), text)  # kept: Lines, as for a failure whittle read
-        if code is None:
-            return Outcome('timeout')
+        if code is None:  # any hang reads as this one: a weak basis, said on `target:` and `verified:`
+            outcome = Outcome('timeout')
+            outcome.basis = 'timeout only'
+            return outcome
         if code == 0:
             return self.with_text(Outcome('pass'), text)
         if self.args.any_failure:
@@ -310,12 +314,14 @@ class Runner:
         if self.source is not None:
             full = render_in_full(parsed, self.source)
             outcome.full, outcome.printed = Whole(how + full, full.echoes), how + as_printed(parsed)
+            outcome.pointed = pointed_at(parsed.said, arg, self.inputs) if parsed.form != 'tests' else None
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):
         """Once shrink or diff has set `source`, an outcome keeps its output, for the check of every
-        line (Lines)."""
-        if self.source is not None:
+        line (Lines); in check (`keep_text`), to tell runs apart that were compared on a weak basis: only those keep
+        it, so `check --runs 5000` of a chatty command holds no output it never reads."""
+        if self.source is not None or (self.keep_text and outcome.basis):
             outcome.text = text
         return outcome
 

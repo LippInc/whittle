@@ -330,10 +330,14 @@ class Original:
     they are) and each candidate is written at FILE. And a command that changes its own input when
     it runs (a formatter, a script that deletes what it read): seen after the original's first run
     (`first_ran`), the original's bytes go to the backup, and each later run of the original where
-    it is gets them at FILE again (`before_run`, `after_run`), so every run sees the same input."""
+    it is gets them at FILE again (`before_run`, `after_run`), so every run sees the same input.
+
+    A FILE that is a link stands for the file it points to: that file is what a run reads and rewrites, and what
+    gets the original back, beside it its backup (renaming the link, whittle put a plain file in its place, and the
+    file it pointed to kept the command's output)."""
 
     def __init__(self, path):
-        self.path = os.path.abspath(path)
+        self.path = os.path.realpath(path) if os.path.islink(path) else os.path.abspath(path)
         self.backup = self.path + BACKUP
         self.session = None  # the open, locked Session while the original is in its backup
         self.written = []  # digests of the last two candidates written, newest last
@@ -667,7 +671,11 @@ class Original:
         it is left as it is and the original stays in the backup (`changed`)."""
         with self.lock:
             self.closed = True
-            self.drop_copy()  # stopped during the first run: nothing guarded yet (unguarded says)
+            if self.copy is not None:  # stopped during the first run, or it could not be guarded: nothing guarded
+                said = '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
+                if self.copy not in self.saved:  # the copy in temp goes once the original bytes are safe
+                    self.drop_copy()
+                return said
             if self.session is None:
                 return '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
             said = self.kept_said()
@@ -715,7 +723,10 @@ class Original:
         the original bytes go to a free name beside it, and the line says where."""
         if self.whole is None or self.changed or self.saved:  # said once (put_back runs again at exit)
             return ''
-        held = read_or_none(self.path)
+        try:
+            held = read_or_none(self.path)
+        except OSError:  # a folder now (the command made one there), or unreadable: the bytes go beside it
+            held = False
         if held == self.whole:
             return ''
         if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep
@@ -738,6 +749,11 @@ class Original:
             aside = free_name(self.path + '.whittle-original')
             write_file(aside, self.whole)
         except OSError as error:
+            if self.copy is not None:  # the first run's copy in temp holds them: it stays
+                self.saved.append(self.copy)
+                return (f'whittle: {shown(self.path)} changed while whittle ran, and whittle could not '
+                        f'keep its original bytes beside it ({error.strerror or error}); they are in '
+                        f'{self.copy}')
             return (f'whittle: {shown(self.path)} changed while whittle ran, and whittle could not '
                     f'keep its original bytes beside it ({error.strerror or error})')
         self.saved.append(aside)
@@ -794,15 +810,17 @@ def recover():
         except OSError:
             continue
         with f:
+            if not yours(f):
+                continue  # another user's (the shared /tmp): neither acted on nor removed
             try:
-                info = json.loads(f.read().decode() or '{}')
+                info = session_fields(json.loads(f.read().decode() or '{}'), session)
             except (ValueError, OSError):
-                info = {}
-            if not isinstance(info, dict):  # not a session of whittle's (a list, a string, null): as unreadable
                 info = {}
             if not taken_over(f, info.get('pid')):
                 continue  # its whittle still runs
-            if info.get('copy') and not os.path.lexists(info.get('backup') or ''):
+            if info.get('copy') and not holds(info.get('backup'), info.get('original')):
+                # the copy is this whittle's own record of its original: a backup that does not hold
+                # it (another whittle's, started on FILE during this one's first run) is not this one's
                 text, done = restore_copy(info.get('input'), info['copy'], info.get('original'),
                                           info.get('times'), info.get('mode'))
             else:
@@ -824,6 +842,84 @@ def recover():
     with contextlib.suppress(OSError):
         os.rmdir(SESSIONS)  # when that was the last: nothing of whittle's stays in the temp folder
     return said
+
+
+def yours(f):
+    """Is this open session file the current user's? Always on Windows, where each user has a temp
+    folder of their own; in a shared /tmp another user could leave one naming your files."""
+    if os.name == 'nt':
+        return True
+    try:
+        return os.fstat(f.fileno()).st_uid == os.geteuid()
+    except OSError:
+        return False
+
+
+def session_fields(info, session):
+    """A session file's fields as whittle writes them, or {} for anything else (another program's
+    file, a hand edit): recover() then only removes it. Each field must have its type, a backup is
+    its input's FILE.whittle-backup and a copy is the session's own FILE.original beside it, so a
+    session file cannot make a start delete, rename or write over a file whittle does not make."""
+    if not isinstance(info, dict):  # a list, a string, null: not a session of whittle's
+        return {}
+    if not all(isinstance(info.get(key, ''), str) for key in ('input', 'backup', 'copy', 'original')):
+        return {}
+    if not all(isinstance(info.get(key, []), list) and all(isinstance(path, str) for path in info.get(key, []))
+               for key in ('kept', 'siblings')):
+        return {}
+    written = info.get('written', [])  # an input's: the last digests; siblings': path -> those
+    if not isinstance(written, (list, dict)) or isinstance(written, list) and not all(
+            isinstance(one, str) for one in written):
+        return {}
+    if 'backup' in info and info['backup'] != info.get('input', '') + BACKUP:
+        return {}
+    if 'copy' in info:
+        own = session[:-len('.json')] + '.original'
+        if os.path.basename(info['copy']) != os.path.basename(own):
+            return {}
+        info = dict(info, copy=own)  # where it is now (the temp folder may be named another way)
+    return info
+
+
+def holds(path, expected):
+    """Is `path` there, holding the bytes whose digest is `expected` (any bytes when None)?"""
+    if not path or not os.path.lexists(path):
+        return False
+    if expected is None:
+        return True
+    try:
+        with open(path, 'rb') as f:
+            return digest(f.read()) == expected
+    except OSError:
+        return False
+
+
+def running_on(path):
+    """Is a running whittle (its session still locked) in the first run of its command at `path`?
+    During that run FILE may hold what the command wrote, and the original is only in that
+    whittle's copy in temp, so a second whittle would read the command's output as the input."""
+    path = os.path.normcase(os.path.abspath(path))
+    try:
+        names = sorted(name for name in os.listdir(SESSIONS) if name.endswith('.json'))
+    except OSError:
+        return False
+    for name in names:
+        session = os.path.join(SESSIONS, name)
+        try:
+            with open(session, 'r+b') as f:
+                try:
+                    lock(f)
+                    continue  # no whittle holds it: ended, or killed (recover's)
+                except OSError:
+                    pass
+                f.seek(0)  # lock() moved to the locked byte, past the text
+                info = session_fields(json.loads(f.read().decode() or '{}'), session)
+        except (OSError, ValueError):
+            continue
+        if info.get('copy') and os.path.normcase(info.get('input') or '') == path \
+                and alive(info.get('pid')):
+            return True
+    return False
 
 
 def taken_over(f, pid):
@@ -853,7 +949,12 @@ def restore_copy(path, copy, original, times=None, mode=None):
     if not path or (original is not None and digest(data) != original):
         delete_quietly(copy)
         return '', True
-    held = read_or_none(path)
+    try:
+        held = read_or_none(path)
+    except OSError as error:  # held open by another program, or a folder now: said, kept for the next start
+        return (f'whittle: a whittle killed during its first run of the command left the original '
+                f'of {path} in {copy}, which could not be put back ({error.strerror or error}); '
+                'the next whittle start tries again'), False
     if held == data:
         delete_quietly(copy)
         return '', True
@@ -997,6 +1098,12 @@ def holders(path):
     return ': held by ' + ', '.join(names) if names else ''
 
 
+def first_run_said(path):
+    """Why whittle does not start on `path` while another whittle's first run goes on there."""
+    return (f'whittle: another whittle is running its first run of the command on {path}, so it may '
+            'hold what that command wrote, not the input; wait for that whittle to end')
+
+
 def in_the_way(path, backup):
     """Why whittle cannot write candidates in the place of `path`: FILE.whittle-backup is there."""
     why = HELD.get(os.path.normcase(backup))
@@ -1100,7 +1207,8 @@ class Watch:
                     streams.append(info)
 
         def mine(path):
-            if skip(path):
+            # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1)
+            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):
                 return True
             if not streams:
                 return False

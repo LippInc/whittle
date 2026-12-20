@@ -1,7 +1,10 @@
 $ python3 -m unittest discover -s tests
-...............s.........................................................................................s.....................................................................................................
+...................................................................s..s.s...............................................................s..................................s..................................s.....s..........................................................................whittle: The system cannot find the path specified: C:\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd
+that path is 308 characters, past the 260 Windows allows unless long paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on
+whittle: The system cannot find the path specified: C:\short
+..................................................................................s......................................................................................................................s..............................s...........................................................................................................................................................................s...............................
 ----------------------------------------------------------------------
-Ran 207 tests in 264.877s
+Ran 723 tests in 1595.988s
 
-OK (skipped=2)
-[265.3 s, exit 0]
+OK (skipped=11)
+[1597.5 s, exit 0]

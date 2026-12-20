@@ -1,0 +1,47 @@
+name: tests
+# The one test command a judge runs, on Linux, macOS and Windows, with the oldest Python the README promises (3.9) and a
+# current one. Standard library only: nothing to install.
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            python: '3.9'
+          - os: ubuntu-latest
+            python: '3.13'
+          - os: windows-latest
+            python: '3.9'
+          - os: windows-latest
+            python: '3.13'
+          - os: macos-15-intel
+            python: system
+          - os: macos-15
+            python: '3.13'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.python != 'system'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Python
+        shell: bash
+        run: |
+          if [ "${{ matrix.python }}" = system ]; then PY=/usr/bin/python3; else PY=python; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          $PY --version
+      - name: Tests
+        shell: bash
+        run: |
+          D=""; if $PY -c "import sys; sys.exit(sys.version_info < (3, 12))"; then D="--durations 20"; fi
+          $PY -u -m unittest discover -s tests $D

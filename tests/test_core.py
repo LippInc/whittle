@@ -24,11 +24,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from whittlelib.checking import late_runs  # noqa: E402
+from whittlelib.checking import late_runs, steady, trust  # noqa: E402
 from whittlelib.cli import main, parse  # noqa: E402
 from whittlelib.edits import _pair_lines, describe, materialize, plan, refine  # noqa: E402
 from whittlelib.files import rmtree, write_file  # noqa: E402
-from whittlelib.fingerprint import fails_otherwise, failure, Lines, Outcome, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
+from whittlelib.fingerprint import fails_otherwise, failure, Lines, Outcome, PAST_END, pointed_alike, pointed_at, same, same_in_full, signature, strict, two_errors, whole_alike  # noqa: E402
 from whittlelib.inputs import escapes, load, read_env  # noqa: E402
 from whittlelib.masking import mask, Source, Whole  # noqa: E402
 from whittlelib.scope import InputScope  # noqa: E402
@@ -1335,6 +1335,45 @@ class ToolOutputTest(unittest.TestCase):
         alone = 'Traceback (most recent call last):\n  File "x.py", line 1, in f\nKeyError: 1\n' * 2  # no hook
         self.assertEqual(signature(alone), 'KeyError: N in f')
 
+    def test_threads_that_die_together_read_as_one_failure_in_any_print_order(self):
+        # two worker threads raising at once (a Barrier) print their tracebacks mixed: whittle stopped in an
+        # IndexError, exit 70, on every run (2, 4 and 16 threads); a cut-off or empty traceback did too
+        hook, head = 'Exception in thread Thread-{} (w):', 'Traceback (most recent call last):'
+        frames = ['  File "C:\\py\\Lib\\threading.py", line 1043, in _bootstrap_inner', '    self.run()',
+                  '  File "C:\\x\\race.py", line 6, in inner', '    if k: return inner(k - 1)',
+                  '  [Previous line repeated 17 more times]', '  File "C:\\x\\race.py", line 7, in inner',
+                  '    raise E(n)']
+        a, b = "KeyError: 'worker 1 failed'", 'ValueError: worker 0 failed'
+        main = ['main: workers failed', '']
+        shapes = {
+            'one after another': [hook.format(2), hook.format(1), head] + frames + [a, head] + frames + [b],
+            'frames mixed, exceptions together': [hook.format(2), hook.format(1), head, head]
+                + [line for pair in zip(frames, frames) for line in pair] + [a, b],
+            'frames under no header': [hook.format(2), hook.format(1), head, head] + frames[:5] + frames + [a]
+                + frames[5:] + [b],
+            'headers between frames': [hook.format(2), head, frames[0], hook.format(1), head] + frames[1:] + [a]
+                + frames + [b],
+        }
+        signatures = set()
+        for shape, lines in shapes.items():
+            for first, second in ((a, b), (b, a)):  # either thread may die first
+                text = '\n'.join(lines + main).replace(a, '\0').replace(b, second).replace('\0', first)
+                with self.subTest(shape=shape, first=first):
+                    said = signature(text)
+                    self.assertIn('KeyError', said)
+                    self.assertIn('ValueError', said)
+                    self.assertNotIn('File', said)
+                    self.assertNotIn('Previous line', said)
+                    signatures.add(said)
+        self.assertEqual(len(signatures), 1, signatures)  # one failure, however the race printed it
+        # cut out of a long output (the middle kept as `...`), or no exception under the header at all
+        cut = '\n'.join([hook.format(1), head, frames[0], '', '...', 'ValueError: x', '...', head, frames[2],
+                         'RuntimeError: main failed', ''])
+        self.assertEqual(signature(cut), 'RuntimeError: main failed in inner')
+        empty = (head + '\n\nDuring handling of the above exception, another exception occurred:\n' + head + '\n7')
+        signature(empty)
+        strict(empty, '7')
+
     def test_a_drivers_line_over_the_error_is_not_the_error(self):
         # perl -c's `had compilation errors`, make's `*** [..] Error 1` and a cmd.exe script's own
         # `ERROR: Failed to ...` were taken for the error
@@ -1695,6 +1734,63 @@ class FingerprintTest(unittest.TestCase):
             self.assertEqual(runner.fingerprint(1, 'ERROR_420\r\n'), 'no match')
         finally:
             runner.close()
+
+    def test_check_keeps_only_the_output_of_runs_read_on_a_weak_basis(self):
+        # review of 3af477f: check kept every run's output (keep_text), up to --runs 100,000 of them, though only runs
+        # compared on a weak basis are read again (told_apart)
+        runner = Runner([sys.executable], SimpleNamespace(jobs=1, timeout=None, match=None, any_failure=False))
+        runner.keep_text = True
+        try:
+            self.assertIsNone(runner.fingerprint(0, 'progress\n' * 1000).text)
+            self.assertIsNone(runner.fingerprint(1, 'ValueError: bad price\n').text)
+            self.assertEqual(runner.fingerprint(1, 'step 3\nFAILED\n').text, 'step 3\nFAILED\n')
+        finally:
+            runner.close()
+
+    def test_a_line_a_message_names_is_read_from_the_file_run(self):
+        # review of 92f256a (pointed_at): past the file's end a `line N` counts some other text's lines and pins
+        # nothing; a file named on any line of the message may be what N counts; words of any script count
+        said = ['bad setting (at line 2, column 1)']
+        with tempfile.TemporaryDirectory() as temp:
+            path = os.path.join(temp, 'in.txt')
+            write_file(path, 'alpha one\r\nbravo two\r\nключ = 3\n'.encode())
+            self.assertEqual(pointed_at(said, path), frozenset({'bravo', 'two'}))
+            self.assertEqual(pointed_at(['bad key (at line 3)'], path), frozenset({'ключ'}))
+            self.assertIsNone(pointed_at(['bad key (at line 4)'], path))  # the empty line after the last line end
+            self.assertEqual(pointed_at(['bad key (at line 5)'], path), PAST_END)
+            self.assertIsNone(pointed_at(['could not load rules.py:', 'bad value (at line 2)'], path))
+            empty = os.path.join(temp, 'empty.txt')
+            write_file(empty, b'')
+            self.assertIsNone(pointed_at(['bad key (at line 1)'], empty))
+            self.assertEqual(pointed_at(said, empty), PAST_END)
+        target, past, nowhere, other = Outcome('x'), Outcome('x'), Outcome('x'), Outcome('x')
+        target.pointed, past.pointed, other.pointed = frozenset({'bravo', 'two'}), PAST_END, frozenset({'alpha'})
+        self.assertTrue(pointed_alike(target, past))
+        self.assertFalse(pointed_alike(target, nowhere))
+        self.assertFalse(pointed_alike(target, other))
+        self.assertTrue(pointed_alike(past, other))
+
+    def test_an_original_whose_runs_point_at_other_lines_pins_no_line(self):
+        # review of 92f256a: runs of the original that report one of two places (hash order; the masked message reads
+        # alike) left the target the line of one run, so an answer holding both places could check as flaky
+        def outcomes(*places):
+            made = []
+            for words in places:
+                made.append(Outcome('exit 1: ValueError: Cannot overwrite a value (at line N, column N)'))
+                made[-1].pointed = frozenset(words)
+            return made
+        first = outcomes({'x', 'bravo'}, {'x', 'charlie'}, {'x', 'bravo'})
+        runner = SimpleNamespace(repeat=lambda attempt, candidate: [(o, 0.1) for o in first], timeout=1,
+                                 source=None, inputs=None)
+        args = SimpleNamespace(runs=3, match=None, any_failure=False, inputs=['app.toml'])
+        self.assertIsNone(trust(runner, args, 'app.toml', None, None).pointed)
+        alike = outcomes({'x', 'bravo'}, {'x', 'bravo'}, {'x', 'bravo'})
+        runner.repeat = lambda attempt, candidate: [(o, 0.1) for o in alike]
+        self.assertEqual(trust(runner, args, 'app.toml', None, None).pointed, frozenset({'x', 'bravo'}))
+        target = alike[0]
+        runner.repeat = lambda attempt, candidate: [(o, 0.1) for o in outcomes({'x', 'charlie'}, {'x', 'bravo'})]
+        steady(runner, None, None, target)  # the runs before a second search
+        self.assertIsNone(target.pointed)
 
 
 def joined(groups):

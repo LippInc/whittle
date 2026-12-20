@@ -6,6 +6,7 @@ import bisect
 import collections
 import difflib
 import functools
+import os
 import re
 import threading
 
@@ -686,6 +687,53 @@ class Outcome(str):
     full_re = None  # wildcard strict pattern keeping <in> echoes intact
     unordered = False  # True when flat `{...}` set/dict order varies between runs
     exact_echoes = False  # diff's target: the input never shrinks, so a copy of it must be the target's to the letter
+    pointed = None  # the words of the input's line that a message's bare `line N` points at (pointed_at)
+
+
+# a place in what was read, as a message gives it with no file's name before it: `(at line 13, column 10)`, `line 3
+# column 5 (char 20)`; not a frame's `File "x.py", line 3` nor `in "<string>", line 3`, nor `line 3 of x.js`
+POSITION = re.compile(r'(?<!", )(?<!\', )(?<!",)(?<!\',)\bline (\d+)\b(?! of )', re.I)
+WORD = re.compile(r'[^\W\d]\w*')  # a word that starts with a letter (any script) or _
+# a file a message names (`x.py`, `rules/a.txt`), whose lines a `line N` in it may count instead of the input's
+FILE_NAMED = re.compile(r'(?:[\w.~-]*[/\\])+[\w.-]+|\b[\w-]+\.[a-z][a-z0-9]{0,4}\b(?!\.)')
+# pointed_at: the `line N` a message gives is past the end of the file run, so N counts some other text's lines (the
+# program's own settings, a line of its script): it pins nothing in the input, and an input-free failure still shrinks
+# to nothing
+PAST_END = 'past the end'
+
+
+def pointed_at(said, path, inputs=None):
+    """For a message that gives a place in what was read as a bare `line N` (`Cannot overwrite a value (at line 13,
+    column 10)`, tomllib's duplicate key, which names no key): the words of that line of the file at `path`, the input
+    or a candidate of it, as a frozenset. The masked message reads alike wherever it happened, so the strict check
+    compares these too (same_in_full): an answer's line keeps some of the original's words as it shrinks; another
+    place, such as a second duplicate key, has others. PAST_END when the file has no line N. None when no such line is
+    said, a line of the message names a file that is not the input (`inputs`, an InputScope: N may count that file's
+    lines; configparser names it a line above `[line 13]`), `path` is no file, or the line holds no word. The file is
+    read a line at a time, so a big input is never held whole."""
+    found = next((match for line in said for match in [POSITION.search(line)] if match), None)
+    if found is None or not path or not os.path.isfile(path):
+        return None
+    if any(inputs is None or not inputs.is_input(name) for line in said for name in FILE_NAMED.findall(line)):
+        return None
+    number, count, raw = int(found[1]), 0, b''
+    try:
+        with open(path, 'rb') as handle:
+            for count, raw in enumerate(handle, 1):
+                if count == number:
+                    break
+    except OSError:
+        return None
+    if count != number:  # past the lines read; after a final line end (or in an empty file) one empty line is left
+        return None if number == count + 1 and (count == 0 or raw.endswith(b'\n')) else PAST_END
+    return frozenset(WORD.findall(raw.rstrip(b'\n').rstrip(b'\r').decode('utf-8', 'replace'))) or None
+
+
+def pointed_alike(target, outcome):
+    """Does an answer point at a line whose words the target's line holds (pointed_at)? True where the target's
+    message points at no such line, or the answer's at a line past its end (the number is not its lines')."""
+    return (target.pointed in (None, PAST_END) or outcome.pointed == PAST_END
+            or (outcome.pointed is not None and outcome.pointed <= target.pointed))
 
 
 def failure(text, inputs=None):
@@ -714,6 +762,8 @@ def failure(text, inputs=None):
 def named(statement):
     """A statement's exception name and its whole message: [`pkg.Err [E1]: a`, `  b`] -> ('Err [E1]', 'a b'). With no
     `Name: ` in its first line (a bare `KeyError`, Ruby's `x.rb:3:in 'f': msg (Err)`) the name is None."""
+    if not statement:  # nothing was said (an exception cut out of a long output)
+        return None, ''
     first = NAMED.search(statement[0])
     rest = statement[0][first.end():] if first else statement[0]
     return first and (first[1] or first[2]), ' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())
@@ -1087,6 +1137,8 @@ def same_in_full(target, outcome):
     """same(), and a strict fingerprint that matches the target's too (whole_alike). Where the target has none (its
     whole error changed from run to run), the very same fingerprint: same()'s wildcard is safe only with the strict
     check behind it. Without it, `KeyError: <str>` (a long message) took a 0-byte answer's `KeyError: 'currency'`."""
+    if not pointed_alike(target, outcome):
+        return False
     if target.full is None:
         if target.unordered:
             return canon_sets(outcome) == canon_sets(target)
@@ -1120,4 +1172,8 @@ def two_errors(target, outcome):
     """The original's error and an answer's as printed, one under the other, for a person to compare."""
     def readable(outcome):
         return outcome.printed or cut(outcome.full or outcome, 300)
-    return f'  original: {readable(target)}\n  answer:   {readable(outcome)}'
+    both = f'  original: {readable(target)}\n  answer:   {readable(outcome)}'
+    if not pointed_alike(target, outcome):  # the masked errors read alike: where each points tells them apart
+        both += (f"\n  the original's points at a line with {', '.join(sorted(target.pointed))}; the answer's at "
+                 + (f"one with {', '.join(sorted(outcome.pointed))}" if outcome.pointed else 'none of those'))
+    return both

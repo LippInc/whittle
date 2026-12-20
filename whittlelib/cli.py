@@ -2,6 +2,7 @@
 the exit code."""
 import argparse
 import contextlib
+import errno
 import os
 import re
 import signal
@@ -195,6 +196,41 @@ def main(argv=None, as_program=False):
             print(broke.code, file=sys.stderr)
             raise SystemExit(INTERNAL_ERROR)
     return 128 + runner.signalled if runner.signalled else code
+
+
+class Output:
+    """whittle.py's sys.stdout. A reader may leave before whittle ends (`| head -n 2`, `| true`, quitting `less`):
+    then what is left to print goes nowhere, and the search, the putting back and the exit code go on as if it had
+    been read. Without this the next write or flush raised (BrokenPipeError; on Windows OSError EINVAL), which ended
+    whittle with a traceback and exit 120, or mid-search, where an OSError reads as a file problem."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def write(self, text):
+        try:
+            return self.stream.write(text)
+        except OSError as error:
+            self.gone(error)
+            return len(text)
+
+    def flush(self):
+        try:
+            self.stream.flush()
+        except OSError as error:
+            self.gone(error)
+
+    def gone(self, error):
+        """Point the stream's descriptor at the null device when its reader has gone; anything else is raised."""
+        if not (isinstance(error, BrokenPipeError) or os.name == 'nt' and error.errno == errno.EINVAL):
+            raise error
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, self.stream.fileno())
+        os.close(nowhere)
+        self.stream.flush()  # what was still buffered goes to the null device, so the exit's flush finds nothing
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
 
 
 def closed(runner):

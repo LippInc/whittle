@@ -401,6 +401,100 @@ class PlacesTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertNotIn('internal error', out)
 
+    def killed_in_its_first_run(self, path, original):
+        """A whittle hard-killed during the original's first run at `path`: its session and its copy of
+        the input stay in temp, unlocked. Returns the copy's path."""
+        place = places.Original(path)
+        place.whole, place.times = original, (1_000_000_000, 1_000_000_000)
+        place.start_mode = os.stat(path).st_mode
+        place.keep_copy(original)
+        self.addCleanup(place.session.close)
+        place.session.file.close()  # what a hard kill leaves: the lock is gone, the files stay
+        return place.copy
+
+    def test_a_killed_first_run_s_copy_is_never_lost_to_another_whittle_s_backup(self):
+        # a second whittle, started on FILE during the first one's first run (no backup yet), kept the
+        # command's rewrite as FILE.whittle-backup; the first was hard-killed; the next start took that
+        # backup for the first one's, found it did not hold its original, and deleted its copy: the
+        # original was in no file at all
+        original, rewrite = b'row 1\nrow 2 BUG\n', b'formatted\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        self.killed_in_its_first_run(path, original)
+        for name in (path, path + places.BACKUP):  # the command's rewrite, and the other's backup of it
+            with open(name, 'wb') as f:
+                f.write(rewrite)
+        said = places.recover()
+        self.assertEqual(read(path), original, said)
+        self.assertEqual(read(path + places.BACKUP), rewrite, said)  # the other whittle's, left alone
+
+    def test_a_second_whittle_on_an_input_in_its_first_run_is_refused(self):
+        # started while another whittle's first run of the command went on at FILE, a second one read
+        # what that run left there as the original and shrank it (an answer about the wrong input)
+        path = os.path.abspath(self.write('in.txt', 'a\nb\nBOOM\n'))
+        original = read(path)
+        place = places.Original(path)
+        place.whole, place.times = original, (1_000_000_000, 1_000_000_000)
+        place.start_mode = os.stat(path).st_mode
+        place.keep_copy(original)  # the first whittle's first run goes on: its session stays locked
+        self.addCleanup(place.session.close)
+        code, out = self.run_here('shrink', path, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 4, out)
+        self.assertIn('another whittle is running its first run of the command on', out)
+        self.assertEqual(read(path), original)
+        self.assertFalse(os.path.lexists(path + places.BACKUP))
+        self.assertEqual(read(place.copy), original)
+
+    def test_a_killed_first_run_whose_input_cannot_be_read_never_stops_a_start(self):
+        # FILE became a folder (or is held open without sharing): reading it raised in every start,
+        # so every whittle on the machine stopped with exit 4, whatever file it was given
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        copy = self.killed_in_its_first_run(path, original)
+        os.remove(path)
+        os.mkdir(path)
+        said = places.recover()
+        self.assertTrue(any('could not be put back' in line for line in said), said)
+        self.assertEqual(read(copy), original)  # kept: the next start tries again
+        other = self.write('other.txt', 'a\nb\nBOOM\n')
+        code, out = self.run_here('shrink', other, '--', PY, fixture('contains.py'), '{}', 'BOOM')
+        self.assertEqual(code, 0, out)
+        self.assertIn('could not be put back', out)
+
+    def test_a_session_file_naming_files_whittle_did_not_make_touches_none(self):
+        # a session file is a note of whittle's own files; one naming any other file as its copy had
+        # that file deleted by the next start, and one naming any file as its backup had it renamed
+        # over the input; wrong-typed fields (a list for a path, a number for a list) were exit 70
+        os.makedirs(self.sessions, exist_ok=True)
+        files = {name: os.path.abspath(self.write(name, f'{name} is mine\n'))
+                 for name in ('in.txt', 'thesis.tex', 'notes.txt')}
+        target, victim, other = files['in.txt'], files['thesis.tex'], files['notes.txt']
+        plants = [{'input': target, 'copy': victim, 'original': '0' * 64},
+                  {'input': target, 'backup': other},
+                  {'input': target, 'backup': ['x']}, {'input': target, 'kept': 5},
+                  {'input': 5}, {'input': target, 'written': 3}, {'input': target, 'copy': 7},
+                  {'siblings': 'abc'}, {'input': target, 'copy': victim, 'times': 'x', 'mode': 'y'}]
+        for n, plant in enumerate(plants):
+            with open(os.path.join(self.sessions, f'0-{n}.json'), 'w') as f:
+                json.dump(plant, f)
+        places.recover()
+        for name, path in files.items():
+            self.assertEqual(read(path), f'{name} is mine\n'.encode(), name)
+        self.assertFalse(os.path.isdir(self.sessions) and os.listdir(self.sessions))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX: the temp folder is shared by every user')
+    def test_another_user_s_session_file_is_left_alone(self):
+        # in /tmp another user could leave a session file naming your files: it is not yours, so it is
+        # neither acted on nor removed
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        copy = self.killed_in_its_first_run(path, original)
+        with open(path, 'wb') as f:
+            f.write(b'formatted\n')
+        with mock.patch.object(os, 'geteuid', return_value=os.geteuid() + 1):
+            self.assertEqual(places.recover(), [])
+        self.assertEqual(read(path), b'formatted\n')
+        self.assertEqual(read(copy), original)
+
     def test_an_input_brought_back_after_a_run_deleted_it_has_its_own_mode(self):
         original = b'row 1\nrow 2 BUG\n'
         path = os.path.abspath(self.write('in.txt', original))

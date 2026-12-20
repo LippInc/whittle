@@ -367,6 +367,11 @@ MUTANTS = [
     ('--timeout times the original again', "\n        runner.timed = (slowest, runner.timeout)  # a search run past it", "\n    runner.timed = (slowest, runner.timeout)  # a search run past it", 'test_a_timeout_given_changes_nothing'),
     ('the yardstick past --max-runs', "        return cap is None or self.run_count + self.promised + runs <= cap", "        return True", 'test_max_runs_counts_the_runs_that_time_the_original'),
     ('each late run times the original itself', "            if self.timeout <= late.limit:  # no other run raised it", "            if True:  # no other run raised it", 'test_shrink_on_a_slower_machine_finds_the_small_answer'),
+    # misreads fix 2026-12-20 (tests/test_captured.py: gcc ASan and dotnet build; tests/test_misreads.py): one per fix
+    ('sanitizer access line dropped', "        if access:\n            said += ' ' + access\n", "        if False:\n            said += ' ' + access\n", 'test_gcc_asan_real_output_heap_overflow_is_named'),
+    ('sanitizer runtime frame taken as the first', "        ours = [frame for frame in frames if frame[0] and not SANITIZER_RUNTIME.search(frame[0])\n                and not SANITIZER_RUNTIME.search(frame[1] or '') and not SANITIZER_RUNTIME.search(frame[3] or '')]\n", "        ours = [frame for frame in frames if frame[0]]\n", 'test_the_sanitizers_own_frames_and_the_c_library_are_not_the_programs'),
+    ('MSBuild project path kept in the message', "            message = project_tail(diag['message']) if diag['paren'] else diag['message']\n", "            message = diag['message']\n", 'test_dotnet_real_output_build_error_is_named'),
+    ('MSBuild project name dropped too', "    return line if not found else f'{line[:found.start()].rstrip()} [{base_of(found[1])}]'", "    return line if not found else f'{line[:found.start()].rstrip()}'", 'test_another_project_or_another_error_is_another_failure'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

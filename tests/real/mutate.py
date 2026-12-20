@@ -96,7 +96,7 @@ MUTANTS = [
     ('answer path found after the search', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if False:', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
     ('read-only answer path missed', '        if self.path.exists() and not (self.path.is_file() and os.access(self.path, os.W_OK)):', '        if self.path.exists() and not self.path.is_file():', 'test_an_answer_path_in_the_way'),  # re-pointed 2026-12-19 fix3
     ('timeout cap past 11 days', "MAX_TIMEOUT = 11 * 24 * 3600", "MAX_TIMEOUT = 1_000_000", 'test_a_bad_number_names_its_option'),
-    ('match searched in this process', "return Outcome('output matches' if self.matches(text) else 'no match')", "return Outcome('output matches' if self.args.match.search(text) else 'no match')", 'runaway'),
+    ('match searched in this process', "            if not self.matches(text):", "            if not self.args.match.search(text):", 'runaway'),
     ('no limit on one search', "                if time.monotonic() - start > MATCH_LIMIT:", "                if False:", 'test_a_runaway_match_pattern'),
     ('Ctrl-C waits for the search', "                if self.closing:\n                    raise Stop from None", "                if False:\n                    raise Stop from None", 'test_ctrl_c_stops_a_runaway'),
     ('helper outlives a killed whittle', "    faulthandler.dump_traceback_later(MATCH_LIMIT + 5, exit=True, file=QUIET)", "    pass", 'test_a_killed_whittle_leaves_no_search_behind'),

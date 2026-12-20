@@ -282,8 +282,8 @@ $ python3 tests/real/hostile_survey.py
 - A rare flake can pass all the first runs; raise `--runs` to catch it.
 - Errors that differ only in masked text (paths, numbers, ids, long quoted values) or in copied input read as one failure; `--match` can pin one.
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes on every run looks flaky.
-- A slash starts a masked path, so `expected int/float` and `expected int/str` read as one failure.
-- Input that a message repeats without quotes, within its first `120` characters, cannot shrink.
+- Text from a slash on is masked as a path, so `expected int/float` and `expected int/str` read as one failure.
+- Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
 - An answer is 1-minimal (no single unit can go), not always the smallest: that may need two units removed at once.
 - Bytes are tried one by one only inside runs of more than `16` letters, digits or blanks.
 - Brackets and comma items get rounds for the `12` shallowest nesting depths only.

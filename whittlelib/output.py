@@ -361,8 +361,12 @@ class InputScope:
         for rn in rnames:
             ern = re.escape(rn)
             rel_pats.append(
-                rf'(?:[A-Za-z]:[/\\]+|file://+|[/\\]+|(?:\.\.?[/\\]+)+|'
-                rf'(?<![^\s:"\'<>|()\[\]{{}}])(?:[^\s:"\'<>|()\[\]{{}}]+[/\\]+))?{ern}[/\\]+{seg}[/\\]+{kept}'
+                # a run of slashes or `./` starts a prefix only where it begins: tried inside the run as well, 16,000
+                # slashes took 6 s (a later start can only fail where the run's start failed)
+                rf'(?:[A-Za-z]:[/\\]+|file://+|(?<![./\\])[/\\]+|(?<![./\\])(?:\.\.?[/\\]+)+|'
+                # a word's folders: runs of other characters, each closed by its slashes (one way to split them; `[^..]+[/]+`
+                # with the slash in both split a run of slashes in n^2 ways)
+                rf'(?<![^\s:"\'<>|()\[\]{{}}])(?:[/\\]*(?:[^\s:"\'<>|()\[\]{{}}/\\]+[/\\]+)+))?{ern}[/\\]+{seg}[/\\]+{kept}'
             )
             r_alts = {ern, re.escape(rn.replace('-', '_'))}
             kept_dot = (r'(?:(?:' + '|'.join(re.escape(d) for d in sorted(self.kept_dirs, key=len,

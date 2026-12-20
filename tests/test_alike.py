@@ -163,6 +163,17 @@ class InputFolderTest(unittest.TestCase):
                           names=['stats.py'])
         self.assertEqual(here.normalize('FAILED tests//stats.py::t'), 'FAILED stats.py::t')  # a double slash still leads
 
+    def test_a_64_kb_run_of_slashes_is_read_in_bounded_time(self):
+        # the work folder's name with any prefix (`_rel_re`) was tried inside a run of slashes too, and split it n^2 ways:
+        # 16,000 slashes took 6 s, a 64 KB line more than a minute
+        scope = InputScope(tempfile.gettempdir(), paths=[os.path.abspath('stats.py')], names=['stats.py'])
+        n = 65536
+        for text in [' ' + '/' * n + ' x', ' ' + '\\' * n + ' x', ' ' + './' * (n // 2) + 'x', ' ' + '../' * (n // 3) + 'x',
+                     ' C:' + '/' * n + 'x', ' file:' + '/' * n + 'x', ' ' + '/' * n + scope.root_name + ' x']:
+            start = time.process_time()
+            scope.normalize(text)
+            self.assertLess(time.process_time() - start, 5, text[:12])
+
     def test_other_runners_test_names_read_the_input_by_its_name(self):
         here = os.path.join(os.getcwd(), 'tests', 'sum.test.ts')
         scope = InputScope(self.work, paths=[here], names=['sum.test.ts'])

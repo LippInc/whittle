@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -149,6 +150,24 @@ class AnswerTest(unittest.TestCase):
 
     def test_the_runner_keeps_its_runs_under_one_name(self):
         self.assertFalse(hasattr(runner.Runner, 'runs'))
+
+
+class SlipCountTest(unittest.TestCase):
+    def test_a_remembered_candidate_asked_about_again_is_counted_once(self):
+        # diff remembers each candidate's outcome, and a later round can ask about the same changes again (measured:
+        # 17 repeats across the diff tests): the line counts candidates, not questions
+        counter = runner.Runner.__new__(runner.Runner)
+        counter.slipping = threading.Lock()
+        counter.start_search()
+        for key in [(0,), (0,), (1, 2), (0,), None, None]:  # None: a candidate that runs again each time (GOOD)
+            counter.count_slip('exit 1: KeyError', False, key)
+        counter.count_slip('pass', False, (3,))
+        counter.count_slip('exit 1: ValueError', True, (4,))
+        self.assertEqual(counter.slipped, 4)
+        self.assertEqual(counter.slip_line(), '4 candidates failed another way and were not taken')
+        counter.start_search()  # a second search counts from none, even a key the first one counted
+        counter.count_slip('exit 1: KeyError', False, (0,))
+        self.assertEqual(counter.slip_line(), '1 candidate failed another way and was not taken')
 
 
 if __name__ == '__main__':

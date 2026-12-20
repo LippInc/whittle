@@ -312,6 +312,43 @@ class PlacesTest(CliTest):
         self.assertNotIn('kept', said)
         self.assertEqual(read(path).decode(), JOB)
 
+    def test_a_killed_whittle_whose_input_holds_someone_elses_change_keeps_both(self):
+        # the session said FILE holds a change that was not the command's (parked): the next
+        # start leaves it and puts the original beside it, never over it
+        path = os.path.abspath(self.write('job.py', 'FORMATTED ONCE\n'))
+        self.write('job.py' + places.BACKUP, JOB)
+        said, done = places.restore(path, path + places.BACKUP, [], parked=True)
+        self.assertTrue(done, said)
+        self.assertEqual(read(path), b'FORMATTED ONCE\n')
+        self.assertEqual(read(path + '.whittle-original').decode(), JOB)
+        self.assertFalse(os.path.exists(path + places.BACKUP))
+        self.assertIn('job.py.whittle-original', said)
+
+    def test_a_backup_a_kill_cut_short_is_never_put_at_the_input(self):
+        path = os.path.abspath(self.write('job.py', 'CORRUPTED_BY_CMD\n'))
+        self.write('job.py' + places.BACKUP, JOB[:20])  # half of it
+        said, done = places.restore(path, path + places.BACKUP, [],
+                                    original=places.digest(JOB.encode()))
+        self.assertEqual(read(path), b'CORRUPTED_BY_CMD\n', said)
+        self.assertEqual(read(path + places.BACKUP).decode(), JOB[:20])
+        self.assertIn('does not hold all of the original', said)
+
+    def test_your_edit_after_the_last_run_of_a_command_that_rewrites_its_input_is_kept(self):
+        # put_back itself must see the edit: it lands after the last run, when no run checks
+        original = b'row 1\nrow 2 BUG\n'
+        path = os.path.abspath(self.write('in.txt', original))
+        place = places.Original(path)
+        place.whole = original
+        self.write('in.txt', 'REWRITTEN BY THE COMMAND\n')  # what the first run did
+        self.assertTrue(place.first_ran(original, os.stat(path).st_mode))
+        self.assertEqual(read(path), original)  # given back for the next run
+        mine = b'MY EDIT, a longer line than the original\n'
+        self.write('in.txt', mine)
+        said = place.put_back()
+        self.assertEqual(read(path), mine, said)
+        self.assertEqual(read(path + places.BACKUP), original, said)
+        self.assertIn('in.txt.whittle-backup', said)
+
     def test_an_empty_file_left_by_a_kill_mid_write_is_not_kept(self):
         # write_file opens the input's place with 'wb' (emptied at once) and fills it at close: a kill in between
         # (seen once on a Windows CI runner) leaves an empty file that is neither candidate the session noted

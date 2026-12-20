@@ -352,9 +352,10 @@ def shrink(args, runner):
     try:
         if place.first_ran(original, mode):
             runner.fewer_jobs(1)
-            print(f'the command changes {name} itself when it runs, so whittle gives each run of the '
-                  f'original its original bytes (kept in {shown(place.backup)} until whittle puts '
-                  'them back at the end)')
+            # the run's doing, or an edit saved while it ran: the next run tells (after_run)
+            print(f'{name} changed while the command first ran (by the command itself, or by you '
+                  'or another program), so whittle gives each run of the original its original '
+                  f'bytes (kept in {shown(place.backup)} until whittle puts them back at the end)')
             plain_run = runner.run
 
             def guarded_run(*given, **named):

@@ -506,7 +506,8 @@ class SelfChangingTest(Project):
 
     def test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back(self):
         out = self.shrinks_and_puts_back(CHANGES, 'delete')
-        self.assertIn('the command changes in.txt itself when it runs', out)
+        self.assertIn('in.txt changed while the command first ran (by the command itself, or by '
+                      'you or another program)', out)
 
     def test_a_command_that_rewrites_its_input_finds_the_bug_and_the_input_comes_back(self):
         self.shrinks_and_puts_back(CHANGES, 'rewrite')
@@ -523,7 +524,7 @@ class SelfChangingTest(Project):
         self.write('in.txt', original)
         stamp = os.stat(os.path.join(self.dir, 'in.txt')).st_mtime_ns
         code, out = self.run_here('shrink', 'in.txt', '--', PY, 'cmd.py')
-        self.assertIn('the command changes in.txt itself when it runs', out)
+        self.assertIn('in.txt changed while the command first ran', out)
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
@@ -590,6 +591,67 @@ class SelfChangingTest(Project):
         where = next(name for name, data in held.items() if data == original)
         if where != 'in.txt':
             self.assertIn(where, out)
+
+    def test_your_edit_during_the_second_run_of_a_command_that_rewrites_its_input_stays_in_it(self):
+        # the first run rewrote in.txt; your edit lands during the second: the two runs left it
+        # unlike each other, so whittle cannot tell whose is which and leaves it as it is
+        self.write('cmd.py', CHANGES)
+        original = self.lines(6, 4).encode()
+        self.write('in.txt', original)
+        counter = os.path.join(self.temp, 'count')
+        proc, log = self.start('shrink', 'in.txt', '--', PY, 'cmd.py', '{}',
+                               env=dict(self.env, WT_COUNTER=counter, SLOW='1.5'))
+        self.wait_until(proc, lambda: os.path.exists(counter) and os.path.getsize(counter) >= 2)
+        time.sleep(0.5)  # the second run has rewritten the file and sleeps
+        mine = b'MY EDIT, row 4 BUG fixed\n'
+        self.write('in.txt', mine)
+        out = self.finish(proc, log)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), mine, out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt.whittle-backup')), original, out)
+        self.assertIn('in.txt.whittle-backup', out)
+        self.assertNotIn('verified: fails', out)
+
+    def test_a_change_only_the_first_run_made_never_costs_the_original(self):
+        # the command rewrites its input on its first run only (a fix-up that runs once): the
+        # second run leaves it as whittle wrote it, so whittle takes that change for someone
+        # else's and gives it back, but keeps the original to the end, beside the input
+        marker, seen = os.path.join(self.temp, 'ran-once'), os.path.join(self.temp, 'seen')
+        backup = os.path.join(self.dir, 'in.txt.whittle-backup')
+        self.write('once.py', 'import os, sys\np = sys.argv[1]\ndata = open(p, "rb").read()\n'
+                              f'open({seen!r}, "a").write("1" if os.path.exists({backup!r}) '
+                              'else "0")\n'
+                              f'if not os.path.exists({marker!r}):\n'
+                              f'    open({marker!r}, "w").close()\n'
+                              '    open(p, "wb").write(b"FORMATTED ONCE\\n")\n'
+                              'if b"BUG" in data:\n    raise ValueError("bug")\n')
+        original = self.lines(6, 4).encode()
+        self.write('in.txt', original)
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'once.py', '{}')
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt.whittle-original')), original, out)
+        self.assertIn('in.txt.whittle-original', out)
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), b'FORMATTED ONCE\n', out)
+        self.assertFalse(os.path.exists(backup), out)
+        # every run after the first saw the original kept: a hard kill at any of them loses nothing
+        runs = read(seen).decode()
+        self.assertGreaterEqual(len(runs), 3, out)
+        self.assertNotIn('0', runs[1:], out)
+
+    def test_an_input_a_later_run_deleted_is_back_in_its_place_at_the_end(self):
+        # the first run leaves in.txt alone, the second deletes it: nothing is there to keep, so
+        # the original goes back where it was, not under another name
+        count = os.path.join(self.temp, 'runs')
+        self.write('later.py', 'import os, sys\np = sys.argv[1]\n'
+                               f'c = {count!r}\n'
+                               'n = len(open(c).read()) + 1 if os.path.exists(c) else 1\n'
+                               'open(c, "a").write("x")\n'
+                               'data = open(p, "rb").read()\n'
+                               'if n == 2:\n    os.remove(p)\n'
+                               'if b"BUG" in data:\n    raise ValueError("bug")\n')
+        original = self.lines(6, 4).encode()
+        self.write('in.txt', original)
+        code, out = self.run_here('shrink', 'in.txt', '--', PY, 'later.py', '{}')
+        self.assertEqual(read(os.path.join(self.dir, 'in.txt')), original, out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'in.txt.whittle-original')), out)
 
     def test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept(self):
         # whittle cannot tell at once whether the first run or you changed the input: the second

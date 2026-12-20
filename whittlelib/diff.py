@@ -405,9 +405,10 @@ class InPlace:
         try:
             if original.first_ran(original.whole, original.start_mode):
                 self.runner.fewer_jobs(1)
-                print(f'the command changes {os.path.basename(original.path)} itself when it '
-                      'runs, so whittle gives each run of it its original bytes (kept in '
-                      f'{shown(original.backup)} until whittle puts them back at the end)')
+                print(f'{os.path.basename(original.path)} changed while the command first ran (by '
+                      'the command itself, or by you or another program), so whittle gives each '
+                      f'run of it its original bytes (kept in {shown(original.backup)} until '
+                      'whittle puts them back at the end)')
         except OSError as error:
             raise SystemExit(f'whittle: the command changed {original.path} when it ran, and '
                              'whittle cannot keep its original bytes beside it to give each run '

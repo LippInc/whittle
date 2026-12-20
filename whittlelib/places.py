@@ -352,6 +352,8 @@ class Original:
         self.times = None  # its (atime, mtime) in ns then: the original goes back with them
         self.wrote = None  # what whittle wrote at FILE last (a candidate, the answer, the original)
         self.told = set()  # the kept files named already
+        self.parked = False  # FILE holds a change that is not the command's: the backup goes beside
+        self.whole_digest = None  # digest of the backup written from the original's bytes
         self.handled = False  # whittle wrote at FILE (or said it changed): the watch leaves it out
 
     @property
@@ -368,6 +370,8 @@ class Original:
         """Move the original to its backup; OSError (nothing changed) when that cannot be done. When
         it is there already (the command changes FILE when it runs) FILE holds the original as
         whittle wrote it, and candidates are written over that."""
+        if self.parked:  # FILE holds someone's change: nothing of whittle's goes over it
+            raise OSError(errno.EBUSY, 'it holds a change whittle did not make', self.path)
         if self.session is not None:
             self.candidates = True
             return
@@ -387,6 +391,10 @@ class Original:
 
     def note(self):
         info = {'input': self.path, 'backup': self.backup, 'written': self.written[-2:]}
+        if self.parked:  # FILE holds someone's change: the backup goes beside it, never over it
+            info['parked'] = True
+        if self.whole_digest is not None:  # what a whole backup holds (a half-written one does not)
+            info['original'] = self.whole_digest
         if self.original is not None:  # what the runs leave at FILE is the runs', not an edit
             info['written'] = info['written'] + (
                 [digest(self.left)] if self.left is not None else [])
@@ -406,13 +414,18 @@ class Original:
             raise OSError(errno.EEXIST, 'a file is in the way', self.backup)
         self.session = Session()
         self.original, self.mode, self.handled = original, mode, True
+        self.whole_digest = digest(original)
         try:
             self.note()  # first: a kill from here on leaves a session the next start finds
-            write_file(self.backup, original)
+            # written whole under another name, then renamed: a kill mid-write never leaves a
+            # half backup that the next start would put at FILE as the original
+            partial = free_name(self.backup + '.partial')
+            write_file(partial, original)
             with contextlib.suppress(OSError):
-                os.chmod(self.backup, mode)
+                os.chmod(partial, mode)
             with contextlib.suppress(OSError, TypeError):  # put back at the end with its own times
-                os.utime(self.backup, ns=self.times)
+                os.utime(partial, ns=self.times)
+            os.replace(partial, self.backup)
             if held is not None:
                 self.first = (free_name(self.path + '.whittle-left'), held)
                 self.note()
@@ -468,17 +481,22 @@ class Original:
                 aside, first = self.first
                 self.first = None
                 if untouched:  # someone else's change, made while the first run went: theirs again
+                    # at FILE; the original stays in the backup to the end (or the next start),
+                    # which puts it beside FILE under a free name: a guess never costs the original
                     os.replace(aside, self.path)
-                    self.original = None
-                    self.session.close()
-                    self.session = None
-                    delete(self.backup)
+                    self.original, self.parked = None, True
+                    self.note()
                     return
                 self.left = first
                 if held == first:
                     delete(aside)
-                else:
+                else:  # the two runs left FILE unlike each other: whose is which, whittle cannot
+                    # tell, so it stops and leaves FILE as it is (the first run's leftover kept)
                     self.kept.append(aside)
+                    self.changed = True
+                    self.note()
+                    raise SystemExit('\n'.join(line for line in (
+                        self.left_said(), self.kept_said()) if line))
             elif not untouched and held != self.left:
                 if held is not None:
                     aside = free_name(self.path + '.whittle-left')
@@ -600,10 +618,25 @@ class Original:
             if self.session is None:
                 return '\n'.join(line for line in (self.kept_said(), self.unguarded()) if line)
             said = self.kept_said()
-            if self.changed or not self.holds_last():
+            if self.parked:  # FILE holds a change that was not the command's: the original beside
+                parked, aside = park(self.path, self.backup)
+                said = '\n'.join(line for line in (said, parked) if line)
+                self.saved.append(aside)
+                self.session.close()
+                self.session = None
+                return said
+            if not os.path.lexists(self.path) and not self.changed:
+                pass  # gone (the command deleted it, or you did): nothing there to keep, put back
+            elif self.changed or not self.holds_last():
                 said = '\n'.join(line for line in (said, '' if self.changed else self.left_said())
                                  if line)  # the change said once, when it was found
                 self.changed = True
+                if not os.path.lexists(self.path):  # gone since: the original goes back after all
+                    with contextlib.suppress(OSError):
+                        os.replace(self.backup, self.path)
+                        said = '\n'.join(line for line in (said, (
+                            f'whittle: {shown(self.path)} was gone by the end, so the original is '
+                            f'back there, not in {shown(self.backup)}')) if line)
                 self.session.close()
                 self.session = None
                 return said
@@ -632,6 +665,19 @@ class Original:
         held = read_or_none(self.path)
         if held == self.whole:
             return ''
+        if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep
+            try:
+                with open(self.path, 'xb') as f:
+                    f.write(self.whole)
+                with contextlib.suppress(OSError, TypeError):
+                    os.utime(self.path, ns=self.times)
+                self.handled = True
+                self.saved.append(self.path)
+                return (f'whittle: {shown(self.path)} was gone when whittle ended (a run of the '
+                        'command deleted it, or you or another program did): its original bytes '
+                        'are back there')
+            except OSError:
+                pass
         self.handled = True
         try:
             aside = free_name(self.path + '.whittle-original')
@@ -698,7 +744,8 @@ def recover():
                 info = {}
             if not taken_over(f, info.get('pid')):
                 continue  # its whittle still runs
-            text, done = restore(info.get('input'), info.get('backup'), info.get('written') or [])
+            text, done = restore(info.get('input'), info.get('backup'), info.get('written') or [],
+                                 info.get('parked'), info.get('original'))
             kept = [path for path in info.get('kept') or [] if os.path.lexists(path)]
             lines = (text, remove_siblings(info.get('siblings') or [], info.get('bytecode') or [],
                                            info.get('written') if 'siblings' in info else {}),
@@ -727,12 +774,41 @@ def taken_over(f, pid):
     return False
 
 
-def restore(path, backup, written):
+def park(path, backup):
+    """The original, in `backup`, goes beside `path` under a free name (FILE.whittle-original),
+    when FILE holds a change that was not whittle's nor the command's: (what to say, where)."""
+    aside = free_name(path + '.whittle-original')
+    try:
+        os.replace(backup, aside)
+    except OSError as error:
+        return (f'whittle: {shown(path)} holds a change that was not the command\'s, so it is left '
+                f'as it is; its original stays in {shown(backup)} '
+                f'({error.strerror or error})'), backup
+    return (f'whittle: {shown(path)} changed during the first run of the command, and its next run '
+            'left it as it was, so that change was not the command\'s: it is left as it is, and '
+            f'the original is in {shown(aside)}'), aside
+
+
+def restore(path, backup, written, parked=False, original=None):
     """recover() for an input written over: (what to say, or ''; whether the session is done). One
     that cannot be put back (FILE or its folder held by another program) is said and stays for the
-    next start; why is kept in HELD for a whittle started on that file."""
+    next start; why is kept in HELD for a whittle started on that file. `parked`: FILE holds
+    someone's change, and the original goes beside it. `original`: the digest a whole backup has;
+    one that does not (a kill while it was written) is named, never put at FILE."""
     if not path or not backup or not os.path.lexists(backup):
         return '', True
+    if parked:
+        return park(path, backup)[0], True
+    if original is not None:
+        try:
+            with open(backup, 'rb') as f:
+                whole = digest(f.read()) == original
+        except OSError:
+            whole = False
+        if not whole:
+            return (f'whittle: a whittle killed earlier left {backup}, which does not hold all of '
+                    f'the original of {path} (it was killed while writing it): both are left as '
+                    'they are'), True
     try:
         try:
             with open(path, 'rb') as f:

@@ -796,6 +796,9 @@ def restore(path, backup, written, parked=False, original=None):
     someone's change, and the original goes beside it. `original`: the digest a whole backup has;
     one that does not (a kill while it was written) is named, never put at FILE."""
     if not path or not backup or not os.path.lexists(backup):
+        if backup and os.path.lexists(backup + '.partial'):  # killed while it was written
+            return (f'whittle: a whittle killed while it kept the original of {path} left '
+                    f'{backup}.partial, which may hold only part of it; {path} is left as it is'), True
         return '', True
     if parked:
         return park(path, backup)[0], True

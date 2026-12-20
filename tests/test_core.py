@@ -2283,74 +2283,76 @@ class WaitTest(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 30)
         self.assertIsNotNone(runner.processes[0].poll())
 
+    @staticmethod
+    def ctrl_c_as_a_candidate_hangs(runs, hangs, noted):
+        """Press Ctrl-C (interrupt_main) as soon as a search candidate starts to hang, and note when and how many runs
+        had started. Each hanging candidate leaves a file in `hangs`; only one at most 0.5 s old counts: the run hangs
+        for the 2 s of --timeout, and whittle takes a Ctrl-C within a second (it waits on its runs a second at a time),
+        so no run can end and let the next one start in between. Counting runs a fixed time after the n-th run began
+        raced under load: that run had already timed out and the next had started (8 != 7)."""
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            now = time.time()
+            if any(now - os.path.getmtime(os.path.join(hangs, name)) < 0.5 for name in os.listdir(hangs)):
+                break
+            time.sleep(0.02)
+        noted.append((time.monotonic(), len(os.listdir(runs))))
+        _thread.interrupt_main()
+
     def test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best(self):
         # Ctrl-C during a hanging search run must stop at once, exit 130, launch no check runs, delete work folders,
         # and keep the smallest failing case found so far (without calling it verified)
         with tempfile.TemporaryDirectory() as folder:
-            runs, work = os.path.join(folder, 'runs'), os.path.join(folder, 'work')
-            os.makedirs(runs)
-            os.makedirs(work)
+            runs, hangs, work = (os.path.join(folder, name) for name in ('runs', 'hangs', 'work'))
+            for made in (runs, hangs, work):
+                os.makedirs(made)
             data = os.path.join(folder, 'in.txt')
             with open(data, 'w') as f:
                 f.write('a\nb\nHANG\nc\n')
             hanger = os.path.join(folder, 'hanger.py')
-            with open(hanger, 'w') as f:
+            with open(hanger, 'w') as f:  # shrink's input and diff's BAD hang too: only a candidate is marked
                 f.write('import os, sys, time, uuid\n'
+                        'data = open(sys.argv[1]).read()\n'
                         'open(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
-                        'if "HANG" in open(sys.argv[1]).read(): time.sleep(5)\n')
+                        'if "HANG" in data:\n'
+                        '    if data not in ("a\\nb\\nHANG\\nc\\n", "a\\nHANG\\nc\\n"):\n'
+                        '        open(os.path.join(sys.argv[3], uuid.uuid4().hex), "w").close()\n'
+                        '    time.sleep(5)\n')
             ctrl_c_at = []
-
-            def trigger():
-                while len(os.listdir(runs)) < 5:  # 2 trust runs + () + first half + hanging second half
-                    time.sleep(0.05)
-                time.sleep(0.3)
-                ctrl_c_at.append((time.monotonic(), len(os.listdir(runs))))
-                _thread.interrupt_main()
-
-            threading.Thread(target=trigger, daemon=True).start()
+            threading.Thread(target=self.ctrl_c_as_a_candidate_hangs, args=(runs, hangs, ctrl_c_at),
+                             daemon=True).start()
             out = io.StringIO()
             with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out):
                 code = main(['shrink', data, '--runs', '2', '--timeout', '2', '-j', '1', '--',
-                                     sys.executable, hanger, '{}', runs])
+                                     sys.executable, hanger, '{}', runs, hangs])
             after = time.monotonic() - ctrl_c_at[0][0]
             self.assertEqual(code, 130, out.getvalue())
-            self.assertLess(after, 3.0, f'ran {after:.2f}s after Ctrl-C')
+            # up to 1 s for whittle to take the Ctrl-C, then the run's processes are killed and the work folders
+            # deleted: 3.37 s once in WSL with two suites running. That no run started after it is the count below.
+            self.assertLess(after, 5.0, f'ran {after:.2f}s after Ctrl-C')
             self.assertEqual(len(os.listdir(runs)), ctrl_c_at[0][1], 'launched runs after Ctrl-C')
             self.assertEqual(os.listdir(work), [])
             self.assertIn('not verified: stopped by Ctrl-C', out.getvalue())
             self.assertNotIn('\nverified:', out.getvalue())
             self.assertTrue(os.path.isfile(os.path.join(folder, 'in.whittled.txt')))
             # diff too: Ctrl-C during search exits 130 with no verification runs
-            runs_d = os.path.join(folder, 'runs_d')
+            runs_d, hangs_d = os.path.join(folder, 'runs_d'), os.path.join(folder, 'hangs_d')
             os.makedirs(runs_d)
+            os.makedirs(hangs_d)
             good, bad = os.path.join(folder, 'g.txt'), os.path.join(folder, 'b.txt')
             with open(good, 'w') as f:
                 f.write('a\nb\n')
             with open(bad, 'w') as f:
                 f.write('a\nHANG\nc\n')
             ctrl_c_d = []
-
-            def trigger_d():  # 3 BAD runs (one copied alone: hangs too), 2 GOOD, then the search
-                while len(os.listdir(runs_d)) < 6:
-                    time.sleep(0.05)
-                # wait until a run is actually hanging (no new run for 0.3s)
-                seen = len(os.listdir(runs_d))
-                while True:
-                    time.sleep(0.3)
-                    now = len(os.listdir(runs_d))
-                    if now == seen:
-                        break
-                    seen = now
-                ctrl_c_d.append((time.monotonic(), now))
-                _thread.interrupt_main()
-
-            threading.Thread(target=trigger_d, daemon=True).start()
+            threading.Thread(target=self.ctrl_c_as_a_candidate_hangs, args=(runs_d, hangs_d, ctrl_c_d),
+                             daemon=True).start()
             out_d = io.StringIO()
             with mock.patch.object(tempfile, 'tempdir', work), contextlib.redirect_stdout(out_d):
                 code_d = main(['diff', good, bad, '--runs', '2', '--timeout', '2', '-j', '1', '--',
-                                       sys.executable, hanger, '{}', runs_d])
+                                       sys.executable, hanger, '{}', runs_d, hangs_d])
             self.assertEqual(code_d, 130, out_d.getvalue())
-            self.assertLess(time.monotonic() - ctrl_c_d[0][0], 3.0)
+            self.assertLess(time.monotonic() - ctrl_c_d[0][0], 5.0)  # as for shrink above
             self.assertEqual(len(os.listdir(runs_d)), ctrl_c_d[0][1])
             self.assertIn('not verified: stopped by Ctrl-C', out_d.getvalue())
             self.assertEqual(os.listdir(work), [])

@@ -174,7 +174,7 @@ BAD without the answer. `check.py` searches nothing: it counts how `--runs` runs
 
 ## Decisions
 
-- **Same failure, not the same words.** A text match drifts on pytest, and any non-zero exit drifts to the mailbox's easiest bug; whittle compares fingerprints.
+- **Same failure, not the same words.** On pytest, `--match 'must support abs'` names the one line holding those words, not the 15 that raise the error ([run](docs/runs/pytest.txt)); any non-zero exit drifts to the mailbox's easiest bug. whittle compares fingerprints.
 - **Blocks before lines.** A block is a line, the deeper lines under it and its closer, so a function or a JSON object goes in one step.
 - **No shell.** Words after `--` run as given; `{}` becomes the candidate's path.
 
@@ -278,6 +278,9 @@ git says: fatal: Not a valid object name v0.1
 ```
 <!-- end bad -->
 
+A bug in whittle itself also ends in one sentence, exit `70`, its traceback saved in a `whittle-error-*.txt`
+file in the temp folder.
+
 **Break it yourself.** `python3 tests/real/hostile_survey.py` runs a catalog of hostile inputs ([full run](docs/runs/survey.txt)):
 
 <!-- run survey -->
@@ -293,7 +296,7 @@ $ python3 tests/real/hostile_survey.py
 - A rare flake can pass all the first runs; raise `--runs` to catch it.
 - Errors differing only in masked text (paths, numbers, ids, long quoted values) or copied input read as one failure; `--match` can pin one.
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
-- Text from a slash on is masked as a path, so `expected int/float` and `expected int/str` read as one.
+- Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose; one slash between words (`int/float`) is not.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
 - No one token (or byte of a long run) can go from a `shrink` answer, nor at `10` units or fewer a pair; a line or
   block kept by an earlier round is not tried whole again, so an answer is not always the smallest.

@@ -11,7 +11,6 @@ import json
 import os
 import re
 import sys
-import time
 import unittest
 
 from test_cli import PY, CliTest, read, whittle
@@ -62,15 +61,12 @@ class BusyMachineTest(CliTest):
     def test_shrink_on_a_slower_machine_finds_the_small_answer(self):
         cmd, runs = self.fixture(SHRINK_FAST)
         path = self.write('job.cfg', 'alpha\nbeta\nBUG\ngamma\n')
-        start = time.monotonic()
         code, out = whittle('shrink', path, '-j', '4', '--', *cmd)
-        took = time.monotonic() - start
         self.assertCleanExit(out)
         self.assertEqual(out.count(RAISED), 1, out)  # said once, however many runs went past it at once
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(code, 0, out)
         self.assertEqual(read(os.path.join(self.dir, 'job.whittled.cfg')), b'BUG', out)
-        print(f'\n  shrink under load: {took:.1f} s, {len(self.runs(runs))} runs', file=sys.stderr)
 
     def test_diff_on_a_slower_machine_finds_the_one_change(self):
         cmd, runs = self.fixture(DIFF_FAST)

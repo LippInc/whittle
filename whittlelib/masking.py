@@ -311,10 +311,13 @@ def mask(text, source=None, size=None, key_error=False, numbers=False, stems=Fal
                 plain = unescaped(inner)
                 if not copied(plain, source, budget):
                     # compared to the letter: a key or short phrase, a value too short to be evidence of copying
-                    # ('5', '//'), or a piece of the input that is no whole token of it ('13' of 20251301): masked
-                    # as numbers or paths, '5' and '7' read the same
+                    # ('5', '//'), a piece of the input that is no whole token of it ('13' of 20251301), or a value
+                    # made of input numbers ('5,2' of x=5 y=2): masked as numbers or paths, '5,2' and '7,8' read the
+                    # same
+                    parts = INPUT_WORD.findall(plain)
                     if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner) or len(''.join(plain.split())) < 3 \
-                            or source.holds(plain, budget):
+                            or source.holds(plain, budget) \
+                            or parts and all(n.isdigit() and n in source.words for n in parts):
                         kept.append(word)
                         return tag
                     return word  # left as it is, to be masked like the rest (a value the program computed)

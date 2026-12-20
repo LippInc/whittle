@@ -259,6 +259,74 @@ class MaskingWordsUnitTest(unittest.TestCase):
         self.assertEqual(c.new([gcc.format('calc.whittled.c', 'compute', 'calc.whittled.c')]), '')
         self.assertNotEqual(c.new([gcc.format('calc.whittled.c', 'main', 'calc.whittled.c')]), '')
 
+    # round 2 (brief-fix2): shrunk short/numeric quotes, composed input numbers, numeric lists
+
+    def test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy(self):
+        # item 1 (README headline demo): '1,50' shrinks to ',' — too short to count as copied on its own, yet it is
+        # what is left of the target's copied value; empty/blank or unrelated values, and short-to-short ('5' vs '7'),
+        # must still differ
+        src = '{"items":[{"price":"1,50"}]}\n'
+        said = "ValueError: could not convert string to float: '{}'\n"
+        scope = self.scope('prices.json', 'prices.whittled.json')
+        orig = said.format('1,50')
+        lines = Lines([orig], Source(src, is_source=False), scope)
+        for kept in (',', ',50', '1,'):
+            ans = said.format(kept)
+            self.assertTrue(whole_alike(strict(orig, src), strict(ans, src)), kept)
+            self.assertTrue(whole_alike(strict(orig, src), strict(ans, src), unordered=True), kept)  # no crash
+            self.assertEqual(lines.new([ans]), '', kept)
+        for wrong in ('', ' ', '5', ';'):
+            ans = said.format(wrong)
+            self.assertFalse(whole_alike(strict(orig, src), strict(ans, src)), wrong)
+            self.assertNotEqual(lines.new([ans]), '', wrong)
+        # short values compared to short values still read to the letter
+        self.assertFalse(whole_alike(strict("ValueError: unexpected '5'\n", 'a = 5; b = 7\n'),
+                                     strict("ValueError: unexpected '7'\n", 'a = 5; b = 7\n')))
+        self.assertFalse(whole_alike(strict("ValueError: unexpected '//'\n", 'a // b /* c */\n'),
+                                     strict("ValueError: unexpected '/*'\n", 'a // b /* c */\n')))
+        # even when an unquoted word from the input (`float`) merges with `'1,50'` into one `<in>`
+        merged_src = '{"float": 1, "items": [{"price": "1,50"}]}\n'
+        self.assertTrue(whole_alike(strict(orig, merged_src), strict(said.format(','), merged_src)))
+        self.assertFalse(whole_alike(strict(orig, merged_src), strict(said.format(''), merged_src)))
+
+    def test_a_quoted_value_made_of_input_numbers_is_compared_to_the_letter(self):
+        # item 2 (review H-1): a quoted value composed from separate input numbers ('5,2' of ax=5 ay=2, '2025-13',
+        # '1.2.3', '10 20', '$1.50') must not fall through to NUMBER masking where two distinct errors read 'N,N'
+        scope = self.scope('in.txt', 'in.whittled.txt')
+        for src, one, other in (
+            ('ax=5\nay=2\nbx=7\nby=8\n', '5,2', '7,8'),
+            ('year=2025\nmonth=13\nm2=14\n', '2025-13', '2025-14'),
+            ('major=1\nminor=2\npatch=3\nalt=4\n', '1.2.3', '1.2.4'),
+            ('w=10 h=20 h2=30\n', '10 20', '10 30'),
+            ('a=0\nb=5\nc=7\n', '0-5', '0-7'),
+            ('q=1 c=50 r=2 d=75\n', '$1.50', '$2.75'),
+        ):
+            said = "ValueError: bad value '{}'\n"
+            self.assertFalse(whole_alike(strict(said.format(one), src), strict(said.format(other), src)), (one, other))
+            self.assertTrue(whole_alike(strict(said.format(one), src), strict(said.format(one), src)), one)
+            lines = Lines([said.format(one)], Source(src), scope)
+            self.assertNotEqual(lines.new([said.format(other)]), '', (one, other))
+            self.assertEqual(lines.new([said.format(one)]), '', one)
+        # a computed timestamp whose digits are not in the input is still number-masked
+        self.assertEqual(strict("ValueError: at '2026-12-20'\n", 'hello\n'), "ValueError: at 'N-N-N'")
+
+    def test_a_quoted_list_of_input_numbers_may_shrink_to_some_of_them(self):
+        # item 3 (review M-2): '1,2,3' held whole in the input shrinks to '1,3' (kept literal by item 2, matched to
+        # the target's <in> by item 1, including when `row` merges with `'1,2,3'` into one <in>)
+        src = 'row=1,2,3\nrow=4,5,6\n'
+        said = "ValueError: bad row '{}'\n"
+        scope = self.scope('rows.txt', 'rows.whittled.txt')
+        orig = said.format('1,2,3')
+        lines = Lines([orig], Source(src, is_source=False), scope)
+        for shrunk in ('1,3', '1,2', '2,3'):
+            ans = said.format(shrunk)
+            self.assertTrue(whole_alike(strict(orig, src), strict(ans, src)), shrunk)
+            self.assertEqual(lines.new([ans]), '', shrunk)
+        for wrong in ('3,1', '1,4', '4,5,6', ''):
+            ans = said.format(wrong)
+            self.assertFalse(whole_alike(strict(orig, src), strict(ans, src)), wrong)
+            self.assertNotEqual(lines.new([ans]), '', wrong)
+
 
 class MaskingWordsCliTest(CliTest):
     """End-to-end shrinks confirming no drift on 1-char syntax errors and no bogus second search on unittest."""
@@ -394,6 +462,51 @@ class MaskingWordsCliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertEqual(read(os.path.join(self.dir, 'rows.whittled.txt')), b'ZAP')
+
+    def test_diff_keeps_the_changes_for_a_composed_numeric_error(self):
+        # item 2 (review H-1) end to end: point a is checked only when mode=strict, point b always; BAD fails on
+        # point '5,2' (ax=5, ay=2). Without the fix, '5,2' and '7,6' both masked to 'N,N' and diff blamed bx=7 alone
+        pt = self.write(
+            'pt.py',
+            'import sys\n'
+            'cfg = {}\n'
+            "for line in open(sys.argv[1]).read().split('\\n'):\n"
+            "    k, sep, v = line.partition('=')\n"
+            '    if sep:\n'
+            '        cfg[k.strip()] = v.strip()\n'
+            "order = (['a'] if cfg.get('mode') == 'strict' else []) + ['b']\n"
+            'for p in order:\n'
+            "    x, y = cfg.get(p + 'x', '0'), cfg.get(p + 'y', '0')\n"
+            '    if x.isdigit() and int(x) % 2:\n'
+            "        raise ValueError(f'point {x + \",\" + y!r} is off the grid')\n",
+        )
+        good = self.write('goodq.txt', 'bx=4\nby=6\nmode=lax\nax=4\nay=2\n')
+        bad = self.write('badq.txt', 'bx=7\nby=8\nmode=strict\nax=5\nay=2\n')
+        code, out = whittle('diff', good, bad, '--', PY, pt, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('2 of 4 changes cause it', out)
+        self.assertIn('+ mode=strict', out)
+        self.assertIn('+ ax=5', out)
+        self.assertNotIn('+ bx=7', out)
+        self.assertIn('verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3', out)
+
+    def test_shrink_drops_middle_number_from_quoted_numeric_list(self):
+        # item 3 (review M-2) end to end: a quoted numeric list shrinks from '1,2,3' to '1,3' and stays verified
+        prog = self.write(
+            'rowcheck.py',
+            'import sys\n'
+            "for line in open(sys.argv[1]).read().splitlines():\n"
+            "    if line.startswith('row='):\n"
+            "        val = line.split('=', 1)[1]\n"
+            "        nums = val.split(',')\n"
+            "        if '1' in nums and '3' in nums:\n"
+            "            raise ValueError(f'bad row {val!r}')\n",
+        )
+        path = self.write('rows.txt', 'row=1,2,3\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'rows.whittled.txt')).strip(), b'row=1,3')
 
 
 if __name__ == '__main__':

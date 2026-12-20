@@ -9,7 +9,8 @@ import re
 import threading
 
 from .text import cut
-from .masking import INPUT_WORD, MISSING_KEY_ERROR, QUOTED, SEARCHES, Source, Whole, has_missing_key, mask
+from .masking import (INPUT_WORD, MISSING_KEY_ERROR, QUOTED, SEARCHES, Source, Whole, has_missing_key, mask,
+                      unescaped)
 from .output import (ASSERT_LINE, BANNER_DIAG, CMAKE_ERR, COLOUR, ERRORISH, ESBUILD_ERR, GUTTER, LINT_DIAG,
                      NAMED, SOURCE_LINE, SUMMARY, TOOL_ERROR, WEBPACK_ERR, Failure, is_log_noise,
                      single_failure)
@@ -217,7 +218,7 @@ class Lines:
         return bool(_is_error_start(plain) or ck in self.first
                     or plain.startswith('<input>:') and not GCC_CONTEXT.match(plain))
 
-    def _echoes_ok(self, ck, echoes):
+    def _echoes_ok(self, ck, echoes, split_longs=None):
         """Does `echoes` (what each `<in>` in this line stands for) remain of one of the original's for this key?"""
         if not echoes:
             return True
@@ -225,9 +226,26 @@ class Lines:
         if allowed is None or echoes in allowed:
             return True
         norm = tuple(PLURAL.sub(r'\1', e) for e in echoes)
+        flags = (True,) * len(norm) if split_longs is None else split_longs
         return any(len(norm) == len(of)
-                   and all(remains_of(e, PLURAL.sub(r'\1', o)) for e, o in zip(norm, of))
+                   and all(remains_of(e, PLURAL.sub(r'\1', o), split_long=sl)
+                           for e, o, sl in zip(norm, of, flags))
                    for of in allowed)
+
+    def _match_in_key(self, key):
+        """When `compact(key)` is not in `self.seen` (a shrunk quoted value was too short or rearranged to count as
+        `<in>` on its own), see if `key` matches an original `<in>` line with its echoes remaining of the original's."""
+        if not self.in_keys or not QUOTED.search(key):
+            return None
+        for ck, orig in self.in_keys:
+            matched = matched_echoes(orig, key)
+            if matched is None:
+                continue
+            echoes = tuple(e for e, _ in matched)
+            flags = tuple(sl for _, sl in matched)
+            if self._echoes_ok(ck, echoes, flags):
+                return ck
+        return None
 
     def learn(self):
         """The original's side, once: its keys (with the line each was printed as), places,
@@ -266,6 +284,13 @@ class Lines:
                             if len(echoes[ck]) > 64:
                                 echoes[ck] = None
             self.echoes = echoes
+            seen_in = set()
+            self.in_keys = []
+            for lines, _ in runs + other_runs:
+                for _, key in lines:
+                    if key and key.echoes and '<in>' in key and key not in seen_in:
+                        seen_in.add(key)
+                        self.in_keys.append((compact(key), key))
             self.places = set().union(*(places for _, places in runs))
             keys = [{key for _, key in lines if key} for lines, _ in runs]
             varying = set().union(*keys) - set.intersection(*keys) if keys else set()
@@ -302,6 +327,10 @@ class Lines:
                         and not any(wild.fullmatch(key) for wild in self.wild) \
                         and token_bag(key) not in self.anagrams \
                         and canon_sets(key) not in self.canon_seen:
+                    matched_ck = self._match_in_key(key)
+                    if matched_ck is not None:
+                        keys.add(matched_ck)
+                        continue
                     return f'prints a line the original never did:\n' \
                            f'  answer:   {cut(plain, 200)}\n' \
                            f'  original: {cut(self.nearest(key), 200)} (its nearest line)'
@@ -686,32 +715,85 @@ def as_printed(parsed):
                         + tests), 300)
 
 
+# Where target has `<in>`, a candidate whose shrunk quoted value was too short (`','` of `'1,50'`) or rearranged
+# (`'1,3'` of `'1,2,3'`) to count as copied on its own keeps it quoted literally; match `<in>` against `<in>`, a
+# non-blank quoted value, or a run of them separated by punctuation/spaces (no quotes in the gap: disjoint, linear).
+SLOT_UNIT = re.compile(rf'<in>|{QUOTED.pattern}')
+SLOT_GAP = r'[^\w<>\'"`‘’“”«»]*'
+SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})(?:{SLOT_GAP}(?:<in>|{QUOTED.pattern}))*'
+
+
+def matched_echoes(target, whole):
+    """If `whole` matches `target` with one or more `<in>` slots filled by a non-blank literal quoted value (or a run
+    of `<in>` and quoted values), return `[(echo, split_long), ...]` (one per `<in>` in `target`, `split_long` True
+    only for a bare `<in>`). Else None."""
+    if '<in>' not in target or not QUOTED.search(whole):
+        return None
+    parts = target.split('<in>')
+    m = re.fullmatch(f'({SLOT_RUN})'.join(re.escape(part) for part in parts), whole)
+    if m is None:
+        return None
+    echoes, at, result = whole.echoes, 0, []
+    for group in m.groups():
+        if group == '<in>':
+            if at >= len(echoes):
+                return None
+            result.append((echoes[at], True))
+            at += 1
+            continue
+        pieces, pos = [], 0
+        for unit in SLOT_UNIT.finditer(group):
+            pieces.append(group[pos:unit.start()])
+            tok = unit.group(0)
+            if tok == '<in>':
+                if at >= len(echoes):
+                    return None
+                pieces.append(echoes[at])
+                at += 1
+            else:
+                plain = unescaped(tok[1:-1])
+                if not ''.join(plain.split()):
+                    return None
+                pieces.append(plain)
+            pos = unit.end()
+        pieces.append(group[pos:])
+        result.append((''.join(pieces), False))
+    return result if at == len(echoes) else None
+
+
 def whole_alike(target, whole, pattern=None, unordered=False):
     """Does a strict fingerprint match the target's? The same text, and at each <in> the answer's copy of the input is
     the target's, or what is left of it once the input shrank: its characters in order, some left out ('BAD' of
-    'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD'). A value found anywhere in the input would not do: when the input names
-    both keys, an answer failing on the other key would read as verified, and in a diff of code, which names every
-    key it looks up, always."""
+    'aaaBADbbb', 'n1 BAD' of 'n1 n2 BAD', ',' of '1,50', '1,3' of '1,2,3'). A value found anywhere in the input would
+    not do: when the input names both keys, an answer failing on the other key would read as verified, and in a diff of
+    code, which names every key it looks up, always."""
     if whole is None:
         return False
     text_ok = (whole == target or (unordered and canon_sets(whole) == canon_sets(target))
                or (pattern is not None and pattern.fullmatch(whole) is not None))
-    if not text_ok:
-        return False
-    return len(whole.echoes) == len(target.echoes) and all(
-        remains_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
+    if text_ok:
+        return len(whole.echoes) == len(target.echoes) and all(
+            remains_of(echo, of) for echo, of in zip(whole.echoes, target.echoes))
+    if pattern is None:
+        if unordered:  # canon_sets gives a plain str: the echoes go with it
+            target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)
+        matched = matched_echoes(target, whole)
+        if matched is not None and len(matched) == len(target.echoes):
+            return all(remains_of(echo, of, split_long=split_long)
+                       for (echo, split_long), of in zip(matched, target.echoes))
+    return False
 
 
-def remains_of(part, whole):
+def remains_of(part, whole, split_long=True):
     """Is `part` what is left of `whole` with some of its parts taken out: its characters in order, and each of its
-    words one of `whole`'s, in order ('n1 BAD' of 'n1 n2 BAD'), or what is left of a word longer than 16 characters,
-    which shrink's letters round splits ('BAD' of 'aaa...BAD...bbb')? A word cut short names another thing: 'id: auto'
-    is no remains of 'grid: auto', nor 'A10' of 'A42'."""
+    words one of `whole`'s, in order ('n1 BAD' of 'n1 n2 BAD'), or (when `split_long`) what is left of a word longer
+    than 16 characters, which shrink's letters round splits ('BAD' of 'aaa...BAD...bbb')? A word cut short names
+    another thing: 'id: auto' is no remains of 'grid: auto', nor 'A10' of 'A42'."""
     rest = iter(whole)
     if not all(char in rest for char in part):
         return False
     words = iter(INPUT_WORD.findall(whole))
-    return all(any(word == its or len(its) > SPLIT_LONGER and in_order(word, its) for its in words)
+    return all(any(word == its or split_long and len(its) > SPLIT_LONGER and in_order(word, its) for its in words)
                for word in INPUT_WORD.findall(part))
 
 

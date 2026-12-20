@@ -427,11 +427,15 @@ MUTANTS = [
     ('a shrunk word of a source line read as new', 'w in self.source.words or not w.isdigit() and self.source.holds(w, budget)', 'w in self.source.words', 'test_a_source_line_the_input_echoes_shrinks_with_it'),
     ('a number of a source line read as a piece', 'w in self.source.words or not w.isdigit() and self.source.holds(w, budget)', 'w in self.source.words or self.source.holds(w, budget)', 'test_a_source_line_the_input_echoes_shrinks_with_it'),
     ("gcc's shrunk function name read as new", "plain_key = QUOTED.sub(lambda m: '<in>' if self.source.holds(m[0][1:-1], budget) else m[0], plain)", 'plain_key = plain', 'test_a_source_line_the_input_echoes_shrinks_with_it'),
-    # a3-mask round 2 (tests/test_masking_words.py)
+    # a3-mask round 2 (tests/test_masking_words.py; the name rule's 'n/a' case is test_core's)
     ('shrunk short quote not matched to target copy', "    if '<in>' not in target or not QUOTED.search(whole):", '    if True:', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
     ('lines rejects shrunk short quote', '                    matched_ck = self._match_in_key(key)', '                    matched_ck = None', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
     ('composed input numbers masked to N', '                            or parts and all(n.isdigit() and n in source.words for n in parts):', ':', 'test_a_quoted_value_made_of_input_numbers_is_compared_to_the_letter'),
     ('merged echo before shrunk quote not matched', "SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})(?:{SLOT_GAP}(?:<in>|{QUOTED.pattern}))*'", "SLOT_RUN = rf'(?:<in>|{QUOTED.pattern})'", 'test_a_quoted_list_of_input_numbers_may_shrink_to_some_of_them'),
+    ('a name that lost a letter word remains of it', '        return letter_words(part) == letter_words(whole) and is_words_of(part, whole)', '        return is_words_of(part, whole)', 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    ('a name inside a longer copy read word by word', '            units.append(m[0])', '            units.extend(INPUT_WORD.findall(m[0]))', 'test_a_quoted_name_that_lost_a_word_names_another_thing'),
+    ('two one-letter words read as a name', '    return LETTER_WORD.search(joined) is not None and (len(words) >= 3 or any(len(word) >= 2 for word in words))', '    return LETTER_WORD.search(joined) is not None', 'test_an_empty_quoted_value_is_no_echo_of_the_input'),
+    ('unordered match of a shrunk quote crashes', '            target, whole = Whole(canon_sets(target), target.echoes), Whole(canon_sets(whole), whole.echoes)', '            target, whole = canon_sets(target), canon_sets(whole)', 'test_a_short_quoted_value_matches_when_it_is_what_is_left_of_the_targets_copy'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

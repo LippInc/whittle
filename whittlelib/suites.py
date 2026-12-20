@@ -11,7 +11,9 @@ import re
 from .output import FRAME_LINE, PYTEST_E, SUMMARY
 
 
-TEST_DURATION = re.compile(r'\s*(?:\(\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\)|\[<?\s*\d+(?:\.\d+)?\s*(?:ms|s)\])\s*$')
+TEST_DURATION = re.compile(
+    r'\s*(?:\(\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\)|\[<?\s*\d+(?:\.\d+)?\s*(?:ms|s|µs|us|ns)\])\s*$'
+)
 
 UNITTEST_HEAD = re.compile(r'^(?:FAIL|ERROR):\s+(\S+)(?:\s+\([^)]+\))?(.*)$')
 UNITTEST_DASHES = re.compile(r'^-{10,}\s*$')
@@ -44,6 +46,15 @@ JEST_END = re.compile(r'^\s*(?:Test Suites:|(?:PASS|FAIL)\s+\S|Ran all test suit
 VITEST_REPORT = re.compile(r'^\s*(?:Test Files\s+|⎯{3,})')
 VITEST_HEAD = re.compile(r'^\s*FAIL\s+(\S.*? > .+?)\s*$')
 VITEST_END = re.compile(r'^\s*(?:⎯{3,}|Test Files\s+)')
+
+BUN_REPORT = re.compile(
+    r'^(?:bun test v\d|Ran \d+ tests? across \d+ files?\b|\s*\d+\s+expect\(\) calls\s*$|\s*\((?:pass|skip|todo)\)\s)'
+)
+BUN_FAIL = re.compile(r'^\s*\(fail\)(?:\s+(.*?))?\s*$')
+BUN_BOUNDARY = re.compile(
+    r'^(?:bun test v\d|(?!\s)[^\r\n|]+\.(?:[jt]sx?|mjs|cjs):\s*$|\s*\((?:pass|skip|todo)\)(?:\s|$)'
+    r'|\s*\d+\s+(?:pass|fail|skip|todo|expect\(\) calls)\s*$|Ran \d+ tests? across \d+ files?\b)'
+)
 
 MOCHA_FAILING = re.compile(r'^\s*\d+ failing\s*$')
 MOCHA_ITEM = re.compile(r'^(\s+)\d+\)\s+(.+?)\s*$')
@@ -84,8 +95,8 @@ def test_failures(lines):
     """Per-test failure blocks [(test name, body lines), ...] from the first test runner whose report this is, else
     []."""
     for reader in (unittest_failures, cargo_test_failures, node_test_failures, pytest_failures,
-                   jest_vitest_failures, mocha_failures, go_test_failures, rspec_failures,
-                   dotnet_test_failures, junit_maven_gradle_failures, phpunit_failures):
+                   jest_vitest_failures, bun_test_failures, mocha_failures, go_test_failures,
+                   rspec_failures, dotnet_test_failures, junit_maven_gradle_failures, phpunit_failures):
         failures = reader(lines)
         if failures:
             return failures
@@ -254,6 +265,23 @@ def jest_vitest_failures(lines):
         if out:
             return out
     return []
+
+
+def bun_test_failures(lines):
+    """Bun `bun test`: each failing test prints its code frame, error and stack trace above its `(fail) suite > test`
+    footer line."""
+    if not any(BUN_REPORT.match(line) for line in lines):
+        return []
+    out, start = [], 0
+    for i, line in enumerate(lines):
+        failed = BUN_FAIL.match(line)
+        if failed:
+            name = clean_test_name(failed[1] or '') or f'test {len(out) + 1}'
+            out.append((name, lines[start:i]))
+            start = i + 1
+        elif BUN_BOUNDARY.match(line):
+            start = i + 1
+    return out
 
 
 def mocha_failures(lines):

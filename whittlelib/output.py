@@ -126,15 +126,58 @@ NOTE_LINE = re.compile(
 )
 CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo (see fingerprint.MARKS)
 SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?::\d+)?\s*$')
-# a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c, `failed to ...`)
+# a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, cargo, perl -c, `failed to ...`)
 WRAPPER = re.compile(
     r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
-    r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error )?Command failed|FAILURE: Build failed'
+    r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error:?\s+)?Command failed|FAILURE: Build failed'
     r'|BUILD FAILED|\[ERROR\] Failed to execute goal)'
-    r'|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit'
+    r"|had compilation errors|\bfailed to\b|exited with (?:code|status)|non-zero exit|process didn't exit successfully"
     r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
     re.I,
 )
+# an exception whose type or message explicitly reports that a child command/process failed (Python's
+# `subprocess.CalledProcessError`, Node's `Error: Command failed` and execa's `ExecaError`, Ruby Rake's
+# `Command failed with status`, Gradle/Apache `ExecException`/`ExecuteException`, etc.) — never an application's
+# own generic exception whose message merely mentions a business "process" and HTTP/domain "status"
+LAUNCHER_TYPE = re.compile(
+    r'\b(?:CalledProcessError|SubprocessError|ExecaError|Exec(?:ute)?Exception'
+    r'|Process(?:Execution|Failed)(?:Error|Exception)'
+    r'|ShellCommandFailed|CommandFailed(?:Error|Exception)'
+    r'|ExitError|UnexpectedExit|ErrorReturnCode(?:_\d+)?)\b'
+)
+LAUNCHER_HEAD = re.compile(r'(?:^|(?<![\w.$])Error:\s+)Command failed:|\bCommand failed with (?:exit code|status)\b')
+WARNING_LINE = re.compile(r'\w*Warning:|\b(?:warning|WARNING):')
+RUST_PANIC_END = re.compile(
+    r"^\s*(?:note: run with `RUST_BACKTRACE=|error:\s+process didn't exit successfully\b"
+    r'|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error))',
+    re.I,
+)
+DRIVER_TRAILER = re.compile(
+    r"^\s*(?:error:\s+process didn't exit successfully\b|g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)"
+    r'|(?:error:?\s+)?Command failed|FAILURE: Build failed|BUILD FAILED|\[ERROR\] Failed to execute goal)',
+    re.I,
+)
+NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
+NODE_THROW_LOC = re.compile(r'^\s*(?:node:[^\s:]+|[^\s:]+\.[cm]?js):\d+\s*$')
+# a runtime's stack header printed directly under its error message (GHC CallStack, Lua, Julia, generic Backtrace)
+STACK_HEADER = re.compile(
+    r'^\s*(?:CallStack \(from [^)\n]+\)|stack traceback|Stacktrace|Stack trace|Backtrace):\s*$',
+    re.I,
+)
+GENERIC_STACK_HEADER = re.compile(r'^\s*(?:Stack trace|Backtrace):\s*$', re.I)
+# a program/file prefix before the message on a runtime error line (`Main.hs: msg`, `<interactive>: msg`,
+# `lua: app.lua:12: msg`), never a module.function name like `Prelude.head:` or `ERROR:`
+STACK_MSG_PREFIX = re.compile(
+    r'^(?:(?:lua(?:jit)?|runghc|ghc)(?:\.exe)?:\s+)?'
+    r'(?:<interactive>|(?:[A-Za-z]:[\\/])?[^\s:][^:\n]*[\\/][^\s:]+'
+    r'|[^\s:][^:\n]*:\d+(?::\d+)?'
+    r'|[^\s:][^:\n]*\.(?:hs|lhs|lua|jl|ml|py|rb|pl|js|ts|mjs|cjs|rs|go|sh|exe)):\s+',
+    re.I,
+)
+STACK_MSG_HEAD = re.compile(r'^(?:ERROR|Error|Fatal(?: error)?):\s')
+GHC_FRAME = re.compile(r'^\s+(\S+),\s+called at\s+([^\s:][^:\n]*):(\d+)(?::\d+)?\s+in\s+(\S+)')
+GHC_RUNTIME = re.compile(r'^(?:base|ghc-prim|ghc-internal):|^libraries[/\\]')
+LUA_FRAME = re.compile(r"^\s+([^\s:\n][^:\n]*):(\d+):\s+in\s+(?:function\s+['\"]([^'\"\n]+)['\"]|(main chunk|\S+))")
 # a linker's own errors, which say no `error:` (with two symbols missing, every link failure read as gcc's last line,
 # `collect2: error: ld returned 1 exit status`, and an answer missing only the second symbol was verified): GNU
 # ld/gold/mold `x.c:(.text+0x1b): undefined reference to `f'`, `multiple definition of`, `cannot find -lm`; Apple's ld
@@ -149,8 +192,9 @@ MSVC_LINK = re.compile(r'^\s*(?:[A-Za-z]:)?[^:\n]*?\s:\s+((?:fatal )?error LNK\d
 PERL_AT = re.compile(r' at \S+ line \d+[.,]')
 LINT_LINE = re.compile(r'\s+\d+:\d+\s+(?:error|warning)\s')  # next ESLint entry ends notes() under an error
 LOCATED = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:][^:]*:\d+(?::\d+)?:\s*\w+:\s+\S')  # `file:line[:col]: kind: message`
-SOURCE_LINE = re.compile(r'\s*\d+\s*\|')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`
-GUTTER = re.compile(r'\s*\|[\s^~-]*')  # the marker line under that (`   |   ^^^^ expected i32`): the label after it stays
+BAR = r'[|\u2502\u2503\u2551]'  # ASCII `|` or Unicode box-drawing vertical bar (`│`, `┃`, `║`)
+SOURCE_LINE = re.compile(rf'\s*\d+\s*{BAR}')  # a compiler's copy of the source line under its error: `12 |   let x = 3.14;`, `2 │ import ...`
+GUTTER = re.compile(r'\s*[|\u2502\u2503\u2551\u2575\u2577\u00b7][\s^~\u2500\u2501\u252c\u2534\u2570\u2514-]*')  # marker line under that (`   |   ^^^^ expected i32`, `   ╵   ~~~~`): label after it stays
 COLOUR = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')  # terminal colours, titles, links
 
 
@@ -164,7 +208,7 @@ RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  
 MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copied, above the error (fingerprint.MARKS)
 # a line of a code frame (Jest, Babel, Vitest: `   15 | test(...)`, ` > 16 |   expect(...)`, `      |   ^`), the input's own
 # text with its line numbers, printed between an error's message and its frames
-CODE_FRAME = re.compile(r'\s*>?\s*\d+\s*\|')
+CODE_FRAME = re.compile(rf'\s*>?\s*\d+\s*{BAR}')
 # Python's ExceptionGroup
 GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
 # `| ValueError: x`, not `|   File ...` under it
@@ -534,7 +578,8 @@ class InputScope:
 # loggers): never ERROR/FATAL/SEVERE/CRITICAL
 LOG_NOISE_LEVEL = re.compile(
     r'^\s*(?:\[(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\]'
-    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
+    r'|(?:INFO|DEBUG|TRACE|WARN|WARNING)(?::|\s+\S)'
+    r'|(?:FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
 )
 LOG_TS_LEVEL = re.compile(
     r'^\s*\[?(?:\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?'
@@ -718,7 +763,190 @@ def go_panic(text, inputs=None):
     return None
 
 
-def single_failure(text, inputs=None):
+def is_launcher_error(statement):
+    """Does an exception's statement only report that a child command or process exited non-zero, rather than a failure
+    in the program itself?"""
+    head = ' '.join(line.strip() for line in statement[:3] if line.strip())[:2000]
+    return bool(LAUNCHER_TYPE.search(head) or LAUNCHER_HEAD.search(head))
+
+
+def strip_launcher_blocks(lines):
+    """Return `lines` with any launcher-only exception blocks (Python tracebacks, stacked JS/Java/Ruby/C# stacks, or
+    unframed lines whose exception matches `is_launcher_error`) removed, so the child's own failure can be read."""
+    drop = [False] * len(lines)
+    cur = 0
+    while cur < len(lines):
+        if lines[cur].rstrip() != TRACEBACK:
+            cur += 1
+            continue
+        tb = cur
+        cur += 1
+        while cur < len(lines) and lines[cur][:1].isspace():
+            cur += 1
+        msg_start = cur
+        while cur < len(lines):
+            if lines[cur].strip():
+                if lines[cur].rstrip() == TRACEBACK:
+                    break
+                if cur > msg_start and not (
+                        lines[cur][:1].isspace() or lines[cur - 1].rstrip().endswith(':')
+                        or cur + 1 < len(lines) and lines[cur + 1][:1].isspace() and lines[cur + 1].strip()):
+                    break
+                cur += 1
+            else:
+                break
+        if is_launcher_error(lines[msg_start:cur]):
+            for k in range(tb, cur):
+                drop[k] = True
+    stack = []
+    for idx, line in enumerate(lines):
+        stack.append(bool(FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line)
+                          or idx and stack[idx - 1] and BETWEEN_FRAMES.match(line)))
+    idx = 1
+    while idx < len(lines):
+        if stack[idx] and not stack[idx - 1]:
+            end = idx
+            while end < len(lines) and stack[end]:
+                end += 1
+            start = idx
+            while start and lines[start - 1].strip() and not stack[start - 1]:
+                start -= 1
+            for k in range(idx - 1, start - 1, -1):
+                if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
+                    start = k + 1
+                    break
+            statement = [ln for ln in lines[start:idx] if not is_log_noise(ln)]
+            err_at = [n for n, line in enumerate(statement) if names_error(line) or DIAG_ERR.match(line)]
+            named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
+            lead = err_at[0] if err_at else (named_at[0] if named_at else 0)
+            stmt_start = start
+            if not err_at:
+                over = head_above(lines, stack, start)
+                if over is not None and (over[1] or not named_at):
+                    stmt_start = over[0]
+                    statement = [ln for ln in lines[stmt_start:idx] if not (is_log_noise(ln) or code_frame(ln))]
+                    lead = 0
+            else:
+                target_line = statement[lead]
+                for k in range(start, idx):
+                    if lines[k] == target_line:
+                        stmt_start = k
+                        break
+            if statement and is_launcher_error(statement[lead:]):
+                lo, hi = stmt_start, end
+                top = lo - 1
+                while top >= 0 and not lines[top].strip():
+                    top -= 1
+                if top >= 2 and MARKER.fullmatch(lines[top]) and NODE_THROW_LOC.match(lines[top - 2]):
+                    lo = top - 2
+                if hi > idx and lines[hi - 1].rstrip().endswith('{'):
+                    close = hi
+                    while close < min(len(lines), hi + 40) and lines[close].strip() != '}':
+                        close += 1
+                    if close < len(lines) and lines[close].strip() == '}':
+                        hi = close + 1
+                tail = hi
+                while tail < len(lines) and not lines[tail].strip():
+                    tail += 1
+                if tail < len(lines) and NODE_VERSION.match(lines[tail]):
+                    hi = tail + 1
+                for k in range(lo, hi):
+                    drop[k] = True
+            idx = end
+            continue
+        idx += 1
+    for k, line in enumerate(lines):
+        if not drop[k] and is_launcher_error([line]):
+            drop[k] = True
+    return [line for k, line in enumerate(lines) if not drop[k]]
+
+
+def rust_panic(lines, place):
+    """A Rust panic (`thread '...' panicked at file:line:col:` and its message lines underneath, up to a blank line,
+    Rust's `note: run with `RUST_BACKTRACE=` hint, or an anchored driver trailer like cargo's
+    `error: process didn't exit successfully:`)."""
+    at = next((i for i in range(len(lines) - 1, -1, -1) if RUST_PANIC_LOC.match(lines[i])), None)
+    if at is None:
+        return None
+    end = at + 1
+    while end < len(lines) and lines[end].strip() and not RUST_PANIC_END.match(lines[end]):
+        end += 1
+    said = [line.rstrip() for line in lines[at:end]]
+    return Failure(said, [], place, [], 'line')
+
+
+def _stack_header_frames(below, inputs):
+    """Extract the innermost user frame from GHC `called at` or Lua `file:line: in ...` stack lines."""
+    ghc = [m.groups() for line in below for m in (GHC_FRAME.match(line),) if m]
+    if ghc:
+        user = [f for f in ghc if not GHC_RUNTIME.search(f[3]) and not GHC_RUNTIME.search(f[1])]
+        func, path, number, _ = (user or ghc)[0]
+        if inputs is not None and not inputs.is_input(path):
+            return [f'{func} ({base_of(path)}:{number})']
+        return [func]
+    lua = [m.groups() for line in below for m in (LUA_FRAME.match(line),) if m]
+    if lua:
+        path, number, fn, fallback = lua[0]
+        func = fn or fallback
+        if inputs is not None and not inputs.is_input(path):
+            return [f'{func} ({base_of(path)}:{number})']
+        return [func]
+    return []
+
+
+def stack_header_failure(lines, inputs=None):
+    """A runtime error whose message sits directly above a stack header (`CallStack (from HasCallStack):`, Lua's
+    `stack traceback:`, Julia's `Stacktrace:`, generic `Stack trace:` / `Backtrace:`) and whose frames follow it.
+    None when there is no such header with both a message above and at least one frame line below."""
+    for i in range(len(lines) - 1, 0, -1):
+        if not STACK_HEADER.match(lines[i]):
+            continue
+        below = []
+        for line in lines[i + 1:i + 40]:
+            if not line.strip():
+                break
+            below.append(line)
+        if not below:
+            continue
+        if GHC_FRAME.match(lines[i - 1]) or LUA_FRAME.match(lines[i - 1]):
+            continue
+        top = i - 1
+        while top >= 0 and not lines[top].strip():
+            top -= 1
+        if top < 0:
+            continue
+        start = top
+        if lines[top][:1].isspace():
+            while start > 0 and lines[start - 1].strip() and lines[start - 1][:1].isspace():
+                start -= 1
+            if start > 0 and lines[start - 1].strip():
+                start -= 1
+        elif not (STACK_MSG_PREFIX.match(lines[top]) or STACK_MSG_HEAD.match(lines[top])):
+            for k in range(top - 1, max(-1, top - 4), -1):
+                if not lines[k].strip():
+                    break
+                if STACK_MSG_PREFIX.match(lines[k]) or STACK_MSG_HEAD.match(lines[k]):
+                    start = k
+                    break
+        raw_said = [line.strip() for line in lines[start:top + 1] if line.strip() and not is_log_noise(line)]
+        if not raw_said:
+            continue
+        above = '\n'.join(line for line in lines[max(0, i - 40):i] if not is_log_noise(line))
+        if SAID.search(above) or any(
+                not LUA_FRAME.match(line) and (FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line))
+                for line in below):
+            return None
+        first = STACK_MSG_PREFIX.sub('', raw_said[0], count=1).strip()
+        said = [first or raw_said[0]] + raw_said[1:]
+        frames = _stack_header_frames(below, inputs)
+        # under a generic Backtrace:/Stack trace: header with no parsed frames, defer so multi-line headings and frames stay intact
+        if not frames and GENERIC_STACK_HEADER.match(lines[i]):
+            return None
+        return Failure(said, [], frames, [], 'exception')
+    return None
+
+
+def single_failure(text, inputs=None, _peeled=False):
     """Parse one failure (a whole non-runner run, or one failing test's body)."""
     go = go_panic(text, inputs)
     if go:
@@ -732,6 +960,9 @@ def single_failure(text, inputs=None):
     grind = memcheck(lines, inputs) or sanitizer_report(lines, inputs)
     if grind:
         return grind
+    headed = stack_header_failure(lines, inputs)
+    if headed:
+        return headed
     frames = extract_frames(text, inputs)
     tests = sorted(set(FAILED_TEST.findall(text)))
     chain = python_chain(lines) or stacked_chain(lines)
@@ -752,7 +983,22 @@ def single_failure(text, inputs=None):
     # where a Rust panic happened
     place = panic_place(text, trace, inputs) if panic and inputs is not None else []
     if said or frames or tests:
+        if not _peeled and said and not tests and all(is_launcher_error(s) for s in [said] + causes):
+            peeled = strip_launcher_blocks(lines)
+            if peeled != lines:
+                inner = single_failure('\n'.join(peeled), inputs, _peeled=True)
+                if inner.form == 'exception':
+                    # keep the launcher statement (and its exit status) as a cause so an earlier handled exception never hides a different child exit
+                    return Failure(inner.said, list(inner.causes) + [said], inner.frames, inner.tests, inner.form)
+                if inner.form == 'diagnostic' or (
+                        inner.form == 'line' and inner.said and not is_log_noise(inner.said[0])
+                        and not WARNING_LINE.search(inner.said[0])):
+                    return inner
         return Failure(said, causes, frames or place, tests, 'exception')
+    if panic:
+        found = rust_panic(lines, place)
+        if found:
+            return found
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
         # a bare `error:` on a driver's own line (`error: Command failed`, `error: failed to ...`) is not the error;
@@ -1212,7 +1458,10 @@ def error_lines(lines):
     kind = 'summary' if drivers_only else 'line' if (telling or located) else 'summary' if erring else 'last'
     end = at + 1
     goes_on = lines[at].endswith(':')
-    while end < len(lines) and lines[end].strip() and (goes_on or indent(lines[end]) > indent(lines[at])):
+    base = indent(lines[at])
+    while end < len(lines) and lines[end].strip() \
+            and not (indent(lines[end]) <= base and DRIVER_TRAILER.match(lines[end])) \
+            and (goes_on or indent(lines[end]) > base):
         end += 1
     return [project_tail(line) for line in lines[at:end]], kind
 

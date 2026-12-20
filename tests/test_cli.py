@@ -2359,9 +2359,12 @@ class EveryLineTest(CliTest):
     def test_a_search_again_runs_no_candidate_the_first_search_ran(self):
         # a search again began from the input and ran again what the first
         # search had run; its check is the first's and more, read from the same outcome
-        log = self.state('seen.log')
-        logged = self.write('logged.py', 'import runpy, sys\n'
-                            'open(%r, "a").write(open(sys.argv[-1], "rb").read().hex() + "\\n")\n'
+        # one file per run: appends to one shared log from 4 runs at once are not atomic on Windows (a short line
+        # written over a longer one leaves its tail, e.g. `0a`, as a line no run wrote)
+        log = os.path.join(self.dir, 'state', 'seen')
+        os.makedirs(log)
+        logged = self.write('logged.py', 'import os, runpy, sys, uuid\n'
+                            'open(os.path.join(%r, uuid.uuid4().hex), "w").write(open(sys.argv[-1], "rb").read().hex())\n'
                             'sys.argv = sys.argv[1:]\n'
                             'runpy.run_path(sys.argv[0], run_name="__main__")\n' % log)
         path = self.write('job.cfg', self.CONFIG)
@@ -2374,7 +2377,8 @@ class EveryLineTest(CliTest):
             original = f.read().hex()
         with open(os.path.join(self.dir, 'job.whittled.cfg'), 'rb') as f:
             answer = f.read().hex()
-        runs = collections.Counter(read(log).decode().split())
+        runs = collections.Counter(read(os.path.join(log, name)).decode() for name in os.listdir(log))
+        del runs['']  # the empty candidate, as the one-line log's split() left it out: the first search's answer, checked
         again = {data: n for data, n in runs.items() if n > 1 and data not in (original, answer)}
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 

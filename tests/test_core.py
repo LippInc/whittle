@@ -570,6 +570,18 @@ class FormatsTest(unittest.TestCase):
             ('panic: runtime error: index out of range [5] with length 3\n\ngoroutine 1 [running]:\nmain.main()\n',
              'panic: open data.txt: no such file or directory\n\ngoroutine 1 [running]:\nmain.main()\n',
              'panic: runtime error: index out of range [7] with length 2\n\ngoroutine 1 [running]:\nmain.main()\n'),
+            # a `--- ... ---` line between a program's frames (a log banner between two `at` frames) is a line
+            # between frames, not the statement of the frames under it
+            ('System.InvalidOperationException: load failed\n   at P.Parse() in C:\\a\\P.cs:line 3\n'
+             '   --- checking 3 sections ---\n   at P.Main() in C:\\a\\P.cs:line 7\n',
+             'System.InvalidOperationException: save failed\n   at P.Parse() in C:\\a\\P.cs:line 3\n'
+             '   --- checking 3 sections ---\n   at P.Main() in C:\\a\\P.cs:line 7\n',
+             'System.InvalidOperationException: load failed\n   at P.Parse() in D:\\b\\P.cs:line 4\n'
+             '   --- checking 3 sections ---\n   at P.Main() in D:\\b\\P.cs:line 8\n'),
+            # an exception named mid-line (caught and printed with a word before it), no frames
+            ('Could not finish: KeyError: missing price at row 3\n',
+             'Could not finish: KeyError: missing count at row 3\n',
+             'Could not finish: KeyError: missing price at row 9\n'),
         ]
         for one, other, again in pairs:
             self.assertNotEqual(signature(one), signature(other), one)

@@ -159,7 +159,7 @@ MUTANTS = [
     ('first message line only', "' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())", "rest.strip()", 'test_every_line_of_a_message_counts'),
     ('a count of errors taken as the error', "telling = [i for i in erring if not SUMMARY.search(lines[i]) and ", "telling = [i for i in erring if ", 'test_a_count_of_errors_is_not_the_error'),
     ('a place read as a count', "    r'(?<![\\d:.])\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", "    r'\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", 'test_a_count_of_errors_is_not_the_error'),
-    ('compiler notes dropped', 'Failure([f\'{kind}: {diag["message"]}\'] + notes(lines[i + 1:], inputs),', 'Failure([f\'{kind}: {diag["message"]}\'],', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1
+    ('compiler notes dropped', "Failure([f'{kind}: {message}'] + notes(lines[i + 1:], inputs),", "Failure([f'{kind}: {message}'],", 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8 after cq/r8a (named groups) + d30a3f1; re-pointed 2026-12-20 misreads (the message is project_tail()'d first)
     ('copied source line kept', '        if SOURCE_LINE.match(line):\n            idx += 1\n            continue\n', '        if False:\n            idx += 1\n            continue\n', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8
     ('a message under a colon left out', "goes_on = lines[at].endswith(':')", "goes_on = False", 'test_a_message_under_a_line_that_ends_in_a_colon_counts'),
     ('exit statuses masked', "|(?P<status>{STATUS.pattern})", "|(?P<status>(?!))", 'test_an_exit_status_in_a_message_is_kept'),

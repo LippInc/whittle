@@ -74,6 +74,10 @@ APP = ('import os\n\n\ndef run(x):\n    y = x + 1\n    logger.info(y)\n    retur
 
 class Project(CliTest):
     """test_places' helpers, without its tests (a subclass of PlacesTest would run them again)."""
+    def setUp(self):
+        super().setUp()
+        test_places.private_temp(self)
+
     run_here = test_places.PlacesTest.run_here
     slow_project = test_places.PlacesTest.slow_project
     wait_for = test_places.PlacesTest.wait_for

@@ -390,7 +390,7 @@ MUTANTS = [
     ("an edit after the last run written over at the end", "            elif self.changed or not self.holds_last():", "            elif self.changed:", 'test_your_edit_after_the_last_run_of_a_command_that_rewrites_its_input_is_kept'),
     ("an input gone at the end left gone", "        if held is None and not os.path.lexists(self.path):  # gone: no edit there to keep", "        if False:", 'test_an_input_a_later_run_deleted_is_back_in_its_place_at_the_end'),
     ("a half backup put at the input", "        if not whole:\n", "        if False:\n", 'test_a_backup_a_kill_cut_short_is_never_put_at_the_input'),
-    ("the original put back with whittle's times", "                os.utime(self.backup, ns=self.times)", "                pass", 'test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back'),
+    ("the original put back with whittle's times", "                os.utime(partial, ns=self.times)", "                pass", 'test_a_command_that_deletes_its_input_finds_the_bug_and_the_input_comes_back'),
     ("only the original's runs given its bytes", "            runner.run = guarded_run", "            pass", 'test_the_check_on_disk_of_a_command_that_rewrites_its_input_by_name_keeps_the_original'),
     ("the disk check's last run left at the input", "        return probed\n", "        return run\n", 'test_a_command_that_reads_and_rewrites_its_input_by_name_gets_it_back_after_the_check'),
     # test tools: their own cache folders, the width they cut lines to, the names they run

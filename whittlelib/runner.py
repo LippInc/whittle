@@ -32,6 +32,9 @@ MIDDLE = 16 * 1024 * 1024
 ERROR_WORD = re.compile(rb'error|exception|panic|fatal|fail|abort|assert', re.I)
 MATCH_LIMIT = 10  # seconds one --match search may take: past it the pattern is taken to backtrack without end
 NOTICE = 10  # seconds a run may go on with no timeout set before whittle says that it is waiting, and why
+# a check run that went past the timeout whittle set itself runs once more with this many times as long: under load
+# (a suite on a busy WSL) a 0.05 s script took over its 1.2 s, and an answer that fails every time read as flaky
+PATIENCE = 10
 
 
 QUIET = None  # in the helper process: where faulthandler writes (nowhere)
@@ -254,8 +257,22 @@ class Runner:
                                      'forever on a long line; write it without one') from None
 
     def repeat(self, attempt, candidate):
-        """Run one candidate --runs times in parallel: a list of Ran."""
-        return self.map(lambda _: attempt(candidate), range(self.args.runs))
+        """Run one candidate --runs times in parallel: a list of Ran. Every caller checks (the original, an answer, a
+        revert), none searches: so a run that went past the timeout whittle set itself (no --timeout: see trust) runs
+        once more with PATIENCE times as long before it counts as the failure 'timeout'. The search keeps the short
+        one, so a candidate that hangs stays cheap."""
+        results = self.map(lambda _: attempt(candidate), range(self.args.runs))
+        late = [i for i, ran in enumerate(results) if ran.outcome == 'timeout']
+        if late and self.args.timeout is None and self.timeout is not None and not self.interrupted \
+                and (not self.args.max_runs or len(self.runs) + len(late) <= self.args.max_runs):
+            own, self.timeout = self.timeout, self.timeout * PATIENCE
+            try:
+                again = self.map(lambda _: attempt(candidate), late)
+            finally:
+                self.timeout = own
+            for i, ran in zip(late, again):
+                results[i] = ran
+        return results
 
     def map(self, fn, items):
         """fn over items on the pool, results in order. It waits a second at a time, not in one call: on Windows,

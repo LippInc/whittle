@@ -169,7 +169,8 @@ def verdict(checked, reverted, reverted_runs=()):
     if checked.other is not None:
         return f'it fails as the target by its fingerprint, but {checked.how_it_differs()}'
     return ('the failure did not come back every time: it is flaky (`whittle check` shows how often) or depends on '
-            'something outside GOOD and BAD')
+            'something outside GOOD and BAD'
+            + checked.late)
 
 
 def environment_changes(args, runner):

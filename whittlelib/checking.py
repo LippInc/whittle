@@ -4,6 +4,7 @@ these steps and report the result each in its own words."""
 from .text import cut
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
+from .runner import PATIENCE
 from .search import search_cap
 
 
@@ -167,6 +168,18 @@ def search_lined(runner, attempt, original, target, checked, what):
     return bool(checked.new)
 
 
+def late_runs(ended, runner):
+    """A line for check runs that went past the timeout whittle set itself, and past PATIENCE times it when run again
+    (see Runner.repeat): a slow program, not a flaky failure, which --timeout cures. '' when none did, or with
+    --timeout."""
+    late = sum(outcome == 'timeout' for outcome in ended)
+    if not late or runner.args.timeout is not None or runner.timeout is None:
+        return ''
+    return (f"\n{late} of the {len(ended)} runs went past the {runner.timeout:.3g} s timeout whittle set (3x the "
+            f"original's slowest run, plus 1 s), and past {runner.timeout * PATIENCE:.3g} s when run again: if the "
+            'program can be that slow, give --timeout SECONDS')
+
+
 class Checked:
     """An answer and its check, for the mode to report: `answer`; `searched`, the runs that found it
     (the check's own are counted apart); `ended`, the outcomes of the check's runs, none when Ctrl-C
@@ -183,6 +196,7 @@ class Checked:
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
         self.confirmed = sum(same_in_full(target, outcome) for outcome in ended)
+        self.late = '' if self.interrupted else late_runs(ended, runner)
         self.new = ''
         if not budget_exhausted and self.confirmed == self.verified_runs \
                 and target.lines is not None:

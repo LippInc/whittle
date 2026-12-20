@@ -703,6 +703,17 @@ class FormatShrinkTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('3x  exit 1: RuntimeError: trace N failed', out)
 
+    def test_a_check_run_slow_for_a_moment_is_not_a_flaky_failure(self):
+        # under load (a suite on a busy WSL) one check run of a 0.05 s script went past the 1.2 s timeout whittle had
+        # set itself, and an answer that fails every time was called flaky: NOT verified 2/3
+        marker = os.path.join(self.dir, 'slept')
+        code, out, answer = self.shrink('items.txt', 'a' * 20 + 'BAD' + 'b' * 20, PY, fixture('slow_once.py'), '{}',
+                                        marker)
+        self.assertTrue(os.path.exists(marker), out)  # the slow run happened
+        self.assertEqual(code, 0, out)
+        self.assertIn('fails as the target in 3/3 runs', out)
+        self.assertEqual(answer, b'BAD')
+
     def test_a_quoted_input_shrinks_to_its_culprit(self):
         for style in ('straight', 'curly', 'backtick'):
             code, out, answer = self.shrink(f'{style}.txt', 'a' * 20 + 'BAD' + 'b' * 20, PY, fixture('quoted.py'),

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from whittlelib.checking import late_runs  # noqa: E402
 from whittlelib.cli import main, parse  # noqa: E402
 from whittlelib.edits import describe, materialize, plan, refine  # noqa: E402
 from whittlelib.files import rmtree, write_file  # noqa: E402
@@ -2596,6 +2597,16 @@ class Round6Test(unittest.TestCase):
             # a real relative path that climbs to another folder stays as it is
             self.assertEqual(scope.normalize('../../srv/app/test_invoice.py::test_a'),
                              '../../srv/app/test_invoice.py::test_a')
+
+    def test_check_runs_past_the_timeout_whittle_set_say_so_and_point_at_timeout(self):
+        ended = [Outcome("exit 1: ValueError: bad"), Outcome('timeout'), Outcome("exit 1: ValueError: bad")]
+        set_itself = SimpleNamespace(args=SimpleNamespace(timeout=None), timeout=1.15)
+        note = late_runs(ended, set_itself)
+        self.assertIn('1 of the 3 runs went past the 1.15 s timeout whittle set', note)
+        self.assertIn('past 11.5 s when run again', note)
+        self.assertIn('give --timeout', note)
+        self.assertEqual(late_runs(ended, SimpleNamespace(args=SimpleNamespace(timeout=5), timeout=5)), '')  # given
+        self.assertEqual(late_runs(ended[:1], set_itself), '')  # none went past it
 
     def test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched(self):
         # class 4e (E t11/t16: pytest walks shared %TEMP% and hits another whittle's vanished dir)

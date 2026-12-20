@@ -298,7 +298,8 @@ def verdict(checked, runner):
         return (f'NOT verified: the answer fails as the target by its fingerprint in {runs}/{runs} runs, but '
                 f'{checked.how_it_differs()}')
     return (f'NOT verified: the answer fails as the target in {checked.confirmed}/{runs} runs, so the failure is flaky '
-            '(`whittle check` shows how often) or depends on something outside the input')
+            '(`whittle check` shows how often) or depends on something outside the input'
+            + checked.late)
 
 
 def tokens(data):

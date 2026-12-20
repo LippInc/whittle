@@ -99,6 +99,7 @@ TOOL_ERROR = re.compile(
     r'^\s*(?!error\b)[\w.-]+:\s+((?:fatal\s+)?error)(?:\s*\([^)]*\))?:\s+(\S(?:.*\S)?)$', re.I
 )
 DIAG_ERR = re.compile(r'^\s*(?:fatal\s+)?error(?:\[[\w-]+\])?:\s+\S')
+# a test runner's assertion line (bun, jest: `Expected: 0`, `Received: 1900`); fingerprint.py reads it too
 ASSERT_LINE = re.compile(r'^\s*(?:Expected|Received|Actual)(?: value)?:\s')
 # linter coded errors without the word `error` (flake8 `F821`, pylint `E0602:`, ruff `E402`)
 LINT_DIAG = re.compile(
@@ -110,7 +111,7 @@ NOTE_LINE = re.compile(
     r'(?P<kind>=\s*(?:note|help)|note|help):\s+(?P<msg>\S(?:.*\S)?)$',
     re.I,
 )
-CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo
+CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo (see fingerprint.MARKS)
 SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?::\d+)?\s*$')
 # a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c,
 # `failed to ...`)
@@ -146,7 +147,7 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
-MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
+MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copied, above the error (fingerprint.MARKS)
 # Python's ExceptionGroup
 GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
 # `| ValueError: x`, not `|   File ...` under it

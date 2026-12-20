@@ -125,8 +125,14 @@ class Session:
     """A file in SESSIONS, locked while this whittle lives: what to put back if it is killed."""
 
     def __init__(self):
-        os.makedirs(SESSIONS, exist_ok=True)
-        handle, self.path = tempfile.mkstemp(dir=SESSIONS, suffix='.json')
+        for tries in range(3):  # another whittle may remove the folder as it empties it (close)
+            os.makedirs(SESSIONS, exist_ok=True)
+            try:
+                handle, self.path = tempfile.mkstemp(dir=SESSIONS, suffix='.json')
+                break
+            except FileNotFoundError:
+                if tries == 2:
+                    raise
         self.file = os.fdopen(handle, 'r+b')
         try:
             lock(self.file)
@@ -145,6 +151,7 @@ class Session:
         self.file.close()
         with contextlib.suppress(OSError):
             os.remove(self.path)
+            os.rmdir(SESSIONS)  # when it was the last: nothing of whittle's stays in the temp folder
 
 
 def same_length(stem, tag):

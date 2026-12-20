@@ -80,8 +80,11 @@ CHK = ('import os, sys, time\np = sys.argv[1]\nd = os.path.dirname(os.path.abspa
        '    print("wrong name"); sys.exit(2)\ndata = open(p, "rb").read()\n'
        'time.sleep(float(os.environ.get("SLOW", "0")))\n'
        'if b"BUG" in data:\n    raise ValueError("bug here")\n')
-# sleeps SLOW s (default 2), then exits 1 when the input holds BUG
-SLOW = ('import os, sys, time\ntime.sleep(float(os.environ.get("SLOW", "2")))\n'
+# counts its runs in WT_COUNTER (outside the project) as it starts, sleeps SLOW s (default 2),
+# then exits 1 when the input holds BUG
+SLOW = ('import os, sys, time\nctr = os.environ.get("WT_COUNTER")\nif ctr:\n'
+        '    with open(ctr, "a") as f:\n        f.write("x")\n'
+        'time.sleep(float(os.environ.get("SLOW", "2")))\n'
         'sys.exit(1 if b"BUG" in open(sys.argv[1], "rb").read() else 0)\n')
 # a test runner of its own: imports the file by its module name beside a neighbour it needs (as
 # pytest with a conftest.py), runs its test_ functions
@@ -300,9 +303,13 @@ class ReviewTest(Project):
         self.write('slow.py', SLOW)
         self.write('a.txt', self.lines(6, 3))
         self.write('notes.txt', 'my notes v1\n')
-        proc, log = self.start('shrink', 'a.txt', '--', PY, 'slow.py', '{}')
-        time.sleep(1.2)  # whittle's first run sleeps 2 s
+        counter = os.path.join(self.temp, 'count')  # outside the project: not watched
+        proc, log = self.start('shrink', 'a.txt', '--', PY, 'slow.py', '{}',
+                               env=dict(self.env, WT_COUNTER=counter))
+        self.wait_until(proc, lambda: os.path.exists(counter))  # the first run has begun
+        time.sleep(0.5)  # it sleeps 2 s
         self.write('notes.txt', 'my notes v2 - important edit\n')
+        self.assertEqual(os.path.getsize(counter), 1, 'the edit came after the first run')
         out = self.finish(proc, log)
         self.assertEqual(read(os.path.join(self.dir, 'notes.txt')),
                          b'my notes v2 - important edit\n', out)
@@ -383,7 +390,6 @@ class ReviewTest(Project):
         self.assertEqual(read(other), b'ORIGINAL B\n', out)  # the other session: recovered
         self.assertIn('could not be put back', out)
         self.assertIn('f.txt.whittle-backup', out)
-        self.write('held/data.txt', 'x\n')
         code, out = self.run_here('shrink', held, '--', PY, '-c', 'pass')
         self.assertEqual(code, 1, out)
         self.assertNotIn('another whittle is running', out)

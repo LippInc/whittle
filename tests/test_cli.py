@@ -2630,22 +2630,20 @@ class MixedOutputCliTest(CliTest):
         self.assertIn('verified: fails as the target in 5/5 runs', out)
 
     def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
+        # three searches that share nothing: they run side by side, each in a folder of its own
         # a message with a random token and a long echo of the input shrinks to the minimal input
         prog_a = self.write(
-            'rand_echo.py',
+            'a/rand_echo.py',
             'import secrets, sys\n'
             't = open(sys.argv[1], encoding="utf-8").read()\n'
             'tok = "tok_" + secrets.token_hex(4) + "z"\n'
             'if "BOOM" in t:\n'
             '    raise ValueError(f"bad payload {t!r} at {tok}")\n',
         )
-        p_a = self.write('echo.txt', 'a' * 30 + 'BOOM' + 'b' * 30)
-        code, out = whittle('shrink', p_a, '-j', '2', '--runs', '3', '--', PY, prog_a, '{}')
-        self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'echo.whittled.txt')), b'BOOM')
+        p_a = self.write('a/echo.txt', 'a' * 30 + 'BOOM' + 'b' * 30)
         # long >120-char error with random tail token + echoed field triggers steady()+2nd search
         prog_long = self.write(
-            'rand_long.py',
+            'long/rand_long.py',
             'import json, secrets, sys\n'
             'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'if d.get("bad"):\n'
@@ -2655,14 +2653,10 @@ class MixedOutputCliTest(CliTest):
             'organization workspace during async validation check: bad value on field for '
             'sku {sku!r} [span={tok}]")\n',
         )
-        p_long = self.write('long.json', json.dumps({'pad': 'x' * 60, 'sku': 'ITEM-1', 'bad': 1}))
-        code, out = whittle('shrink', p_long, '-j', '2', '--runs', '2', '--', PY, prog_long, '{}')
-        self.assertEqual(code, 0, out)
-        self.assertIn('verified: fails as the target in 2/2 runs', out)
-        self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long.whittled.json')))
+        p_long = self.write('long/long.json', json.dumps({'pad': 'x' * 60, 'sku': 'ITEM-1', 'bad': 1}))
         # a set printed in another order by each process
         prog_e = self.write(
-            'set_order.py',
+            'set/set_order.py',
             'import random, sys\n'
             't = open(sys.argv[1], encoding="utf-8").read()\n'
             'if "BAD" in t:\n'
@@ -2671,11 +2665,19 @@ class MixedOutputCliTest(CliTest):
             '    s = "{" + ", ".join(repr(x) for x in items) + "}"\n'
             '    raise ValueError(f"missing required keys {s} in config")\n',
         )
-        p_e = self.write('set.txt', 'ok1\nok2\nBAD\nok3\n')
-        code, out = whittle('shrink', p_e, '-j', '2', '--runs', '3', '--', PY, prog_e, '{}')
+        p_e = self.write('set/set.txt', 'ok1\nok2\nBAD\nok3\n')
+        (code, out), (code_long, out_long), (code_e, out_e) = together(
+            lambda: whittle('shrink', p_a, '-j', '2', '--runs', '3', '--', PY, prog_a, '{}'),
+            lambda: whittle('shrink', p_long, '-j', '2', '--runs', '2', '--', PY, prog_long, '{}'),
+            lambda: whittle('shrink', p_e, '-j', '2', '--runs', '3', '--', PY, prog_e, '{}'))
         self.assertEqual(code, 0, out)
-        self.assertIn('verified: fails as the target in 3/3 runs', out)
-        self.assertEqual(read(os.path.join(self.dir, 'set.whittled.txt')).strip(), b'BAD')
+        self.assertEqual(read(os.path.join(self.dir, 'a', 'echo.whittled.txt')), b'BOOM')
+        self.assertEqual(code_long, 0, out_long)
+        self.assertIn('verified: fails as the target in 2/2 runs', out_long)
+        self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long', 'long.whittled.json')))
+        self.assertEqual(code_e, 0, out_e)
+        self.assertIn('verified: fails as the target in 3/3 runs', out_e)
+        self.assertEqual(read(os.path.join(self.dir, 'set', 'set.whittled.txt')).strip(), b'BAD')
 
     def test_json_trailing_commas_shrink_even_when_strings_hold_commas(self):
         # a JSON file with `[,]` inside a string still drops the trailing commas outside strings
@@ -2698,8 +2700,9 @@ class MixedOutputCliTest(CliTest):
 
     def test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields(self):
         # asyncio's Task-N numbers: 12 tasks shrink to 1; and single-line JSON drops the fields it does not need
+        # (two searches that share nothing: side by side, each in a folder of its own)
         async_prog = self.write(
-            'async_app.py',
+            'async/async_app.py',
             'import asyncio, gc, json, sys\n'
             'rows = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'async def work(r):\n'
@@ -2715,26 +2718,27 @@ class MixedOutputCliTest(CliTest):
             'asyncio.run(main())\n',
         )
         rows = [{'id': i, 'name': f'item_{i}'} for i in range(12)] + [{'id': 99, 'bad': True}]
-        ap = self.write('tasks.json', json.dumps(rows, indent=2))
-        code, out = whittle('shrink', ap, '-j', '4', '--runs', '2', '--', PY, async_prog, '{}')
-        self.assertEqual(code, 0, out)
-        ans = json.loads(read(os.path.join(self.dir, 'tasks.whittled.json')))
-        self.assertEqual(len(ans), 1, out)
-        self.assertTrue(ans[0].get('bad'), ans)
-        # single-line JSON: no `"":400` or `"":{}` remnants left behind
+        ap = self.write('async/tasks.json', json.dumps(rows, indent=2))
         jprog = self.write(
-            'jone.py',
+            'one/jone.py',
             'import json, sys\n'
             'd = json.loads(open(sys.argv[1], encoding="utf-8").read())\n'
             'if d.get("code") == 1 and d.get("msg") == "boom":\n'
             '    raise ValueError("disk full")\n',
         )
-        jp = self.write('one.json',
+        jp = self.write('one/one.json',
                         '{"id":1,"code":1,"meta":{"a":"x","b":"y"},"msg":"boom","status":400}')
-        code, out = whittle('shrink', jp, '-j', '4', '--runs', '2', '--', PY, jprog, '{}')
+        (code, out), (code_one, out_one) = together(
+            lambda: whittle('shrink', ap, '-j', '4', '--runs', '2', '--', PY, async_prog, '{}'),
+            lambda: whittle('shrink', jp, '-j', '4', '--runs', '2', '--', PY, jprog, '{}'))
         self.assertEqual(code, 0, out)
-        self.assertEqual(read(os.path.join(self.dir, 'one.whittled.json')),
-                         b'{"code":1,"msg":"boom"}', out)
+        ans = json.loads(read(os.path.join(self.dir, 'async', 'tasks.whittled.json')))
+        self.assertEqual(len(ans), 1, out)
+        self.assertTrue(ans[0].get('bad'), ans)
+        # single-line JSON: no `"":400` or `"":{}` remnants left behind
+        self.assertEqual(code_one, 0, out_one)
+        self.assertEqual(read(os.path.join(self.dir, 'one', 'one.whittled.json')),
+                         b'{"code":1,"msg":"boom"}', out_one)
 
 
 if __name__ == '__main__':

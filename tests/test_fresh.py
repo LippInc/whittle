@@ -141,7 +141,8 @@ class PrintedMapTest(unittest.TestCase):
         self.assertEqual(signature(one), signature(two))
         source = 'fn build() { m.insert(name.to_string(), Service { port: 8000 + i, healthy: true }); }'
         self.assertEqual(strict(one, source), strict(two, source))
-        self.assertEqual(mask('{2: "b", 1: "a"}'), mask('{1: "a", 2: "b"}'))  # numbered keys; Python's dict too
+        # Python's dict prints in insertion order, the program's: its 'single-quoted' keys keep their order
+        self.assertNotEqual(mask("{'b': 'x', 'a': 'y'}"), mask("{'a': 'y', 'b': 'x'}"))
         self.assertEqual(mask('{"a": {"y": 1, "x": 2}, "b": 3}'), mask('{"b": 3, "a": {"x": 2, "y": 1}}'))  # inside
 
     def test_a_map_whose_values_differ_still_differs(self):

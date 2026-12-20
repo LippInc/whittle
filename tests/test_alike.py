@@ -218,7 +218,8 @@ class CopiedAloneTest(CliTest):
     def assertOnCopies(self, code, out):
         self.assertEqual(code, 0, out)
         self.assertNotIn('fails otherwise', out)
-        self.assertNotIn('beside it', out)
+        # not the note of copies a killed whittle left (`... had left beside it`), which any start may print
+        self.assertNotIn('writes each candidate beside it', out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
 
     def test_a_doctest_whose_report_names_the_inputs_folder(self):

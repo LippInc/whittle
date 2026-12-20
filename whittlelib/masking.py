@@ -94,10 +94,13 @@ SET_ITEM = r'\'(?:\\.|[^\'\\\n])*\'|"(?:\\.|[^"\\\n])*"|-?\d+(?:\.\d+)?'
 # or numbers in braces, no `key: value` (a dict prints in insertion order, the program's)
 PRINTED_SET = re.compile(rf'\{{\s*(?:{SET_ITEM})(?:\s*,\s*(?:{SET_ITEM}))+\s*\}}')
 # a map as Rust's HashMap prints it ({:?}), in an order that changes with each run's random hash seed: `{"auth":
-# Service { port: 8000, healthy: true }, "mail": ...}`, each item a quoted key or a number, `:`, and any value. Its
-# items are read in one order (sorted), each with its value: a map whose values differ still differs
-MAP_START = re.compile(rf'\{{\s*(?:{SET_ITEM})\s*:\s')
-MAP_ITEM = re.compile(rf'(?:{SET_ITEM})\s*:\s*\S')
+# Service { port: 8000, healthy: true }, "mail": ...}`, each item a "double-quoted" key, `:`, and any value. Its
+# items are read in one order (sorted), each with its value: a map whose values differ still differs. Not Python's
+# dict, whose keys repr writes in 'single' quotes: it prints in insertion order, the program's, which stays
+# (test_a_set_printed_in_another_order_is_the_same_failure); nor a map with number keys, which both print alike
+MAP_KEY = r'"(?:\\.|[^"\\\n])*"'
+MAP_START = re.compile(rf'\{{\s*{MAP_KEY}\s*:\s')
+MAP_ITEM = re.compile(rf'{MAP_KEY}\s*:\s*\S')
 QUOTE_AT = re.compile(r'\'(?:\\.|[^\'\\\n])*\'|"(?:\\.|[^"\\\n])*"')  # quoted text, read past whole: a , { } in it
 MAP_SPAN = 2000  # characters a map may span: past that it is read in its order (a hostile `{"a": {"a": ...` stays fast)
 MAP_TRIES = 32  # maps looked for in one text, for the same reason

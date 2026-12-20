@@ -7,7 +7,7 @@ import glob, os, shutil, subprocess, sys, tempfile
 repo = sys.argv[1]
 DRY = os.environ.get('MUTATE_DRY') == '1'  # cq-opus: only locate each mutant's text, run nothing
 MUTANTS = [
-    ('ddmin restarts at n=2', "max(n - 1, 2)  # after", "2  # after", 'test_granularity'),
+    ('ddmin restarts at n=2', 'n = max(n - 1, 2)', 'n = 2', 'test_granularity'),  # re-pointed r8
     ('fallback not masked', "return cut(mask(' '.join(line.strip() for line in said)), 200)", "return cut(' '.join(line.strip() for line in said), 200)", 'test_plain_output'),  # re-pointed 2026-12-19 strict-opus
     ('closers not absorbed', "or indent(lines[j]) == level and lines[j].lstrip()[:1] in b')]}'):", "):", 'test_json_blocks'),
     ('kill only the parent', "subprocess.run(['taskkill', '/F', '/T', '/PID'", "subprocess.run(['taskkill', '/F', '/PID'", 'test_kill_tree_ends_a_tree_without_a_job', 'nt'),  # re-pointed 2026-12-19 fix3: runs end with their Job Object; taskkill is the fallback
@@ -20,7 +20,7 @@ MUTANTS = [
     ('every line its own hunk', 'if before and (before.slot, before.kind) == (slot, kind) and before.end == start:', 'if False:', 'test_neighbouring_lines'),
     ('quotes pair across words', 'QUOTED = re.compile(r"(?<!\\\\)\\B(?:\'(?:\\\\.|[^\'\\\\\\n])*\'|\\"(?:\\\\.|[^\\"\\\\\\n])*\\")\\B|', 'QUOTED = re.compile(r"(?<!\\\\)(?:\'(?:\\\\.|[^\'\\\\\\n])*\'|\\"(?:\\\\.|[^\\"\\\\\\n])*\\")\\B|', 'test_mask'),  # re-pointed 2026-12-19 r2-gemini
     # property tests (tests/test_properties.py, 2026-12-18 night): each must be caught by a generated case
-    ('complements never tried', "for i in range(n) if n > 2)  # complements", "for i in range(n) if False)  # complements", 'test_answer_is_one_minimal_by_brute_force'),
+    ('complements never tried', 'for i in order if n > 2)', 'for i in order if False)', 'test_answer_is_one_minimal_by_brute_force'),  # re-pointed r8
     ('stops one split early', "elif n < size:", "elif n < size - 1:", 'test_answer_is_one_minimal_by_brute_force'),
     ('inserts keep the caller order', 'key=lambda edit: (edit.start, edit.end, edit.at))', 'key=lambda edit: (edit.start, edit.end))', 'test_any_subset_of_edits_matches'),
     ('long blocks lose lines', "groups.append((units[i:j], j - i > 1))", "groups.append((units[i:j][:3], j - i > 1))", 'test_blocks_lose_no_byte'),
@@ -85,12 +85,12 @@ MUTANTS = [
     ('a folder read as an env dump', "    if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", "    if False:\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", 'test_an_env_dump_that_is_a_folder'),
     ('a UTF-16 dump read as UTF-8', "if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):", "if False:", 'test_env_dumps_in_utf16'),
     ('a BOM read as part of a name', "text = raw.decode('utf-8-sig', errors='replace')", "text = raw.decode('utf-8', errors='replace')", 'test_env_dumps_in_utf16'),
-    ('no round inside long words', '[lambda kept: tokens(glue(kept)), lambda kept: letters(glue(kept))]', '[lambda kept: tokens(glue(kept))]', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini
+    ('no round inside long words', 'fine.append(lambda k: letters(glue(k)))', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
     ('long words split at once', "rb'[A-Za-z]{1,64}|[0-9]{1,64}|", "rb'[A-Za-z]+|[0-9]+|", 'test_a_word_of_a_megabyte'),
     ('no bare pass after the tidy', "    if not keep_commas and not runner.stopped:  # a removal", "    if False:  # a removal", 'test_a_removal_that_fails_only_with_its_comma'),
     ('a stopped search goes on', '        self.stopped = True\n', '        pass\n', 'test_a_removal_that_fails_only_with_its_comma'),
     ('a folder read as a file', "if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; shrink", "if False:\n        raise SystemExit(f'whittle: {path} is a folder; shrink", 'test_shrinking_a_folder'),
-    ('long answers printed', '    if len(data) <= 400 or saved.error:', '    if True:', 'test_a_long_answer_is_saved_not_printed'),  # coverage gap 01:16 UTC
+    ('long answers printed', '    if not checked.budget_exhausted and (len(data) <= 400 or saved.error):', '    if True:', 'test_a_long_answer_is_saved_not_printed'),  # coverage gap 01:16 UTC  # re-pointed r8
     # held-out GLM attacker 2026-12-19 01:21 UTC: one per fix
     ('a batch runs past --max-runs', "if k not in cache and len(batch) < min(room, runner.args.jobs):", "if k not in cache and len(batch) < runner.args.jobs:", 'test_max_runs_is_never_passed'),
     ('a device read as a file', "    if os.path.exists(path) and not os.path.isfile(path):", "    if False:", 'test_a_device_or_an_empty_name'),
@@ -146,7 +146,7 @@ MUTANTS = [
     # ('a link where a folder belongs', "if depth == len(parts) or not stat.S_ISDIR(info.st_mode) or linked(at):", "if depth == len(parts) or not stat.S_ISDIR(info.st_mode):", 'test_a_run_that_swaps_a_file_and_a_folder'),
     ('links walked in the work folder', '                    if linked(entry.path):\n                        links.append(relative + entry.name)', '                    if False:\n                        links.append(relative + entry.name)', 'test_a_run_that_swaps_a_file_and_a_folder'),  # re-pointed 2026-12-19 fix3
     ('a chained cause left out', "[f'(from {summary(c)})' for c in causes[-1:]]", "[]", 'test_a_chained_exception_names_its_cause'),
-    ('colour codes kept', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if getattr(inputs, 'plain', None):", "    text = text.replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if getattr(inputs, 'plain', None):", 'test_colour_codes_are_not_part_of_it'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus
+    ('colour codes kept', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", "    text = text.replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", 'test_colour_codes_are_not_part_of_it'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus  # re-pointed r8
     ('CRLF preview printed as is', ".replace('\\r\\n', '\\n'))  # print writes", ")  # print writes", 'test_the_answer_on_screen_keeps_its_line_ends'),  # caught only on Windows
     ('blank runs never cut to bytes', "unit.isalnum() or unit.isspace()", "unit.isalnum()", 'test_a_culprit_inside_a_long_run_of_blanks'),
     ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{len(runner.runs)} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
@@ -158,18 +158,18 @@ MUTANTS = [
     # strict-opus 2026-12-19 (option C: strict final check, redo, signature formats; held-out tester 7): one per rule
     ('exceptions found by name only (Python)', "    chain = python_chain(lines) or stacked_chain(lines)", "    chain = stacked_chain(lines)", 'test_an_exception_of_any_name_keeps_its_message'),
     ('errors above their frames not read', "    chain = python_chain(lines) or stacked_chain(lines)", "    chain = python_chain(lines)", 'test_java_and_node_exceptions_keep_their_messages'),
-    ('CRLF hides the chain line', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if getattr(inputs, 'plain', None):", "    text = COLOUR.sub('', text)\n    if getattr(inputs, 'plain', None):", 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus
+    ('CRLF hides the chain line', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", "    text = COLOUR.sub('', text)\n    if inputs is not None:", 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus  # re-pointed r8
     ('first message line only', "' '.join(line.strip() for line in [rest] + statement[1:] if line.strip())", "rest.strip()", 'test_every_line_of_a_message_counts'),
     ('a count of errors taken as the error', "telling = [i for i in erring if not SUMMARY.search(lines[i]) and ", "telling = [i for i in erring if ", 'test_a_count_of_errors_is_not_the_error'),
     ('a place read as a count', "    r'(?<![\\d:.])\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", "    r'\\d+\\s+(?:\\w+\\s+)?(?:error|fail|problem)'", 'test_a_count_of_errors_is_not_the_error'),
-    ('compiler notes dropped', "return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:]), [], [], [], 'diagnostic')", "return Failure([f'{kind}: {diag[6]}'], [], [], [], 'diagnostic')", 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed 2026-12-19 r2-gemini
-    ('copied source line kept', "        if SOURCE_LINE.match(line) or line.lstrip().startswith('-->'):\n            continue", "        if False:\n            continue", 'test_what_a_compiler_prints_under_its_error_counts'),
+    ('compiler notes dropped', "Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:], inputs),", "Failure([f'{kind}: {diag[6]}'],", 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
+    ('copied source line kept', '        if SOURCE_LINE.match(line):\n            idx += 1\n            continue\n', '        if False:\n            idx += 1\n            continue\n', 'test_what_a_compiler_prints_under_its_error_counts'),  # re-pointed r8
     ('a message under a colon left out', "goes_on = lines[at].endswith(':')", "goes_on = False", 'test_a_message_under_a_line_that_ends_in_a_colon_counts'),
     ('exit statuses masked', "|(?P<status>{STATUS.pattern})", "|(?P<status>(?!))", 'test_an_exit_status_in_a_message_is_kept'),
     ('ids without 0x kept', "    (r'(?<![0-9a-z])(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),", "", 'test_ids_without_0x_do_not_split_a_failure'),
     ('curly quotes not quoted', "|‘[^’\\n]*’|“[^”\\n]*”|«[^»\\n]*»|`[^`\\n]*`\")", "\")", 'test_curly_quotes_and_backticks_are_quoted_values'),
     ('output read as UTF-8 only', "        return data.decode(locale.getpreferredencoding(False), 'backslashreplace')", "        return data.decode('utf-8', 'backslashreplace')", 'test_output_in_the_windows_code_page_is_read'),  # re-pointed 2026-12-19 fix3
-    ('strict fingerprint not compared', '    return same(target, outcome) and whole_alike(target.full, outcome.full)', '    return same(target, outcome)', 'test_an_answer_that_fails_on_another_key_is_searched_again'),  # re-pointed 2026-12-19 fix-review-opus
+    ('strict fingerprint not compared', "    return same(target, outcome) and whole_alike(\n        target.full, outcome.full, getattr(target, 'full_re', None),\n        getattr(target, 'unordered', False)) or kept_tests(target, outcome, full=True)", '    return same(target, outcome) or kept_tests(target, outcome, full=True)', 'test_an_answer_that_fails_on_another_key_is_searched_again'),  # re-pointed 2026-12-19 fix-review-opus  # re-pointed r8
     ('no second search in shrink', '            ended = [probe] + [outcome for outcome, _ in more]\n        return ended, False', '            ended = [probe] + [outcome for outcome, _ in more]\n        return ended, True', 'test_an_answer_that_fails_on_another_key_is_searched_again'),  # re-pointed 2026-12-19 r5-opus
     ('an answer that fails otherwise is verified', '        self.confirmed = sum(same_in_full(target, outcome) for outcome in ended)', '        self.confirmed = sum(same(target, outcome) for outcome in ended)', 'test_an_answer_whose_whole_error_differs_again_is_not_verified'),
     ('text copied from the input kept', '                if not copied(plain, source, budget):\n                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):', '                if True:\n                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):', 'test_strict_masks_text_copied_from_the_input'),  # re-pointed 2026-12-19 r2-gemini
@@ -187,9 +187,9 @@ MUTANTS = [
     ('rc= not a status', "|rc|returncode)", ")", 'test_other_languages_and_tools_keep_their_message'),
     ('ids after _ kept', "(r'(?<![0-9a-z])(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N')", "(r'\\b(?=[0-9a-f]*\\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}\\b', 'N')", 'test_other_languages_and_tools_keep_their_message'),
     ('causes read as the error', "    errors = [n for n, statement in enumerate(statements) if not CAUSE_MARK.match(statement[0])]", "    errors = list(range(len(statements)))", 'test_java_and_node_exceptions_keep_their_messages'),
-    ('a log line above an error kept', '            first = next((n for n in named_at if names_error(statement[n])),', '            first = 0 if True else next((n for n in named_at if names_error(statement[n])),', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed 2026-12-19 fix3  # re-pointed r6-opus
+    ('a log line above an error kept', '            first = err_at[0] if err_at else (named_at[0] if named_at else 0)', '            first = 0', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed 2026-12-19 fix3  # re-pointed r6-opus  # re-pointed r8
     ('lower-case names read (Caused by:)', "((?:(?<=\\.)[a-z]|[A-Z_$])[\\w$]*", "([A-Za-z_$][\\w$]*", 'test_java_and_node_exceptions_keep_their_messages'),
-    ('chained tracebacks not linked', "            chains[-1].insert(0, lines[start:i])", "            chains.append([lines[start:i]])", 'test_a_chained_cause_survives_windows_line_ends'),
+    ('chained tracebacks not linked', '            chains[-1].insert(0, block)', '            chains.append([block])', 'test_a_chained_cause_survives_windows_line_ends'),  # re-pointed r8
     ('words copied from the input kept', '        elif not match[0].isdigit() and source.holds(match[0], budget):', '        elif False:', 'test_an_unquoted_echo_of_the_input_is_not_searched_again'),  # re-pointed 2026-12-19 fix-review-opus
     ('a run of copied words not one', "(?:{RUN_GAP}{re.escape(slot)})*'", "(?:{RUN_GAP}{re.escape(slot)}){{0}}'", 'test_strict_masks_text_copied_from_the_input'),  # re-pointed 2026-12-19 fix-review-opus
     ('a source line read as a frame', "at (?:(?:async|new) )?[^\\s()]+(?: \\[as \\S+\\])? ?\\(|at \\S+:\\d|", "at \\S.*[(:]|", 'test_pytest_traceback_without_function_names'),
@@ -208,9 +208,9 @@ MUTANTS = [
     ('copies left behind by mask', '    return Whole(text if size is None else cut(text, size), echoes)', '    return Whole(text if size is None else cut(text, size), ())', 'test_a_copy_of_the_input_must_be_what_is_left_of_the_targets'),
     ('the input searched without end', '        if budget[0] <= 0:\n            return False', '        if False:\n            return False', 'test_a_big_input_and_a_long_message_stay_quick'),
     ('every search result cached', '            if len(piece) <= 200:\n', '            if True:\n', 'test_a_big_input_and_a_long_message_stay_quick'),
-    ('<str> takes any quote with no whole error', '    if target.full is None:\n        return outcome == target', '    if target.full is None:\n        return same(target, outcome)', 'test_with_no_whole_error_only_the_very_same_fingerprint_will_do'),  # re-pointed 2026-12-19 r5-opus: the line check now catches the CLI test's case too
-    ('no second look at the original', '    if all(in_full(outcome) == in_full(target) for outcome in again if outcome == target):\n        return True', '    if True:\n        return True', 'test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too'),
-    ('BAD minus the answer counted by the search', '    reverted = sum(same_in_full(target, outcome) for outcome in reverts)', '    reverted = sum(same(target, outcome) for outcome in reverts)', 'test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again'),  # re-pointed r6-opus
+    ('<str> takes any quote with no whole error', '            return target.sig_exact_re.fullmatch(outcome) is not None\n        return outcome == target', '            return target.sig_exact_re.fullmatch(outcome) is not None\n        return same(target, outcome)', 'test_with_no_whole_error_only_the_very_same_fingerprint_will_do'),  # re-pointed 2026-12-19 r5-opus: the line check now catches the CLI test's case too  # re-pointed r8
+    ('no second look at the original', '    if all(in_full(outcome) == in_full(target) for outcome in matching):\n        return True', '    if True:\n        return True', 'test_a_whole_error_that_changes_only_after_the_first_runs_is_dropped_too'),  # re-pointed r8
+    ('BAD minus the answer counted by the search', '    reverted = sum(same_in_full(target, outcome) for outcome in reverted_runs)', '    reverted = sum(same(target, outcome) for outcome in reverted_runs)', 'test_a_diff_answer_failing_on_another_key_of_the_code_is_searched_again'),  # re-pointed r6-opus  # re-pointed r8
     ('a log line between frames opens a stack', 'or i and stack[i - 1] and BETWEEN_FRAMES.match(line)', 'or BETWEEN_FRAMES.match(line)', 'test_an_indented_log_line_is_not_a_stack_frame'),
     ('the message rescans its blanks', "r'(?:: |\\) )(?P<said>.*\\S)'", "r'(?:: |\\) )(?P<said>.+?)\\s*$'", 'test_a_long_run_of_blanks_takes_no_time'),
     ('a Python message runs to a blank line', '                if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(\':\')', '                if False and i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(\':\')', 'test_what_python_prints_after_its_message_is_not_part_of_it'),  # re-pointed 2026-12-19 r2-gemini
@@ -221,7 +221,7 @@ MUTANTS = [
     # round-2 breaks (r2-gemini 2026-12-19, A1-A4, B1-B3, B6-B9, L1): one per new rule
     ('spaced key with digit masked', "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: \\w[\\w.-]*)*')", "KEPT_QUOTE = re.compile(r'[^\\W\\d][\\w.-]*(?: [^\\W\\d][\\w.-]*)*')", 'test_mask_keeps_spaced_keys_with_digits'),
     ('strict masks digits in uncopied keys', '                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):\n                        kept.append(word)\n                        return tag', '                    if False:\n                        kept.append(word)\n                        return tag', 'test_strict_keeps_the_digits_of_a_quoted_key_not_copied_from_the_input'),  # re-pointed 2026-12-19 r5-opus: class 14d, caught by no test before
-    ('no bracket rounds in shrink', '            bracket_groups = bracket_rounds(glue(kept))', '            bracket_groups = []', 'test_keys_with_spaces_and_digits_are_different_failures'),
+    ('no bracket rounds in shrink', '            bracket_groups = bracket_rounds(cur)', '            bracket_groups = []', 'test_single_line_json_loses_whole_bracketed_parts_in_few_runs'),  # re-pointed r8
     ('leading multi-commas left behind', "DANGLING = re.compile(rb'(?<=[(\\[{])(\\s*)(?:,\\s*)+|,(?=\\s*[,)\\]}])')", "DANGLING = re.compile(rb',(?=\\s*[,)\\]}])|(?<=[(\\[{])(\\s*),')", 'test_keys_with_spaces_and_digits_are_different_failures'),
     ('octal escapes masked as paths', "    rf'|{OCTAL_ESCAPE}'", "    ''", 'test_mask_keeps_octal_consecutive_and_punctuation_escapes'),
     ('consecutive and word-prefixed escapes masked', "    rf'(?:{STRONG_ESCAPE}(?!/)'", "    rf'(?:{STRONG_ESCAPE}(?![\\\\/\\w]|[.-]\\w)'", 'test_mask_keeps_octal_consecutive_and_punctuation_escapes'),
@@ -230,7 +230,7 @@ MUTANTS = [
     ('relative posix paths split failure', "    rf'|(?<![\\w./-])[\\w.-]+/(?:{PATH_SEG}+/{PATH_CHAR}*|{PATH_SEG}+\\.[A-Za-z0-9]{{1,8}}(?![\\w/])))'", "    ')'", 'test_relative_paths_that_change_first_folder_stay_one_failure'),
     ('relative backslash paths split failure', "|(?<![\\w.\\\\-])[\\w.-]+\\\\(?!{ESCAPE})", "", 'test_relative_paths_that_change_first_folder_stay_one_failure'),
     ('eslint stylish not diagnostic', "    r'|\\s+\\d+:\\d+\\s+(error))\\s+(\\S(?:.*\\S)?)',", "    r')\\s+(\\S(?:.*\\S)?)',", 'test_a_linter_takes_the_first_error_without_its_place'),
-    ('notes absorbs next linter line', 'if not (line[:1].isspace() or SOURCE_LINE.match(line)) or DIAGNOSTIC.match(line) or LINT_LINE.match(line):', 'if not (line[:1].isspace() or SOURCE_LINE.match(line)):', 'test_a_linter_takes_the_first_error_without_its_place'),
+    ('notes absorbs next linter line', '        if DIAGNOSTIC.match(line) or LINT_LINE.match(line) or BANNER_DIAG.match(line) \\\n', '        if DIAGNOSTIC.match(line) or BANNER_DIAG.match(line) \\\n', 'test_a_linter_takes_the_first_error_without_its_place'),  # re-pointed r8
     ('elixir frames ignored', 'or EX_FRAME.findall(text)[:1]', '', 'test_an_elixir_custom_exception_keeps_its_message'),
     ('elixir named exception missed', "                   r'|^\\*\\*\\s+\\((?:[\\w.]+\\.)*([A-Z]\\w*)\\)(?=\\s|$)')", "                   r'|(?!)()')", 'test_an_elixir_custom_exception_keeps_its_message'),
     ('python message stops at blank line', '            elif i > start:  # a blank line inside the message', '            elif False:  # a blank line inside the message', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),  # re-pointed 2026-12-19 fix3
@@ -247,7 +247,7 @@ MUTANTS = [
     ('a FAILED line taken into a message', ' or TEST_LINE.match(line) or RULE.match(line))', ' or RULE.match(line))', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),
     ('message past a blank line unbounded', 'while i < len(lines) and size <= MESSAGE_TAIL and not', 'while i < len(lines) and not', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),
     ('message above a blank line missed', '                above = head_above(lines, stack, start)', '                above = None', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
-    ('a log line above an error taken', '            if not (named_at and names_error(statement[first])):', '            if True:', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
+    ('a log line above an error taken', '            if not err_at:  # the message may begin above a blank line', '            if True:  # the message may begin above a blank line', 'test_a_message_over_a_blank_line_counts_in_other_languages'),  # re-pointed r8
     ("walk past Node's source line", ' or MARKER.fullmatch(lines[start - 1]):', ':', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('pytest E lines after the first lost', '        more = [line[1:] for line in lines[at + 1:bottom + 1]]', '        more = []', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
     ('pytest E block head not looked for', '        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)\n', '', 'test_a_message_over_a_blank_line_counts_in_other_languages'),
@@ -271,20 +271,20 @@ MUTANTS = [
     # round 5 (r5-opus, 2026-12-19): one per new rule
     ('a new line passes the line check', "                if key and compact(key) not in self.seen \\\n", "                if False and compact(key) not in self.seen \\\n", 'test_a_line_the_original_never_printed_fails_and_a_planted_one_still_does'),
     ('a new place passes the line check', '            for place in sorted(places - self.places):', '            for place in []:', 'test_a_place_outside_the_input_must_be_one_the_original_named'),
-    ('the first error may be lost', '            lost = [key for key, echoes in self.first', '            lost = [key for key, echoes in self.first if False', 'test_an_answer_that_loses_the_first_error_fails'),  # re-pointed r6-opus
-    ('no wildcards from the original', '            self.wild = wildcards(set().union(*keys) - set.intersection(*keys)) if keys else []', '            self.wild = []', 'test_tokens_that_differ_between_the_originals_runs_are_wildcards'),
-    ('progress compared', "            masked = mask('<progress>' if marks else PROGRESS.sub('<progress>', plain), self.source,", '            masked = mask(plain, self.source,', 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),  # re-pointed r6-opus
+    ('the first error may be lost', '            lost = [key for key in self.first if key not in keys]', '            lost = []', 'test_an_answer_that_loses_the_first_error_fails'),  # re-pointed r6-opus  # re-pointed r8
+    ('no wildcards from the original', '            self.wild = wildcards(varying) if varying else []', '            self.wild = []', 'test_tokens_that_differ_between_the_originals_runs_are_wildcards'),  # re-pointed r8
+    ('progress compared', "            masked = mask(PROGRESS.sub('<progress>', plain), self.source, 2000)", '            masked = mask(plain, self.source, 2000)', 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),  # re-pointed r6-opus  # re-pointed r8
     ('layout at line ends compared', "            key = ENDS.sub('', ' '.join(PLURAL.sub(r'\\1', masked).split()))", "            key = ' '.join(PLURAL.sub(r'\\1', masked).split())", 'test_a_runners_progress_and_closing_brackets_are_left_out_but_not_more'),
     ('plural -s compared', "            key = ENDS.sub('', ' '.join(PLURAL.sub(r'\\1', masked).split()))", "            key = ENDS.sub('', ' '.join(masked.split()))", 'test_counts_plurals_and_blanks_are_not_new_lines'),
-    ('marks under an input copy compared', ' or MARKS.fullmatch(line) and marks_input \\\n', ' or False \\\n', 'test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more'),
-    ('warnings compared', '            warned = bool(WARNING.match(line)) or warned and not line[:1].strip() \\\n', '            warned = False and warned and not line[:1].strip() \\\n', 'test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is'),
+    ('marks under an input copy compared', '                    or MARKS.fullmatch(line) and marks_input:', '                    or False:', 'test_a_compilers_copy_of_the_source_and_its_marks_are_left_out_but_not_more'),  # re-pointed r8
+    ('warnings compared', '            warned = (bool(WARNING.match(line))', '            warned = (False', 'test_a_warning_the_answer_gives_is_no_new_line_but_an_error_is'),  # re-pointed r8
     ('no search with every line', '            if lined or not checked.new \\\n', '            if True or not checked.new \\\n', 'test_a_new_line_above_the_same_last_line_is_searched_again'),
     ('a Rust backtrace read as errors', '    if trace:\n        text, trace = text[:trace.start()], text[trace.end():]', '    if False:\n        text, trace = text[:trace.start()], text[trace.end():]', 'test_a_rust_panic_keeps_its_program_place_in_every_form'),
     ('a drive masks the panic place', 'r"((?:[A-Za-z]:)?[^\\s:\\n][^:\\n]*):(\\d+)(?::\\d+)?:", re.M)', 'r"([^\\s:\\n][^:\\n]*):(\\d+)(?::\\d+)?:", re.M)', 'test_a_rust_panic_keeps_its_program_place_in_every_form'),
     ('an aggregate read by its last error', '    said, causes = (aggregate(lines) or chain[0]), chain[1:]', '    said, causes = chain[0], chain[1:]', 'test_every_inner_error_of_an_aggregate_counts'),
-    ('a header without its message skipped', '        if header and notes(lines[i + 1:]):', '        if False:', 'test_a_compiler_error_with_its_message_under_its_header_is_the_first'),
+    ('a header without its message skipped', '        if header and notes(lines[i + 1:], inputs):  # first error, message under header', '        if False:  # first error, message under header', 'test_a_compiler_error_with_its_message_under_its_header_is_the_first'),  # re-pointed r8
     ("a thread's error left out", '    return chains[-1] + [chain[0] for chain, hook in zip(chains[:-1], hooked) if hook]', '    return chains[-1]', 'test_a_threads_error_printed_before_the_programs_own_counts'),
-    ("a driver's line taken for the error", '    real = [i for i in telling if not WRAPPER.search(lines[i])]', '    real = telling', 'test_a_drivers_line_over_the_error_is_not_the_error'),
+    ("a driver's line taken for the error", '    real = [i for i in quiet_telling if not WRAPPER.search(lines[i])]', '    real = quiet_telling', 'test_a_drivers_line_over_the_error_is_not_the_error'),  # re-pointed r8
     ('the last error over a driver line', '        real = sorted(real + perl)[:1]', '        real = real[-1:]', 'test_a_drivers_line_over_the_error_is_not_the_error'),
     ('the middle of a long output dropped', '    middle = error_lines_in(file.read(min(size - 2 * KEEP, MIDDLE)))', "    middle = ''", 'test_an_error_line_in_the_middle_of_a_long_output_is_read'),
     ('a recursion read by where it was cut', '    all_frames = recursing(all_frames) or all_frames', '    all_frames = all_frames', 'test_deep_recursion_is_one_failure_however_deep_the_stack_was_cut'),
@@ -303,33 +303,43 @@ MUTANTS = [
     ('the first failing test may go (11)', 'return how == its_how and any(alike(first, test) for test in kept) \\', 'return how == its_how and True \\', 'test_one_failing_test_is_the_target_and_the_others_may_go'),
     ('a kept test may change (11)', '        and all(any(alike(test, answers) for test in each) for answers in kept)', '        and True', 'test_one_failing_test_is_the_target_and_the_others_may_go'),
     ('kept tests by signature only (11)', 'and (not full or whole_alike(test[1], answers[1]))', 'and True', 'test_one_failing_test_is_the_target_and_the_others_may_go'),
-    ('first test by name, not as reported (11)', "parsed = Failure(each_test, [], [], [tests[0][0]], 'tests')", "parsed = Failure(each_test, [], [], [each_test[0][0]], 'tests')", 'test_one_failing_test_is_the_target_and_the_others_may_go'),  # re-pointed r6-opus
+    ('first test by name, not as reported (11)', "        return Failure(each_test, [], [], [tests[0][0]], 'tests')", "        return Failure(each_test, [], [], [each_test[0][0]], 'tests')", 'test_one_failing_test_is_the_target_and_the_others_may_go'),  # re-pointed r6-opus  # re-pointed r8
     # r6-opus, round 6: one per new rule
-    ('own run folders not read (4d)', "            text = self.own.sub('', text)", "            text = text", 'test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling'),
-    ('saved name not read (1)', "            text = pattern.sub(kept, text)", "            text = text", 'test_the_answers_saved_name_reads_as_the_inputs_in_every_form'),
-    ("another's folder not read (4e)", "    folder = getattr(inputs, 'foreign', None) and inputs.foreign(stated(parsed))", "    folder = None", 'test_a_failure_on_another_whittles_folder_is_never_the_target'),
-    ("own root read as another's (4e)", "            if os.path.normcase(match[2]) == os.path.basename(self.temp):", "            if False:", 'test_a_failure_on_another_whittles_folder_is_never_the_target'),
-    ('any folder so named (4e)', "            if parent in self.temps:", "            if True:", 'test_a_failure_on_another_whittles_folder_is_never_the_target'),
-    ("trust takes another's folder (4e)", "    if foreign:  # tester E t11", "    if False:  # tester E t11", 'test_a_failure_on_another_whittles_folder_is_never_the_target_nor_flaky'),
+    ('own run folders not read: a relative path (4d)', "            text = self._rel_re.sub('', text)", '            text = text', 'test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart'),  # re-pointed r8
+    ('own run folders not read: an absolute path (4d)', "            text = self._abs_re.sub('', text)", '            text = text', 'test_whittle_run_folders_read_as_the_inputs_place_and_real_folders_stay_apart'),  # re-pointed r8
+    ('saved name not read (1)', '            text = pattern.sub(lambda m, r=repl: _match_case(m.group(0), r), text)', '            text = text', 'test_the_inputs_saved_name_in_any_spelling_is_no_new_line_and_a_new_one_still_is'),  # re-pointed r8
+    ("another's folder not read (4e)", '        own = work_folder_error(text, self.inputs)', '        own = None', 'test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched'),  # re-pointed r8
+    ("own root read as another's (4e)", '                elif WORK_DIR_END.match(line[m.end():]):', '                elif False:', 'test_a_failure_about_a_whittle_work_folder_is_refused_and_never_searched'),  # re-pointed r8
+    ('any folder so named (4e)', '                    if low not in ancestors:', '                    if True:', 'test_a_failure_about_the_inputs_own_folder_named_like_a_work_folder_is_not_whittles'),  # re-pointed r8
+    ("trust takes another's folder (4e)", '    if own is not None:', '    if False:', 'test_work_folder_failure_is_refused_before_searching'),  # re-pointed r8
+    ("a logger's line starts the error (2)", '            statement = [l for l in lines[start:i] if not is_log_noise(l)]', '            statement = list(lines[start:i])', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
+    ("a logger's line under a Python message taken (2)", '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]', '        block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace()]', 'test_a_loggers_line_under_a_python_message_is_not_part_of_it'),  # re-pointed r8
+    ("a logger's line is the error line (2)", '    quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling', '    quiet_telling = telling', 'test_a_loggers_line_that_looks_like_an_error_is_not_the_error_line'),  # re-pointed r8
+    ("a logger's line is the first error (2)", '                    or SUMMARY.search(plain) or is_log_noise(line) \\\n', '                    or SUMMARY.search(plain) \\\n', 'test_interleaved_log_lines_do_not_split_a_failure_and_error_logs_stay'),  # re-pointed r8
+    ("javac's copy ends the notes (4)", '                and not SOURCE_LINE.match(line) and CARET_LINE.match(lines[idx + 1]):', '                and False:', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
+    ('notes at the margin dropped (4)', '        note = NOTE_LINE.match(line)', '        note = None', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
+    ("a copy with marks compared (4)", '                if words and all(w in self.source.words for w in words):', '                if False:', 'test_compiler_detail_lines_and_missing_symbol_decide'),  # re-pointed r8
+    ("a banner's paragraph not read (3)", '                cross_blank = bool(BANNER_DIAG.match(plain) or CMAKE_ERR.match(plain))', '                cross_blank = False', 'test_an_answer_that_keeps_a_banners_heading_alone_loses_the_first_error'),  # re-pointed r8
+    ('progress needs a dot (4b)', '|[.EFsSxX]+(?=\\s*\\[\\s*\\d+%\\])|^[EF]+$)(?!\\S)', '|[.EFsSxX]+(?=\\s*\\[\\s*\\d+%\\]))(?!\\S)', 'test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines'),  # re-pointed r8
+    ('runs out unsaid (4b)', '        if set_aside is not None and runner.stopped and answer == original:', '        if False:', 'test_second_search_running_out_of_budget_says_what_happened'),  # re-pointed r8
+    ("revert's other failure unsaid (4f)", "        if other:\n            return ('so reverting just these ends this failure, though BAD - these fails '", "        if False:\n            return ('so reverting just these ends this failure, though BAD - these fails '", 'test_diff_reports_other_revert_failure_and_prefers_clean_revert'),  # re-pointed r8
+    ("a runner's own frames compared (4b)", '                    or NODE_TEST_FRAME.match(line) or PASS_LINE.match(line) \\\n', '                    or PASS_LINE.match(line) \\\n', 'test_progress_without_dots_and_node_test_bootstrap_frames_are_no_new_lines'),  # re-pointed r8
+    ("the JVM's prefix in the whole error (2)", '    rest = statement[0][first.end():] if first else statement[0]', '    rest = statement[0]', 'test_java_and_node_exceptions_keep_their_messages'),  # re-pointed r8
+    ('set order kept (5e)', '    return SET_LITERAL.sub(sort_items, text)', '    return text', 'test_random_token_with_echo_and_reordered_set_both_shrink_and_verify'),  # re-pointed r8
+]
+# written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
+# here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).
+NOT_IN_THIS_BUILD = [
+    # `whittle check` has no such rule here: it counts `whittle work folder error (...)` like any other outcome (whittlelib/check.py:12-16); only shrink and diff refuse it, before the search (whittlelib/checking.py:19-26)
     ("check on another's folder: flaky (4e)", "    if checked.foreign:", "    if False:", 'test_a_failure_on_another_whittles_folder_is_never_the_target_nor_flaky'),
-    ("a logger's line starts the error (2)", "            first = next((n for n in named_at if names_error(statement[n])),", "            first = next((n for n in [] if names_error(statement[n])),", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
-    ("a logger's lines between frames (2)", "            if statement and all(LOG_LINE.match(line) for line in statement):", "            if False:", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
-    ("a logger's line is the error line (2)", "if ERRORISH.search(lines[i]) and not LOG_LINE.match(lines[i])}", "if ERRORISH.search(lines[i])}", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
-    ("a logger's line is the first error (2)", "            and not LOG_LINE.match(plain)", "            and True", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
-    ("javac's copy ends the notes (4)", "        if at + 1 < len(lines) and MARKER.fullmatch(lines[at + 1]) and not DIAGNOSTIC.match(line):", "        if False:", 'test_a_compilers_detail_lines_under_its_error_count'),
-    ('notes at the margin dropped (4)', "        note = NOTE.match(line)", "        note = None", 'test_a_compilers_detail_lines_under_its_error_count'),
-    ("a copy with marks compared (4)", "            if marks_input and at + 1 < len(split) and MARKS.fullmatch(split[at + 1]):", "            if False:", 'test_a_compilers_detail_lines_under_its_error_count'),
-    ("first error's names ignored (3)", "                    if not any(compact(its) == key and (echoes is None or (", "                    if not any(compact(its) == key and (True or (", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
-    ("program's next lines named (3)", "            named = not keys or plain[:1] == ' ' or paragraph", "            named = True", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
-    ("a banner's paragraph not read (3)", "        if keys and not key and len(keys) == 1 and not keys[0][3]:", "        if False:", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
-    ('progress needs a dot (4b)', "            marks = PROGRESS_LINE.fullmatch(plain)", "            marks = None", 'test_a_runners_progress_is_no_new_line_with_or_without_dots'),
-    ('runs out unsaid (4b)', "        if aside and runner.stopped and not runner.interrupted:", "        if False:", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),
-    ("revert's other failure unsaid (4f)", "    if checked.verified and otherwise is not None and not reverted:", "    if False:", 'test_a_revert_that_fails_another_way_says_how'),
-    ('searches run a candidate twice (4g)', "lambda kept: alike(target, outcome_of(build(kept)))", "lambda kept: alike(target, attempt(build(kept)).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),
-    ("a runner's own frames compared (4b)", "                    or RUNNER_FRAME.match(line):", "                    or False:", 'test_a_test_runners_own_frames_are_no_new_line'),
-    ("the JVM's prefix in the whole error (2)", "                statements.append([UNCAUGHT.sub('', statement[first])] + statement[first + 1:])", "                statements.append(statement[first:])", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
+    # Lines keys every line as printed, prefix included (whittlelib/fingerprint.py:112, 155); only named() leaves it out of the message (whittlelib/fingerprint.py:393-395)
     ("the JVM's prefix in the line check (2)", "            plain = UNCAUGHT.sub('', ' ' * line[:1].isspace() + ' '.join(line.split()))", "            plain = ' ' * line[:1].isspace() + ' '.join(line.split())", 'test_a_loggers_lines_around_an_error_are_not_the_error'),
-    ('set order kept (5e)', "    text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}',\n                           text)", "    text = text", 'test_a_set_printed_in_another_order_is_the_same_failure'),
+    # Lines keeps the first error's keys only (whittlelib/fingerprint.py:186-188, 213); what an <in> stands for is compared in the strict check, whole_alike (whittlelib/fingerprint.py:546-559)
+    ("first error's names ignored (3)", "                    if not any(compact(its) == key and (echoes is None or (", "                    if not any(compact(its) == key and (True or (", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
+    # first_error() takes the lines under the first error up to a blank one, the next error or 4 lines, whatever their indent (whittlelib/fingerprint.py:326-345)
+    ("program's next lines named (3)", "            named = not keys or plain[:1] == ' ' or paragraph", "            named = True", 'test_the_first_error_keeps_what_it_names_in_every_report_shape'),
+    # each search keeps its own cache, for its rounds only (whittlelib/shrink.py:145), so a second search runs its candidates again; diff keeps no cache (whittlelib/diff.py:44-45)
+    ('searches run a candidate twice (4g)', "lambda kept: alike(target, outcome_of(build(kept)))", "lambda kept: alike(target, attempt(build(kept)).outcome)", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),
 ]
 if sys.argv[2:]:  # names to run alone (re-checking a re-pointed mutant); a name that matches none is an error
     MUTANTS = [m for m in MUTANTS if m[0] in sys.argv[2:]]

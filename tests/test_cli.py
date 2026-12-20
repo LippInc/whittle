@@ -179,6 +179,22 @@ class ShrinkTest(CliTest):
         done = subprocess.run([PY, script, os.path.join(self.dir, 'table.whittled.json')], capture_output=True)
         self.assertIn("KeyError: 'item 2'", done.stderr.decode(), out)
 
+    def test_single_line_json_loses_whole_bracketed_parts_in_few_runs(self):
+        # the bracket rounds. The item rounds (round 6) find the same answer without them, only slower: this table took
+        # 116 runs instead of 91 with -j 1, so the 250 above no longer saw them go
+        rows = [{'item 1': f'row {i}', 'item 2': i + 0.5} for i in range(16)]
+        del rows[11]['item 2']
+        path = self.write('table.json', json.dumps({'rows': rows}))  # single-line JSON
+        script = self.write('sum_items.py', 'import json, sys\n\ndef total(rows):\n    s = 0\n'
+                            '    for row in rows:\n        label = row["item 1"]\n        s += row["item 2"]\n'
+                            '    return s\nprint(total(json.load(open(sys.argv[1]))["rows"]))\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, script, '{}')  # -j 1: the same runs on every machine
+        self.assertEqual(code, 0, out)
+        self.assertIn("target: exit 1: KeyError: 'item 2' in total", out)
+        self.assertLess(len(read(os.path.join(self.dir, 'table.whittled.json'))), 30)
+        runs = int(re.search(r'in (\d+) runs', out)[1])
+        self.assertLess(runs, 100, out)
+
     def test_octal_and_consecutive_escapes_keep_their_bug(self):
         # octal (\777 vs \444) and consecutive (\x81\x82 vs \x91\x92) escapes became <path> and shrank to 0 bytes
         path = self.write('oct.txt', 'HEADER\nnoise1\nnoise2\nBAD_OCT\n')

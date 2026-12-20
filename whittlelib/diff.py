@@ -144,6 +144,7 @@ def diff(args, runner):
                 lambda chosen: alike_fin(target, outcome_of(chosen))
                 and outcome_of([e for e in edits if e not in chosen]) == 'pass',
                 lambda chosen: None,
+                quiet=True,
             )
             hit_max = cap is not None and runner.run_count >= cap
             runner.limit_search(None)
@@ -184,9 +185,22 @@ def verdict(checked, reverted, reverted_runs=()):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
         prev_what, prev_reason = checked.budget_exhausted
-        return (f'runs ran out during the stricter search before it could reduce the changes\n'
+        if checked.internal_limit is not None:
+            return (f"the stricter search hit whittle's internal {checked.internal_limit}-run cap "
+                    'before it could reduce the changes\n'
+                    f'the earlier search found {prev_what}, which was set aside because it '
+                    f'{prev_reason}\n'
+                    'if the changes cannot be reduced without changing those lines, wrap the '
+                    'command to check only the error you want (or use --any-failure if any '
+                    'non-zero exit counts)')
+        if checked.max_runs:
+            return (f'--max-runs {checked.max_runs} ran out during the stricter search before '
+                    'it could reduce the changes\n'
+                    f'the earlier search found {prev_what}, which was set aside because it '
+                    f'{prev_reason}\nraise --max-runs to finish the stricter search')
+        return ('the stricter search stopped before it could reduce the changes\n'
                 f'the earlier search found {prev_what}, which was set aside because it '
-                f'{prev_reason}\nraise --max-runs to finish the stricter search')
+                f'{prev_reason}')
     if checked.verified:
         if reverted:
             return 'other changes cause it too'

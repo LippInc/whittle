@@ -10,7 +10,7 @@ from .text import cut
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
 from .runner import PATIENCE, Late
-from .search import search_cap
+from .search import hit_internal_cap, search_cap
 
 
 # the fewest runs a search with every line in its check may take (see search_and_check)
@@ -113,18 +113,21 @@ def search_and_check(runner, target, strict, find_answer, check_answer, attempt,
     and whether the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the
     original again (see steady); `what(answer)`: the answer's size, as search_again says it."""
     lined, runs_before, first_runs, set_aside = False, runner.run_count, None, None
+    internal_budget = None
     runner.yardstick = (attempt, original)  # how a search run past the timeout times the original again
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = find_answer(alike)
         searched = runner.run_count
+        hit_internal = hit_internal_cap(runner)
         runner.limit_search(None)
         first_runs = searched - runs_before if first_runs is None else first_runs  # the first search's runs
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
-        # --max-runs ran out before the second search found anything smaller: report the answer set aside
+        # --max-runs or the stricter search's internal cap ran out before it found anything smaller
         if set_aside is not None and runner.stopped and answer == original:
-            return Checked(answer, searched, [], target, runner, budget_exhausted=set_aside)
+            return Checked(answer, searched, [], target, runner, budget_exhausted=set_aside,
+                           internal_limit=internal_budget if hit_internal else None)
         ended, done = check_answer(answer, strict)
         checked = Checked(answer, searched, ended, target, runner)
         if checked.confirmed == runner.args.runs:  # every check run failed as the target in full
@@ -135,7 +138,8 @@ def search_and_check(runner, target, strict, find_answer, check_answer, attempt,
             # a search with every line in its check takes at most twice the first's runs (LINED_RUNS at least): where
             # each run prints a line the original never did, it tries every candidate
             lined = True
-            runner.limit_search(max(2 * first_runs, LINED_RUNS))
+            internal_budget = max(2 * first_runs, LINED_RUNS)
+            runner.limit_search(internal_budget)
             continue
         if done or strict:  # the mode is done with it, or whole errors were compared already: NOT verified
             return checked
@@ -143,7 +147,8 @@ def search_and_check(runner, target, strict, find_answer, check_answer, attempt,
             return checked  # no second search would help, or there is no room for one (see search_again)
         set_aside = (what(answer), checked.how_it_differs())
         strict = True  # once: a second answer that fails otherwise is NOT verified
-        runner.limit_search(max(2 * first_runs, LINED_RUNS) if lined else None)
+        internal_budget = max(2 * first_runs, LINED_RUNS) if lined else None
+        runner.limit_search(internal_budget)
 
 
 class Outcomes:
@@ -231,10 +236,13 @@ class Checked:
     when every run failed as the target in full, what one printed that the original never did
     (Lines.new), else ''."""
 
-    def __init__(self, answer, searched, ended, target, runner, budget_exhausted=None):
+    def __init__(self, answer, searched, ended, target, runner, budget_exhausted=None,
+                 internal_limit=None):
         self.answer, self.searched, self.ended, self.target = answer, searched, ended, target
         self.interrupted = runner.interrupted
         self.budget_exhausted = budget_exhausted
+        self.internal_limit = internal_limit
+        self.max_runs = runner.args.max_runs
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))

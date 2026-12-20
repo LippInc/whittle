@@ -428,9 +428,22 @@ def verdict(checked, runner):
         return f'not verified: stopped by {runner.why}'
     if checked.budget_exhausted:
         prev_what, prev_reason = checked.budget_exhausted
-        return (f'NOT verified: runs ran out during the stricter search before it could shrink '
-                f'the input\nthe earlier search found {prev_what}, which was set aside because '
-                f'it {prev_reason}\nraise --max-runs to finish the stricter search')
+        if checked.internal_limit is not None:
+            return (f"NOT verified: the stricter search hit whittle's internal "
+                    f'{checked.internal_limit}-run cap before it could shrink the input\n'
+                    f'the earlier search found {prev_what}, which was set aside because '
+                    f'it {prev_reason}\n'
+                    'if the input cannot shrink without changing those lines or numbers, wrap the '
+                    'command to check only the error you want (or use --any-failure if any '
+                    'non-zero exit counts)')
+        if checked.max_runs:
+            return (f'NOT verified: --max-runs {checked.max_runs} ran out during the stricter '
+                    f'search before it could shrink the input\n'
+                    f'the earlier search found {prev_what}, which was set aside because '
+                    f'it {prev_reason}\nraise --max-runs to finish the stricter search')
+        return ('NOT verified: the stricter search stopped before it could shrink the input\n'
+                f'the earlier search found {prev_what}, which was set aside because '
+                f'it {prev_reason}')
     if checked.verified:
         return f'{checked.label}: fails as the target in {checked.confirmed}/{runs} runs'
     if checked.new:

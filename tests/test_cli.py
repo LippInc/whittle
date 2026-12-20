@@ -1346,8 +1346,8 @@ class DiffTest(CliTest):
 
     def test_a_diff_search_again_runs_no_candidate_the_first_search_ran(self):
         # the same as shrink's: the second search of a diff takes the outcome of a candidate the first one ran from the
-        # first's run, and runs only the others. diff --env, where a candidate is the set of variables chosen (a file
-        # diff's rounds make new changes for most candidates). BAD fails on T_A2's value; GOOD + T_A1's fails on another
+        # first's run, and runs only the others. diff --env, where a candidate is the set of variables chosen (two
+        # files: the test after this one). BAD fails on T_A2's value; GOOD + T_A1's fails on another
         # one: searched again. 20 runs with each candidate run once, 23 when the second search runs them again
         alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
         prog = self.write('prog.py', 'import os\n'
@@ -1362,6 +1362,25 @@ class DiffTest(CliTest):
         self.assertIn('so whittle searches again from the start, comparing whole errors', out)
         self.assertIn('1 of 10 changes cause it', out)
         self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 21, out)
+
+    def test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran(self):
+        # the same for two files (mutant worker's lead, r8): the by-hunk round refined every edit a second time, so no
+        # candidate from round 2 on was known again by diff's memory and the second search ran them all again. Ten
+        # one-line changes, each between kept lines; the answer is A2's. 24 runs here, 27 when they run again
+        alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
+
+        def prog(a1, a2, f):
+            lines = [f'A1 = {a1!r}\n', '# keep\n', f'A2 = {a2!r}\n', '# keep\n']
+            for i in range(8):
+                lines += [f'F{i} = {f}\n', '# keep\n']
+            return ''.join(lines) + 'for v in (A2, A1):\n    if v != "ok":\n        raise ValueError(f"bad value {v!r}")\n'
+        good, bad = self.write('g.py', prog('ok', 'ok', 0)), self.write('b.py', prog(beta, alpha, 1))
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle searches again from the start, comparing whole errors', out)
+        self.assertIn('1 of 10 changes cause it', out)
+        self.assertIn(f"+ A2 = '{alpha}'", out)
+        self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 25, out)
 
     def test_a_second_search_that_would_run_out_of_runs_is_not_begun(self):
         # --max-runs 19 pays for the first search and its check, not for a second search: the first answer, which fails

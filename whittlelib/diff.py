@@ -221,9 +221,11 @@ def file_changes(args, runner):
     slots, groups = plan(good, bad)
     good_lines = {i: good[s.old].splitlines(True) for i, s in enumerate(slots)
                   if not s.whole_file and s.old in good}
-    by_file = [[line for edit in group for line in refine(edit, good_lines.get(edit.slot))]
-               for group in groups]
-    by_hunk = [refine(edit, good_lines.get(edit.slot)) for group in groups for edit in group]
+    # each edit refined once: the rounds share its pieces, so diff's memory of outcomes (keyed by which pieces a
+    # candidate holds) knows a candidate again in a later round or the search again
+    refined = [[refine(edit, good_lines.get(edit.slot)) for edit in group] for group in groups]
+    by_file = [[line for pieces in group for line in pieces] for group in refined]
+    by_hunk = [pieces for group in refined for pieces in group]
     edits = [edit for part in by_file for edit in part]
     rounds = [coarse(by_file), coarse(by_hunk)]
     rounds += nested(edits, lambda edit: (edit.added or [b''])[0])  # then blocks of the lines put in

@@ -49,12 +49,17 @@ def diff(args, runner):
     ran = Outcomes(attempt)  # each candidate's outcome, for every search: none runs twice
     number = {id(edit): n for n, edit in enumerate(edits)}
 
-    def outcome_of(chosen):
-        """A candidate's outcome, remembered; GOOD itself (no change chosen) runs again each time: that is how a
-        GOOD that starts to fail during the search is caught."""
+    def remembered(chosen):
+        """The key a candidate's outcome is remembered by, or None: GOOD itself (no change chosen) runs again each
+        time, which is how a GOOD that starts to fail during the search is caught."""
         key = tuple(number.get(id(edit), -1) for edit in chosen)
+        return None if not key or -1 in key else key
+
+    def outcome_of(chosen):
+        """A candidate's outcome, remembered (see remembered)."""
+        key = remembered(chosen)
         # keyed by where candidates run too: one from a copy never stands in for one in BAD's place
-        if not key or -1 in key:
+        if key is None:
             return attempt(chosen).outcome
         return ran((changes.where(), key), chosen)
 
@@ -62,7 +67,7 @@ def diff(args, runner):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
         def fails(chosen):
             outcome = outcome_of(chosen)
-            return runner.count_slip(outcome, alike(target, outcome))
+            return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))
 
         runner.start_search()
         answer = reduce(runner, changes.rounds, edits, fails, lambda chosen: None)

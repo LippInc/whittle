@@ -156,6 +156,7 @@ class Runner:
         self.inputs = None  # InputScope: files belonging to the input whose stack frame line numbers stay masked
         self.limit = None  # the run count a search may reach besides --max-runs (see limit_search)
         self.slipped = 0  # candidates of this search that failed another way than the target (see count_slip)
+        self.slip_seen = set()  # the keys of those already counted: a remembered candidate asked about again is one
         self.slipping = threading.Lock()  # runs are judged on worker threads
         self.watches = []  # places.Watch: the user's folders, looked at around each run
         self.timed = None  # (the slowest of trust()'s runs, the timeout it set), when it set one (no --timeout)
@@ -183,14 +184,19 @@ class Runner:
     def start_search(self):
         """A search begins: it counts the candidates that failed another way from none."""
         self.slipped = 0
+        self.slip_seen = set()
 
-    def count_slip(self, outcome, alike):
+    def count_slip(self, outcome, alike, key=None):
         """The search's verdict on a candidate (`alike`: it ended as the target did): a candidate that failed, but not as
         the target did, is counted: it was a different failure, and the search did not take it. One that passed (or,
-        with --match, did not match) is not. Returns `alike`."""
+        with --match, did not match) is not. `key`: the candidate, when its outcome is remembered and the search may
+        ask about it again: counted once. Returns `alike`."""
         if not alike and outcome not in ('pass', 'no match'):
             with self.slipping:
-                self.slipped += 1
+                if key is None or key not in self.slip_seen:
+                    self.slipped += 1
+                    if key is not None:
+                        self.slip_seen.add(key)
         return alike
 
     def slip_line(self):

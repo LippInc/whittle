@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -149,6 +150,50 @@ class AnswerTest(unittest.TestCase):
 
     def test_the_runner_keeps_its_runs_under_one_name(self):
         self.assertFalse(hasattr(runner.Runner, 'runs'))
+
+    def test_diff_counts_a_candidate_it_asks_about_again_once(self):
+        # Two added checks; the second one is the target. The block rounds and then the line rounds ask about some
+        # candidates that failed another way twice (measured on this shape: once). run.py logs every run that ends
+        # in anything but the target; the search is the only one (BAD minus the answer passes), so the line must count
+        # exactly the different candidates in that log.
+        seen = os.path.join(self.logs, 'seen.log')
+        run = self.write('run.py', 'import sys\ntext = open(sys.argv[1]).read()\ntry:\n'
+                         '    exec(compile(text, sys.argv[1], "exec"), {"__name__": "__main__"})\n'
+                         'except BaseException as error:\n'
+                         '    if not (isinstance(error, ValueError) and "over the limit" in str(error)):\n'
+                         '        open(sys.argv[2], "a").write(text.replace("\\n", "|") + "\\n")\n'
+                         '    raise\n')
+        tail = '    return x\n\n\nprint(check(5, 3))\n'
+        good = self.write('good.py', 'def check(x, limit=None):\n' + tail)
+        bad = self.write('bad.py', 'def check(x, limit=None):\n'
+                         '    if limit is not None and not isinstance(limit, int):\n        raise TypeError(\n'
+                         '            "limit must be an int"\n        )\n    if x > limit:\n        raise ValueError(\n'
+                         '            f"{x} is over the limit"\n        )\n' + tail)
+        code, out = whittle('diff', good, bad, '-j', '1', '--', PY, run, '{}', seen)
+        self.assertEqual(code, 0, out)
+        self.assertIn('4 of 8 changes cause it', out)
+        self.assertNotIn('another way:', out)  # no clean-revert search: every logged run was a candidate of the one search
+        other_ways = len(set(self.log_of('seen.log')))
+        self.assertGreater(other_ways, 1)
+        self.assertRegex(out, rf'\n{other_ways} candidates failed another way and were not taken\n')
+
+
+class SlipCountTest(unittest.TestCase):
+    def test_a_remembered_candidate_asked_about_again_is_counted_once(self):
+        # diff remembers each candidate's outcome, and a later round can ask about the same changes again (measured:
+        # 17 repeats across the diff tests): the line counts candidates, not questions
+        counter = runner.Runner.__new__(runner.Runner)
+        counter.slipping = threading.Lock()
+        counter.start_search()
+        for key in [(0,), (0,), (1, 2), (0,), None, None]:  # None: a candidate that runs again each time (GOOD)
+            counter.count_slip('exit 1: KeyError', False, key)
+        counter.count_slip('pass', False, (3,))
+        counter.count_slip('exit 1: ValueError', True, (4,))
+        self.assertEqual(counter.slipped, 4)
+        self.assertEqual(counter.slip_line(), '4 candidates failed another way and were not taken')
+        counter.start_search()  # a second search counts from none, even a key the first one counted
+        counter.count_slip('exit 1: KeyError', False, (0,))
+        self.assertEqual(counter.slip_line(), '1 candidate failed another way and was not taken')
 
 
 if __name__ == '__main__':

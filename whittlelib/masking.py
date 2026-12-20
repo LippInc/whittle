@@ -6,14 +6,16 @@ import re
 from .text import cut
 
 
-QUOTED = re.compile(r"(?<!\\)\B(?:'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")  # straight
-#   quotes (with \' / \" escapes inside): one next to a letter (can't) starts no value; curly/guillemets/backticks pair
+# straight quotes (with \' / \" escapes inside): one next to a letter (can't) starts no value; curly quotes, guillemets
+# and backticks pair
+QUOTED = re.compile(r"(?<!\\)\B(?:'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")\B|‘[^’\n]*’|“[^”\n]*”|«[^»\n]*»|`[^`\n]*`")
 KEPT_QUOTE = re.compile(r'[^\W\d][\w.-]*(?: \w[\w.-]*)*')  # a key or short phrase kept in the fingerprint
+# a status keeps its number: `exit status 99` names a failure (a crash, not a usage error), where other numbers are
+# sizes, counts or places
 STATUS = re.compile(r'\b(?:exit(?:ed)?(?: with)?(?: status| code)?|status|code|errno|signal|rc|returncode)\s*[=:]?\s*-?\d+',
-                    re.I)  # `exit status 99` names a failure (a crash, not a usage error), where other numbers are
-#                            sizes, counts or places: it is kept
-# compiler detail lines naming the missing symbol or package/class (javac `symbol:`/`location:`,
-# ghc `not in scope:`): never masked to <in> or <path>
+                    re.I)
+# compiler detail lines naming the missing symbol or package/class (javac `symbol:`/`location:`, ghc `not in scope:`):
+# never masked to <in> or <path>
 SYMBOL_DETAIL = re.compile(
     r'\b(?:symbol:\s+\w+\s+[\w.$<>()\[\], ]{1,80}?(?=\s+location:|\n|$)'
     r'|location:\s+\w+\s+[\w.$<>]{1,80}'
@@ -31,8 +33,9 @@ KEEPABLE = re.compile(
 VOLATILE_FIRST = [  # blanked out before kept quoted text is set aside (so a quoted uuid or temp name becomes <str>)
     (r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', '<uuid>'),
     (r'0x[0-9a-f]+', '<hex>'),
-    (r'(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),  # an id or hash without 0x (`d4c3cd8c91a0`, a git
-    #   commit): seven or more hex digits, a letter and a digit among them. N, as a random one of digits alone reads
+    # an id or hash without 0x (`d4c3cd8c91a0`, a git commit): seven or more hex digits, a letter and a digit among
+    # them. N, as a random one of digits alone reads
+    (r'(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,}(?![0-9a-z])', 'N'),
     (r'\btmp[a-z0-9_]{8}\b', '<tmp>'),  # Python's temp names (tempfile): random, yet word-like
     (r"(?<=\bname=)(['\"])(Task|Thread|Worker)-\d+\1", r'\1\2-N\1'),  # asyncio Task-N / Thread-N
     (r'\b(Thread|PoolWorker|ForkPoolWorker|SpawnProcess)-\d+\b', r'\1-N'),  # thread/pool worker ids
@@ -158,20 +161,22 @@ def has_missing_key(text, key_error=False):
 
 def mask(text, source=None, size=None, key_error=False, numbers=False):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
-    included) and numbers (which covers times and dates too). A quote next to a letter (can't) starts no value.
-    A quoted word or short phrase stays (at most 40 characters of word tokens — a letter (any script: 'žanr' drifted
-    to 'šokk') or _, then letters, digits, _ . - — separated by single spaces: a key, a name, a type, a module):
-    `KeyError: 'price'` and `KeyError: 'name'` are two bugs, and shrinking drifted from the first to the second while
-    both read `KeyError: <str>`; letters and _ alone still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps
-    its digits too (masking digits inside quotes let 'col1' drift to 'col2', and masking spaces let 'first name' drift
-    to 'last name'), while Python's own temp names (tmp + 8 random characters) are masked as <tmp> first. A missing key
-    or property name stays at any length (and never reads `<in>` in strict mode, so shrinking a long missing key to `''`
-    or a prefix is another failure). A bare backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by
-    another path component stays intact (masked as paths, `\\z` and `\\q` read the same). A status (`exit status 99`)
-    keeps its number: a crash and a usage error differ only there.
+    included) and numbers (which covers times and dates too), and keep what names the failure. With `source` (a
+    Source: the input) the mask is the strict one of the final check, and gives a Whole cut to `size` characters.
 
-    With `source` (a Source: the input), the mask is the strict one of the final check, and gives a Whole, cut to
-    `size` characters: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
+    What stays: a quote next to a letter (can't) starts no value. A quoted word or short phrase stays (at most 40
+    characters of word tokens — a letter (any script: 'žanr' drifted to 'šokk') or _, then letters, digits, _ . - —
+    separated by single spaces: a key, a name, a type, a module): `KeyError: 'price'` and `KeyError: 'name'` are two
+    bugs, and shrinking drifted from the first to the second while both read `KeyError: <str>`; letters and _ alone
+    still let 'tax-rate' drift to 'unit-price'. Kept quoted text keeps its digits too (masking digits inside quotes let
+    'col1' drift to 'col2', and masking spaces let 'first name' drift to 'last name'), while Python's own temp names
+    (tmp + 8 random characters) are masked as <tmp> first. A missing key or property name stays at any length (and never
+    reads `<in>` in strict mode, so shrinking a long missing key to `''` or a prefix is another failure). A bare
+    backslash escape (`\\z`, `\\x81`, `\\u00e9`, `\\N{...}`) not followed by another path component stays intact (masked
+    as paths, `\\z` and `\\q` read the same). A status (`exit status 99`) keeps its number: a crash and a usage error
+    differ only there.
+
+    The strict mask: a quoted value reads <in> only when it was copied from the input (it shrinks with the input);
     any other quoted text stays, of any length. A word copied from the input reads <in> too, and so does a run of
     such words: a message that repeats a long input unquoted differed in full between the original and every answer,
     and the second search found nothing. Each <in> keeps the text it stands for (`echoes`): `KeyError: <in>` alone

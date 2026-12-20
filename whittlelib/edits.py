@@ -5,9 +5,10 @@ import itertools
 from typing import NamedTuple
 
 
-PRECISE_DIFF = 2_000  # lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur
-#                       all over (blank lines, `},`) out of its search for anchors, which matched every pair of them:
-#                       two 160,000-line JSON files took minutes, now 0.13 s, with the same two edits found
+# lines: up to this, files are diffed line for line; past it, difflib leaves lines that recur all over (blank lines,
+# `},`) out of its search for anchors, which matched every pair of them: two 160,000-line JSON files took minutes, now
+# 0.13 s, with the same two edits found
+PRECISE_DIFF = 2_000
 
 
 class Slot(NamedTuple):
@@ -93,29 +94,35 @@ def _line_similarity(old_line, new_line):
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
+# what the best pairing of old_lines[i:] with new_lines[j:] does first (see _pair_lines)
+SKIP_OLD, SKIP_NEW, PAIR = 1, 2, 3  # leave old line i unpaired; leave new line j unpaired; pair the two
+
+
 def _pair_lines(old_lines, new_lines):
     """Order-preserving maximum-score pairing [(old_idx, new_idx), ...] of similar lines."""
     m, n = len(old_lines), len(new_lines)
     if m * n > 2500:
         return []
-    dp = [[0.0] * (n + 1) for _ in range(m + 1)]
-    take = [[0] * (n + 1) for _ in range(m + 1)]
+    # best_score[i][j]: the highest total similarity of a pairing of old_lines[i:] with new_lines[j:];
+    # first_step[i][j]: what that pairing does first
+    best_score = [[0.0] * (n + 1) for _ in range(m + 1)]
+    first_step = [[0] * (n + 1) for _ in range(m + 1)]
     for i in range(m - 1, -1, -1):
         for j in range(n - 1, -1, -1):
-            best, act = dp[i + 1][j], 1
-            if dp[i][j + 1] > best:
-                best, act = dp[i][j + 1], 2
+            best, step = best_score[i + 1][j], SKIP_OLD
+            if best_score[i][j + 1] > best:
+                best, step = best_score[i][j + 1], SKIP_NEW
             sim = _line_similarity(old_lines[i], new_lines[j])
-            if sim >= 0.45 and sim + dp[i + 1][j + 1] > best:
-                best, act = sim + dp[i + 1][j + 1], 3
-            dp[i][j], take[i][j] = best, act
+            if sim >= 0.45 and sim + best_score[i + 1][j + 1] > best:
+                best, step = sim + best_score[i + 1][j + 1], PAIR
+            best_score[i][j], first_step[i][j] = best, step
     pairs, i, j = [], 0, 0
     while i < m and j < n:
-        if take[i][j] == 3:
+        if first_step[i][j] == PAIR:
             pairs.append((i, j))
             i += 1
             j += 1
-        elif take[i][j] == 1:
+        elif first_step[i][j] == SKIP_OLD:
             i += 1
         else:
             j += 1
@@ -136,18 +143,20 @@ def refine(edit, before=None):
     if before is not None and end > start and added:
         pairs = _pair_lines(before[start:end], added)
         if pairs:
-            out, prev_o, prev_n = [], 0, 0
-            for oi, ni in pairs:
-                for k in range(prev_o, oi):
-                    out.append(Edit(slot, kind, start + k, start + k + 1, (), at + prev_n))
-                for m in range(prev_n, ni):
-                    out.append(Edit(slot, kind, start + oi, start + oi, (added[m],), at + m))
-                out.append(Edit(slot, kind, start + oi, start + oi + 1, (added[ni],), at + ni))
-                prev_o, prev_n = oi + 1, ni + 1
-            for k in range(prev_o, end - start):
-                out.append(Edit(slot, kind, start + k, start + k + 1, (), at + prev_n))
-            for m in range(prev_n, len(added)):
-                out.append(Edit(slot, kind, end, end, (added[m],), at + m))
+            # old_at, new_at: a paired line's place in the block's old and new lines; next_old, next_new: the first
+            # line on each side not yet given an edit. Lines between two pairs go (old) or come (new) one by one.
+            out, next_old, next_new = [], 0, 0
+            for old_at, new_at in pairs:
+                for k in range(next_old, old_at):
+                    out.append(Edit(slot, kind, start + k, start + k + 1, (), at + next_new))
+                for k in range(next_new, new_at):
+                    out.append(Edit(slot, kind, start + old_at, start + old_at, (added[k],), at + k))
+                out.append(Edit(slot, kind, start + old_at, start + old_at + 1, (added[new_at],), at + new_at))
+                next_old, next_new = old_at + 1, new_at + 1
+            for k in range(next_old, end - start):
+                out.append(Edit(slot, kind, start + k, start + k + 1, (), at + next_new))
+            for k in range(next_new, len(added)):
+                out.append(Edit(slot, kind, end, end, (added[k],), at + k))
             return out
     gone = [Edit(slot, kind, j, j + 1, (), at) for j in range(start, end)]
     return gone + [Edit(slot, kind, end, end, (line,), at + k) for k, line in enumerate(added)]

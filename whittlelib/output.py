@@ -13,13 +13,15 @@ from .masking import mask
 
 NAME = r'[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Failure|Fault)'  # a usual exception name, looked for on any line
 EXCEPTION = re.compile(rf'\b{NAME}\b')
+# `Name: message` in a line (PHP's `Uncaught X: ...`), Elixir's `** (Name) message` (any name), and in pytest's
+# `E   pkg.Name: message` lines a name of any form. The message ends at the line's last non-blank (`.+?\s*$` rescanned
+# the blanks at every step: 130,000 spaces took 80 s)
 SAID = re.compile(rf'(?:(?:^E\s+|^\*\*\s+\()(?:\w+\.)*(?P<any>[A-Z]\w*)|(?<![\w.])(?:\w+\.)*(?P<usual>{NAME}))'
-                  r'(?:: |\) )(?P<said>.*\S)', re.M)  # `Name: message` in a line (PHP's `Uncaught X: ...`),
-#   Elixir's `** (Name) message` (any name), and in pytest's `E   pkg.Name: message` lines a name of any form. The
-#   message ends at the line's last non-blank (`.+?\s*$` rescanned the blanks at every step: 130,000 spaces took 80 s)
+                  r'(?:: |\) )(?P<said>.*\S)', re.M)
+# `pkg.Name [CODE]: ` or Elixir's `** (Name)`; a name in lower case only after its module (`struct.error: ...`, not
+# `Caused by: ...`)
 NAMED = re.compile(r'(?<![\w$.])(?:[\w$]+\.)*((?:(?<=\.)[a-z]|[A-Z_$])[\w$]*(?: \[[\w.-]+\])?):(?=\s|$)'
-                   r'|^\*\*\s+\((?:[\w.]+\.)*([A-Z]\w*)\)(?=\s|$)')  # `pkg.Name [CODE]: ` or Elixir `** (Name)`
-#   a name in lower case only after its module (`struct.error: ...`, not `Caused by: ...`)
+                   r'|^\*\*\s+\((?:[\w.]+\.)*([A-Z]\w*)\)(?=\s|$)')
 PY_FRAME = re.compile(r'File "[^"]*", line \d+, in (\S+)')  # Python prints the innermost frame last
 PY_FRAME_LOC = re.compile(r'File "([^"]+)", line (\d+), in (\S+)')
 AT_FRAME = re.compile(r'^\s+at (?:async )?([\w.$<>]+)[ (]', re.M)  # JavaScript and Java print it first
@@ -46,21 +48,22 @@ RUST_FRAME = re.compile(r'^\s*\d+: (\S.*)\n\s+at ((?:[A-Za-z]:)?[^\n:]+):(\d+)',
 RUST_RUNTIME = re.compile(r'^(?:<|enum2\$<|)(?:std|core|alloc|panic_\w+)::|^__rust|^rust_'
                           r'|[/\\](?:rustc|\.cargo)[/\\]')  # Rust's library: a function or a path
 PYTEST_LOC = re.compile(r'^([^\s:\n][^:\n]*\.py):(\d+): (?:in (\S+)|[A-Z]\w*)', re.M)
-FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')  # a
-#   frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
-#   `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
-BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')  # Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s
-#   `--- End of inner exception ...`: part of a stack only right under a frame (a log's `  --- checking ---` is not)
+# a frame printed under its error (JavaScript, Java, C#: `at f (x.js:3:9)`, `at A.f(A.java:3)`, `at x.js:3:9`; Ruby:
+# `from x.rb:3:in`; Elixir: `balances.exs:8: Mod.fun/1`; not a source line `at = f(x)`)
+FRAME_LINE = re.compile(rf'\s+(?:at (?:(?:async|new) )?[^\s()]+(?: \[as \S+\])? ?\(|at \S+:\d|from \S+:\d+:in |{ELIXIR_FRAME})')
+# Java's `... 3 more`, Node's `... 5 lines matching ...`, C#'s `--- End of inner exception ...`: part of a stack only
+# right under a frame (a log's `  --- checking ---` is not)
+BETWEEN_FRAMES = re.compile(r'\s+(?:\.\.\. |--- )')
 CAUSE_MARK = re.compile(r'\s*(?:Caused by:|\[cause\]:|Suppressed:)')  # Java's and Node's causes, printed after the error
 TRACEBACK = 'Traceback (most recent call last):'
-# a thread's or a task's traceback, printed before the program's own: its error is part of the
-# failure (a worker's KeyError under `RuntimeError: N workers failed`)
+# a thread's or a task's traceback, printed before the program's own: its error is part of the failure (a worker's
+# KeyError under `RuntimeError: N workers failed`)
 THREAD_HOOK = re.compile(r'(?:Exception in thread .*|Exception ignored in thread .*'
                          r'|Task exception was never retrieved|future: <Task .*)$')
 CHAINED = re.compile(r'^(?:The above exception was the direct cause of the following exception|During handling of the '
                      r'above exception, another exception occurred):$', re.M)  # Python's line between two tracebacks
-# pytest's (`x.py::t`) and unittest's (`t (mod.T)`) summary lines; not `FAILED (failures=1)`, nor a
-# script's `ERROR: Failed to ...`
+# pytest's (`x.py::t`) and unittest's (`t (mod.T)`) summary lines; not `FAILED (failures=1)`, nor a script's `ERROR:
+# Failed to ...`
 FAILED_TEST = re.compile(r'^(?:FAILED|ERROR|FAIL:|ERROR:)\s+(?!\()(\S*(?:::|\.py)\S*|\S+(?= \())',
                          re.M)
 ERRORISH = re.compile(r'error|exception|panic|fatal|assert|abort|fail', re.I)
@@ -71,16 +74,20 @@ SUMMARY = re.compile(
     r'|^\s*(?:build|tests?|check|run|command|suite)\s+failed\b(?:\s+in\b|\s+with\b|\s*$)',
     re.I,
 )  # a count of errors (`1 error generated.`, `Found 2 errors`) or runner summary (`error: test failed`), not a place (`21:1  error  eval ...`)
+# a compiler's or linter's error line (gcc, clang, mypy, javac, tsc, csc/MSBuild, rustc/cargo, ESLint) in one of five
+# forms, each with its kind in a group of its own: `x.c:3:5: error` (colon), `x.ts:3:5 - error TS2322` (dash),
+# `x.cs(25,3): error CS0103` (paren), `error[E0308]` with no place (bare), ESLint's `  21:1  error` (eslint). The
+# `message` after it ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
 DIAGNOSTIC = re.compile(
     r'^(?:\s*(?:(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:\s+'
-    r'((?:fatal )?error(?:\[[\w-]+\])?)'
-    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(error(?:\s+[\w-]+)?)'
-    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+((?:fatal )?error(?:\s+[\w-]+)?)'
-    r'|((?:fatal )?error(?:\[[\w-]+\])?)):'
-    r'|\s+\d+:\d+\s+(error))\s+(\S(?:.*\S)?)',
+    r'(?P<colon>(?:fatal )?error(?:\[[\w-]+\])?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?\s+-\s+(?P<dash>error(?:\s+[\w-]+)?)'
+    r'|(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*\(\d+(?:,\d+)?\):\s+(?P<paren>(?:fatal )?error(?:\s+[\w-]+)?)'
+    r'|(?P<bare>(?:fatal )?error(?:\[[\w-]+\])?)):'
+    r'|\s+\d+:\d+\s+(?P<eslint>error))\s+(?P<message>\S(?:.*\S)?)',
     re.M,
-)  # gcc, clang, mypy, javac, tsc, csc/MSBuild, rustc/cargo, ESLint diagnostics
-#    The message ends at its last non-blank (`(\S.*?)\s*$` took 75 s on 130,000 spaces)
+)
+DIAGNOSTIC_KINDS = ('colon', 'dash', 'paren', 'bare', 'eslint')  # the groups that hold the kind: one has it
 # ghc's `x.hs:18:27: error:` with its message on the indented lines under it
 HEADER = re.compile(r'(?:[A-Za-z]:[\\/])?[^\s:\r\n][^:\r\n]*:\d+(?::\d+)?:'
                     r'\s+((?:fatal )?error):\s*$')
@@ -95,6 +102,7 @@ TOOL_ERROR = re.compile(
     r'^\s*(?!error\b)[\w.-]+:\s+((?:fatal\s+)?error)(?:\s*\([^)]*\))?:\s+(\S(?:.*\S)?)$', re.I
 )
 DIAG_ERR = re.compile(r'^\s*(?:fatal\s+)?error(?:\[[\w-]+\])?:\s+\S')
+# a test runner's assertion line (bun, jest: `Expected: 0`, `Received: 1900`); fingerprint.py reads it too
 ASSERT_LINE = re.compile(r'^\s*(?:Expected|Received|Actual)(?: value)?:\s')
 # linter coded errors without the word `error` (flake8 `F821`, pylint `E0602:`, ruff `E402`)
 LINT_DIAG = re.compile(
@@ -106,10 +114,9 @@ NOTE_LINE = re.compile(
     r'(?P<kind>=\s*(?:note|help)|note|help):\s+(?P<msg>\S(?:.*\S)?)$',
     re.I,
 )
-CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo
+CARET_LINE = re.compile(r'^\s*[\^~][\s^~-]*$')  # bare caret/tilde marker under source echo (see fingerprint.MARKS)
 SPAN_ARROW = re.compile(r'^\s*-->\s+((?:[A-Za-z]:)?[^\s:\r\n][^:\r\n]*):(\d+)(?::\d+)?\s*$')
-# a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c,
-# `failed to ...`)
+# a driver's or a script's own line over the error (make, ninja, npm, gradle, maven, perl -c, `failed to ...`)
 WRAPPER = re.compile(
     r'^\s*(?:g?make(?:\[\d+\])?: \*\*\*|ninja: build stopped|npm (?:ERR!|error)'
     r'|(?:yarn|pnpm)\b.*\b(?:failed|ERR)|(?:error )?Command failed|FAILURE: Build failed'
@@ -118,9 +125,11 @@ WRAPPER = re.compile(
     r'|\bld returned \d+ exit status|linker command failed with exit code|symbol\(s\) not found for architecture',
     re.I,
 )
-# a linker's own errors, which say no `error:` (tester D t22): GNU ld/gold/mold `x.c:(.text+0x1b): undefined
-# reference to `f'`, `multiple definition of`, `cannot find -lm`; Apple's ld `Undefined symbols for architecture
-# arm64:` over `  "_f", referenced from:`; MSVC's `x.obj : error LNK2019: unresolved external symbol f ...`
+# a linker's own errors, which say no `error:` (with two symbols missing, every link failure read as gcc's last line,
+# `collect2: error: ld returned 1 exit status`, and an answer missing only the second symbol was verified): GNU
+# ld/gold/mold `x.c:(.text+0x1b): undefined reference to `f'`, `multiple definition of`, `cannot find -lm`; Apple's ld
+# `Undefined symbols for architecture arm64:` over `  "_f", referenced from:`; MSVC's `x.obj : error LNK2019:
+# unresolved external symbol f ...`
 LINK_ERROR = re.compile(r'(?:^|:\s)\s*((?:undefined reference to|multiple definition of)\s+\S.*?|cannot find -l\S.*?)'
                         r'\s*$')
 APPLE_UNDEFINED = re.compile(r'^\s*Undefined symbols for architecture [\w-]+:\s*$')
@@ -142,7 +151,7 @@ TEST_LINE = re.compile(r'(?:FAILED|ERROR)\s+\S*::|(?:FAIL|ERROR): \S+ \(')  # py
 
 ERROR_NAME = re.compile(rf'(?:{NAME}|Error|Exception)(?: \[[\w.-]+\])?')  # `TypeError`, `Error`, `AssertionError [E]`
 RUBY_HEAD = re.compile(r":in [`'][^'\n]*': .*\((?:[A-Z]\w*::)*[A-Z]\w*\)\s*$")  # x.rb:2:in 'f': message (RuntimeError)
-MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copies, above the error
+MARKER = re.compile(r'\s*[\^~]+\s*')  # Node's ^ under the source line it copied, above the error (fingerprint.MARKS)
 # Python's ExceptionGroup
 GROUP = re.compile(r'\s*\+ Exception Group Traceback \(most recent call last\):\s*$')
 # `| ValueError: x`, not `|   File ...` under it
@@ -231,7 +240,6 @@ class InputScope:
         self.raw_names = [n for n in names if n]
         self.relative_is_input = relative_is_input
         self.kept_dirs = set()
-        self.run_roots = set()
         self.ancestors = set()
         self._add_ancestors(os.getcwd())
         for p in paths:
@@ -258,26 +266,12 @@ class InputScope:
             self._add_ancestors(path)
             self._build_normalizers()
 
-    def add_run_root(self, folder):
-        """Record an additional staging folder root if staging ever runs outside `temp`."""
-        if not folder:
-            return
-        norm = os.path.normcase(os.path.abspath(folder))
-        if norm != self.temp and norm not in self.run_roots:
-            try:
-                if os.path.commonpath([self.temp, norm]) == self.temp:
-                    return
-            except ValueError:
-                pass
-            self.run_roots.add(norm)
-            self._build_normalizers()
-
     def _build_normalizers(self):
         """Compile regexes that strip this whittle's work/run folder prefixes (in absolute,
         relative, slash, backslash, and dotted module spellings) and map saved answer name
         spellings back to the original input's name."""
         roots = []
-        for root in [self.temp, self.real_temp] + sorted(self.run_roots):
+        for root in [self.temp, self.real_temp]:
             if root and root not in roots:
                 roots.append(root)
         # 1. Exact absolute temp root (may hold spaces in user profile path), + optional run subdir
@@ -315,7 +309,7 @@ class InputScope:
                 )
         self._rel_re = re.compile('|'.join(rel_pats), re.I) if rel_pats else None
         self._dot_re = re.compile('|'.join(dot_pats), re.I) if dot_pats else None
-        # 3. Saved answer name spellings -> original input name (Class 1)
+        # 3. Saved answer name spellings -> original input name (pylint's `Module prog.whittled` is `Module prog`)
         origs = [n for n in self.raw_names if '.whittled' not in n.lower()]
         saveds = [n for n in self.raw_names if '.whittled' in n.lower()]
         pairs = []  # (pattern_str, replacement, is_stem)
@@ -397,8 +391,8 @@ class InputScope:
         return False
 
 
-# non-error log lines (Python logging, java.util.logging, log4j/logback, Go log, Rust env_logger/
-# tracing, Node JSON loggers): never ERROR/FATAL/SEVERE/CRITICAL
+# non-error log lines (Python logging, java.util.logging, log4j/logback, Go log, Rust env_logger/tracing, Node JSON
+# loggers): never ERROR/FATAL/SEVERE/CRITICAL
 LOG_NOISE_LEVEL = re.compile(
     r'^\s*(?:\[(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)\]'
     r'|(?:INFO|DEBUG|TRACE|WARN|WARNING|FINE|FINER|FINEST|CONFIG)(?::|\s+-\s|\s+\[|\s+\S+:))'
@@ -590,9 +584,12 @@ def single_failure(text, inputs=None):
         return Failure(said, causes, frames or place, tests, 'exception')
     for i, line in enumerate(lines):
         diag = DIAGNOSTIC.match(line)
-        if diag and not SUMMARY.search(line) and not (diag[4] and '[' not in diag[4] and WRAPPER.search(line)):
-            kind = diag[1] or diag[2] or diag[3] or diag[4] or diag[5]
-            return Failure([f'{kind}: {diag[6]}'] + notes(lines[i + 1:], inputs),
+        # a bare `error:` on a driver's own line (`error: Command failed`, `error: failed to ...`) is not the error;
+        # one with a code (rustc's `error[E0599]: ...`) always is
+        if diag and not SUMMARY.search(line) \
+                and not (diag['bare'] and '[' not in diag['bare'] and WRAPPER.search(line)):
+            kind = next(diag[form] for form in DIAGNOSTIC_KINDS if diag[form])
+            return Failure([f'{kind}: {diag["message"]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
         header = HEADER.match(line)
         if header and notes(lines[i + 1:], inputs):  # first error, message under header
@@ -603,20 +600,20 @@ def single_failure(text, inputs=None):
             body = block_body(lines[i + 1:], allow_blank=True, limit=4)
             head = f'{banner[1].strip()}: ' + ' '.join(body) if body else banner[1].strip()
             return Failure([head], [], [], [], 'diagnostic')
-        wp = WEBPACK_ERR.match(line)
-        if wp:
+        webpack = WEBPACK_ERR.match(line)
+        if webpack:
             body = block_body(lines[i + 1:], allow_blank=False, limit=3)
-            head = 'ERROR: ' + ' '.join(body) if body else f'ERROR in {wp[1].strip()}'
+            head = 'ERROR: ' + ' '.join(body) if body else f'ERROR in {webpack[1].strip()}'
             return Failure([head], [], [], [], 'diagnostic')
-        esb = ESBUILD_ERR.match(line)
-        if esb:
-            return Failure([f'ERROR: {esb[1]}'] + notes(lines[i + 1:], inputs),
+        esbuild = ESBUILD_ERR.match(line)
+        if esbuild:
+            return Failure([f'ERROR: {esbuild[1]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
-        cm = CMAKE_ERR.match(line)
-        if cm:
+        cmake = CMAKE_ERR.match(line)
+        if cmake:
             body = block_body(lines[i + 1:], allow_blank=True, limit=4)
-            head_msg = ([cm[1].strip()] if cm[1].strip() else []) + body
-            return Failure(['CMake Error: ' + ' '.join(head_msg) if head_msg else 'CMake Error'],
+            message = ([cmake[1].strip()] if cmake[1].strip() else []) + body
+            return Failure(['CMake Error: ' + ' '.join(message) if message else 'CMake Error'],
                            [], [], [], 'diagnostic')
         link = LINK_ERROR.search(line) or MSVC_LINK.match(line)
         if link:
@@ -624,13 +621,13 @@ def single_failure(text, inputs=None):
                            [], [], [], 'diagnostic')
         if APPLE_UNDEFINED.match(line) and i + 1 < len(lines) and APPLE_SYMBOL.match(lines[i + 1]):
             return Failure([f'error: undefined symbol {APPLE_SYMBOL.match(lines[i + 1])[1]}'], [], [], [], 'diagnostic')
-        te = TOOL_ERROR.match(line)
-        if te and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
-            return Failure([f'{te[1]}: {te[2]}'] + notes(lines[i + 1:], inputs),
+        tool = TOOL_ERROR.match(line)
+        if tool and not SUMMARY.search(line) and not WRAPPER.search(line) and not is_log_noise(line):
+            return Failure([f'{tool[1]}: {tool[2]}'] + notes(lines[i + 1:], inputs),
                            [], [], [], 'diagnostic')
-        ld = LINT_DIAG.match(line)
-        if ld and not SUMMARY.search(line):
-            return Failure([f'{ld[1]}: {ld[2]}'], [], [], [], 'diagnostic')
+        lint = LINT_DIAG.match(line)
+        if lint and not SUMMARY.search(line):
+            return Failure([f'{lint[1]}: {lint[2]}'], [], [], [], 'diagnostic')
     said, form = error_lines(lines)
     return Failure(said, [], place, [], form)
 
@@ -718,18 +715,20 @@ def said_lines(text, lines, first, said):
 
 
 def python_chain(lines):
-    """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. An exception is the
-    first line at the margin after its traceback's indented frames, and the lines of its message after it: indented
-    ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field name). A line at the
-    margin right under it is what the program printed next (an atexit handler's `cleanup: released lock of job kbcebq`,
-    make's `*** Error 1`): taken in, a random word there made a stable failure look flaky. A blank line inside the
-    message is different: the program's own output does not begin so, a message may (`Invalid configuration`, a blank
-    line, `port: must be positive`), so all that follows a blank line is the message's, in any wording, up to the next
-    traceback, a test runner's rule or heading (`-----`, `==== short test summary info ====`) or FAILED line, or
-    MESSAGE_TAIL characters. Taken only when indented or under a colon, two bugs that differ below the blank line read
-    as one (a shrink answered 0 bytes failing with another reason, "verified"); taking in too much can only make
-    whittle stricter. A traceback after Python's chain line (`The above exception was...`) goes on the chain
-    before it."""
+    """Python's last chain of tracebacks, outermost exception first: [statement lines, ...]. A traceback after Python's
+    chain line (`The above exception was...`) goes on the chain before it; a thread's or a task's, printed before the
+    program's own, is one of its causes.
+
+    An exception is the first line at the margin after its traceback's indented frames, and the lines of its message
+    after it: indented ones, a line after one ending in a colon, or a line heading indented ones (pydantic's field
+    name). A line at the margin right under it is what the program printed next (an atexit handler's `cleanup:
+    released lock of job kbcebq`, make's `*** Error 1`): taken in, a random word there made a stable failure look
+    flaky. A blank line inside the message is different: the program's own output does not begin so, a message may
+    (`Invalid configuration`, a blank line, `port: must be positive`), so all that follows a blank line is the
+    message's, in any wording, up to the next traceback, a test runner's rule or heading (`-----`, `==== short test
+    summary info ====`) or FAILED line, or MESSAGE_TAIL characters. Taken only when indented or under a colon, two bugs
+    that differ below the blank line read as one (a shrink answered 0 bytes failing with another reason, "verified");
+    taking in too much can only make whittle stricter."""
     chains, linked, i, hooked = [], False, 0, []
     while i < len(lines):
         if lines[i].rstrip() != TRACEBACK:
@@ -943,8 +942,8 @@ def error_lines(lines):
     erring = [i for i in masked if ERRORISH.search(masked[i])]
     telling = [i for i in erring if not SUMMARY.search(lines[i]) and not says_only_error(masked[i])]
     quiet_telling = [i for i in telling if not is_log_noise(lines[i])] or telling
-    # a driver's line over the errors is none: the first of them is the error (perl -c: `Global
-    # symbol ... at x.pl line 21.`)
+    # a driver's line over the errors is none: the first of them is the error
+    # (perl -c: `Global symbol ... at x.pl line 21.`)
     real = [i for i in quiet_telling if not WRAPPER.search(lines[i])]
     if len(real) < len(quiet_telling):
         perl = [i for i in written if PERL_AT.search(lines[i]) and not WRAPPER.search(lines[i])]

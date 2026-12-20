@@ -9,8 +9,8 @@ from .search import search_cap
 
 # the fewest runs a search with every line in its check may take (see search_and_check)
 LINED_RUNS = 300
-# characters of output the searches keep (Ran outcomes), so that no search runs a candidate twice;
-# each outcome counts OUTCOME_SIZE more for itself
+# characters of output the searches keep (Ran outcomes), so that no search runs a candidate twice; each outcome counts
+# OUTCOME_SIZE more for itself
 SEEN_TEXT, OUTCOME_SIZE = 32_000_000, 200
 
 
@@ -19,7 +19,7 @@ def trust(runner, args, what, attempt, candidate):
     Unless --timeout was given, the slowest of these runs sets the timeout for every later run. A strict fingerprint
     that changes from run to run (a random value in a message) cannot judge an answer: it is dropped, and said so."""
     results = runner.repeat(attempt, candidate)
-    own = next((o for o, _ in results if getattr(o, 'own_folder', None)), None)
+    own = next((o for o, _ in results if o.own_folder), None)
     if own is not None:
         raise SystemExit(
             f'whittle: {what} failed on a whittle work folder ({own.own_folder}), not your program '
@@ -54,67 +54,73 @@ def trust(runner, args, what, attempt, candidate):
     if target.text is not None:  # a failure whittle read (not --match, --any-failure, a timeout)
         target.lines = Lines([outcome.text for outcome, _ in results], runner.source, runner.inputs)
     if len({in_full(outcome) for outcome, _ in results}) > 1:
-        fulls = [o.full for o, _ in results if o.full is not None]
-        same_echoes = len({o.echoes for o in fulls}) == 1 if fulls else False
-        fpat = (volatile_pattern(fulls, allow_str=False)
-                if len(fulls) == len(results) and same_echoes else None)
-        if target.unordered and fulls and same_echoes \
-                and len({canon_sets(f) for f in fulls}) == 1:
-            pass
-        elif fpat is not None and fpat[0] == 'unordered':
-            target.unordered = True
-        elif fpat is not None and fpat[0] == 'pattern' \
-                and (target.full.echoes or target.sig_re is not None):
-            target.full_re = fpat[1]
-        else:
-            print('the whole error changes from run to run, so only its fingerprint is compared')
-            target.full = None
+        allow_varying_whole(target, [outcome for outcome, _ in results])
     return target
 
 
-def search_and_check(runner, target, strict, search, check, attempt, original, what):
-    """The steps after trust() that shrink and diff share: search, check the answer, and search once
-    more from the start when the check finds it fails otherwise: when each check run failed as the
-    target by its signature but one not in full, comparing whole errors from then on; when every run
-    failed as the target in full but one printed what the original never did (Lines), with that
-    check inside the search too. Each adds to the other.
+def allow_varying_whole(target, outcomes):
+    """The original's whole error differed between its runs (`outcomes`): let an answer's differ the same way (a
+    printed set's order, a random token in a fixed message), else compare the fingerprint alone, and say so."""
+    fulls = [o.full for o in outcomes if o.full is not None]
+    same_echoes = len({o.echoes for o in fulls}) == 1 if fulls else False
+    if target.unordered and same_echoes and len({canon_sets(f) for f in fulls}) == 1:
+        return  # only a set's order differs, which target.unordered already lets through
+    fpat = (volatile_pattern(fulls, allow_str=False)
+            if len(fulls) == len(outcomes) and same_echoes else None)
+    if fpat is not None and fpat[0] == 'unordered':
+        target.unordered = True
+    elif fpat is not None and fpat[0] == 'pattern' \
+            and (target.full.echoes or target.sig_re is not None):
+        target.full_re = fpat[1]
+    else:
+        print('the whole error changes from run to run, so only its fingerprint is compared')
+        target.full = None
 
-    `strict`: whether the first search compares whole errors already (when the target has no whole
-    error to compare, same() alone would let its <str> wildcard through unchecked); `search(alike)`:
-    an answer from a search whose runs count when alike(target, outcome); `check(answer, strict)`:
-    the outcomes of the answer's check runs, and whether the mode is done with it (no second search
-    on whole errors); `attempt`, `original`: to run the original again (see steady); `what(answer)`:
-    the answer's size, as search_again says it. Returns a Checked."""
-    lined, start, first, set_aside = False, len(runner.runs), None, None
+
+def search_and_check(runner, target, strict, search, check, attempt, original, what):
+    """Search, check the answer, and search once more from the start when the check finds it fails otherwise; returns
+    a Checked. These are the steps after trust() that shrink and diff share.
+
+    Two things start a second search, each at most once, and each adds to the other: each check run failed as the
+    target by its signature but one not in full (from then on `strict`: whole errors are compared); or every run
+    failed as the target in full but one printed what the original never did (from then on `lined`: that check, Lines,
+    is inside the search too). The first answer is then set aside (`set_aside`: its size and how it differed).
+
+    `strict`: whether the first search compares whole errors already (when the target has no whole error to compare,
+    same() alone would let its <str> wildcard through unchecked); `search(alike)`: an answer from a search whose runs
+    count when alike(target, outcome); `check(answer, strict)`: the outcomes of the answer's check runs, and whether
+    the mode is done with it (no second search on whole errors); `attempt`, `original`: to run the original again (see
+    steady); `what(answer)`: the answer's size, as search_again says it."""
+    lined, runs_before, first_runs, set_aside = False, len(runner.runs), None, None
     while True:
         alike = with_lines(same_in_full if strict else same, target.lines if lined else None)
         answer = search(alike)
         searched, runner.limit = len(runner.runs), None
-        first = searched - start if first is None else first  # the first search's runs
+        first_runs = searched - runs_before if first_runs is None else first_runs  # the first search's runs
         if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs
             return Checked(answer, searched, [], target, runner)
+        # --max-runs ran out before the second search found anything smaller: report the answer set aside
         if set_aside is not None and runner.stopped and answer == original:
             return Checked(answer, searched, [], target, runner, budget_exhausted=set_aside)
         ended, done = check(answer, strict)
         checked = Checked(answer, searched, ended, target, runner)
-        if checked.confirmed == runner.args.runs:
+        if checked.confirmed == runner.args.runs:  # every check run failed as the target in full
             if lined or not checked.new \
                     or not search_lined(runner, attempt, original, target, checked, what(answer)):
-                return checked
+                return checked  # verified (perhaps once the original printed that line too), or no lined search
             set_aside = (what(answer), checked.how_it_differs())
-            # a search with every line in its check takes at most twice the first's runs
-            # (LINED_RUNS at least): where each run prints a line the original never did, it
-            # tries every candidate
+            # a search with every line in its check takes at most twice the first's runs (LINED_RUNS at least): where
+            # each run prints a line the original never did, it tries every candidate
             lined = True
-            runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS)
+            runner.limit = len(runner.runs) + max(2 * first_runs, LINED_RUNS)
             continue
-        if done or strict:
+        if done or strict:  # the mode is done with it, or whole errors were compared already: NOT verified
             return checked
         if search_again(runner, attempt, original, target, ended, what(answer)) is None:
-            return checked
+            return checked  # no second search would help, or there is no room for one (see search_again)
         set_aside = (what(answer), checked.how_it_differs())
         strict = True  # once: a second answer that fails otherwise is NOT verified
-        runner.limit = len(runner.runs) + max(2 * first, LINED_RUNS) if lined else None
+        runner.limit = len(runner.runs) + max(2 * first_runs, LINED_RUNS) if lined else None
 
 
 class Outcomes:
@@ -231,7 +237,7 @@ def steady(runner, attempt, candidate, target):
     matching = [o for o in again if same(target, o)]
     if all(in_full(outcome) == in_full(target) for outcome in matching):
         return True
-    if getattr(target, 'full_re', None) is not None and target.full is not None and all(
+    if target.full_re is not None and target.full is not None and all(
             o.full is not None and o.full.echoes == target.full.echoes
             and target.full_re.fullmatch(o.full) is not None for o in matching):
         return True

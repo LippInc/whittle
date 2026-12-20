@@ -156,6 +156,16 @@ def sorted_maps(text):
 
 
 SEARCHES = 32  # searches of the input's text per message, for text that is no word of it (see Source)
+LONG_RUN = re.compile(r'[A-Za-z0-9]{65,}')  # in source code: an opaque blob letters() may split, never an identifier
+# in any other input (data, text) shrink's letters() splits every run of more than 16 letters or of digits
+SPLIT_RUN = re.compile(r'[A-Za-z]{17,}|[0-9]{17,}')
+STEM = re.compile(r'(\w*[^\Ws])s\Z')  # singular form of a word (matches fingerprint.PLURAL)
+
+
+def word_stem(word):
+    """`word` without a trailing plural `-s` (for words of 3+ characters, so `is`/`as` stay themselves)."""
+    m = STEM.fullmatch(word) if len(word) >= 3 else None
+    return m[1] if m else word
 
 
 class Whole(str):
@@ -170,32 +180,55 @@ class Whole(str):
 
 class Source:
     """The input's text, for the strict fingerprint, which asks of each quoted value and word of a message whether it
-    was copied from the input. The input's words are a set, made once, so a word is looked up, not searched for. Other
-    text (a piece of a word: an echo that shrank inside it) is searched for, at most SEARCHES times per message, and
-    is not copied past that, which only makes the check stricter: on a 20 MB input one search takes about 20 ms, and
-    a message of 3,000 words found nowhere took 60 s per run. Searches made are kept (4,096 pieces of up to 200
+    was copied from the input. The input's words are a set, made once, so a word is looked up, not searched for.
+    Substrings of a word are searched only inside the runs shrink's letters round can split: in source code
+    (`is_source`, the default) opaque runs longer than 64 characters, never ordinary identifiers (`test` inside
+    `unittest`, `A` inside `A42`); in any other input every run of more than 16 letters or of digits (a culprit inside
+    `xxx...BOOMyyy...` shrinks to `BOOM`, which still reads as the input's). At most SEARCHES times
+    per message, and not past that, which only makes the check stricter: on a 20 MB input one search takes about 20 ms,
+    and a message of 3,000 words found nowhere took 60 s per run. Searches made are kept (4,096 pieces of up to 200
     characters, as a cache of values up to 64 KB held 240 MB): the same pieces come back run after run."""
 
-    def __init__(self, text):
+    def __init__(self, text, is_source=True):
         self.text = text
         self.words = frozenset(INPUT_WORD.findall(text))
+        self.stems = frozenset(word_stem(w) for w in self.words if len(w) >= 2)
+        self.blobs = '\n'.join((LONG_RUN if is_source else SPLIT_RUN).findall(text))
         self.searched = {}  # piece -> whether the input holds it
+
+    def _search(self, piece, haystack, budget, cache_key=None):
+        if budget[0] <= 0:
+            return False
+        budget[0] -= 1  # counted whether or not the answer is kept: the same text always reads the same
+        key = piece if cache_key is None else cache_key
+        held = self.searched.get(key)
+        if held is None:
+            held = piece in haystack
+            if len(piece) <= 200:
+                if len(self.searched) >= 4096:
+                    self.searched.clear()
+                self.searched[key] = held
+        return held
 
     def holds(self, piece, budget):
         """Does the input hold `piece`? `budget` ([searches left]) is the message's own."""
         if piece in self.words:
             return True
-        if budget[0] <= 0:
+        return self._search(piece, self.text, budget)
+
+    def holds_word(self, word, budget, stems=False):
+        """Does the input hold `word` as a whole word (or, for 3+ characters, inside a run letters() splits)? With
+        `stems`, singular/plural forms (`test`/`tests`) match alike so Lines's PLURAL rule never splits a line."""
+        if word in self.words:
+            return True
+        if stems and len(word) >= 2 and word_stem(word) in self.stems:
+            return True
+        if not self.blobs or len(word) < 3:
             return False
-        budget[0] -= 1  # counted whether or not the answer is kept: the same text always reads the same
-        held = self.searched.get(piece)
-        if held is None:
-            held = piece in self.text
-            if len(piece) <= 200:
-                if len(self.searched) >= 4096:
-                    self.searched.clear()
-                self.searched[piece] = held
-        return held
+        probe = word_stem(word) if stems else word
+        if len(probe) < 3:
+            return False
+        return self._search(probe, self.blobs, budget, ('blob', probe))
 
 
 ONLY_SPACE = re.compile(r'\s*\Z')
@@ -231,7 +264,7 @@ def has_missing_key(text, key_error=False):
     return False
 
 
-def mask(text, source=None, size=None, key_error=False, numbers=False):
+def mask(text, source=None, size=None, key_error=False, numbers=False, stems=False):
     """Blank out what changes from run to run or with the input: ids, addresses, quoted values, paths (temp folders
     included) and numbers (which covers times and dates too), and keep what names the failure. With `source` (a
     Source: the input) the mask is the strict one of the final check, and gives a Whole cut to `size` characters.
@@ -277,10 +310,17 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
             if source is not None:
                 plain = unescaped(inner)
                 if not copied(plain, source, budget):
-                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner):
+                    # compared to the letter: a key or short phrase, a value too short to be evidence of copying
+                    # ('5', '//'), a piece of the input that is no whole token of it ('13' of 20251301), or a value
+                    # made of input numbers ('5,2' of x=5 y=2): masked as numbers or paths, '5,2' and '7,8' read the
+                    # same
+                    parts = INPUT_WORD.findall(plain)
+                    if len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner) or len(''.join(plain.split())) < 3 \
+                            or source.holds(plain, budget) \
+                            or parts and all(n.isdigit() and n in source.words for n in parts):
                         kept.append(word)
                         return tag
-                    return word  # left as it is, to be masked like the rest
+                    return word  # left as it is, to be masked like the rest (a value the program computed)
                 quoted.append(plain)
                 return slot
             if not (len(inner) <= 40 and KEPT_QUOTE.fullmatch(inner)):
@@ -291,7 +331,7 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
     text = KEEPABLE.sub(keep, text)
     text = PATH.sub('<path>', text)
     if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
-        text, echoes = copies(text, slot, iter(quoted), source, budget)
+        text, echoes = copies(text, slot, iter(quoted), source, budget, stems=stems)
     # `numbers`: kept as they are
     text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)
     if kept:
@@ -309,7 +349,7 @@ def mask(text, source=None, size=None, key_error=False, numbers=False):
     return Whole(text if size is None else cut(text, size), echoes)
 
 
-def copies(text, slot, quoted, source, budget):
+def copies(text, slot, quoted, source, budget, stems=False):
     """mask()'s strict part for unquoted words: (`text` with each word copied from the input, and each run of
     copies with only blanks or punctuation between them, as one `slot`; the text of each, in order). `quoted` gives
     the text of the quoted values already made slots."""
@@ -318,7 +358,7 @@ def copies(text, slot, quoted, source, budget):
     def word(match):
         if match[0] == slot:
             copied_words.append(next(quoted))
-        elif not match[0].isdigit() and source.holds(match[0], budget):
+        elif len(match[0]) >= 2 and not match[0].isdigit() and source.holds_word(match[0], budget, stems=stems):
             copied_words.append(match[0])
         else:
             return match[0]
@@ -343,10 +383,16 @@ def unescaped(value):
 
 
 def copied(plain, source, budget):
-    """Was this quoted text copied from the input? Word by word (a value cut short or joined anew), or, with no word
-    in it, whole. An empty or blank value is never copied: it is what emptying a field leaves (`float('')` is not the
-    input's `float('n/a')`)."""
-    if not plain.strip():
+    """Was this quoted text copied from the input? Word by word (whole words in the input, or a piece of a run
+    letters() splits), or, with no word in it but numbers (`'$1.50'`, `'3.14'`), whole if at least 3 non-space
+    characters. Empty/blank values, one-character tokens (punctuation or a single letter/digit, e.g. `Unexpected ";"`
+    vs `"*"`), and 1-2 non-space character pure-punctuation operators (`"=="`, `"! ="`) are never evidence of copying;
+    nor are numbers that each stand in the input apart (a computed `'$1.50'` of an input holding 1 and 50), as copies()
+    never reads a number alone as copied."""
+    solid = ''.join(plain.split())  # what is left without the blanks
+    if len(solid) < 2:
         return False
     words = INPUT_WORD.findall(plain)
-    return all(source.holds(word, budget) for word in words) if words else source.holds(plain, budget)
+    if all(word.isdigit() for word in words):
+        return len(solid) >= 3 and source.holds(plain, budget)
+    return all(source.holds_word(word, budget) for word in words)

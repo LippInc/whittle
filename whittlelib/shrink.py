@@ -326,7 +326,7 @@ def shrink(args, runner):
             ended = [probe] + [outcome for outcome, _ in more]
         return ended, False
 
-    runner.source = Source(decoded(original))
+    runner.source = Source(decoded(original), is_source)  # what a message may quote, and which runs letters() splits
     runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
     if uses_stdin(runner):
         print("no `{}` in the command, so whittle sends the input on stdin")

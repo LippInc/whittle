@@ -83,7 +83,7 @@ MUTANTS = [
     ('a folder read as an env dump', "    if os.path.isdir(path):\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", "    if False:\n        raise SystemExit(f'whittle: {path} is a folder; diff --env", 'test_an_env_dump_that_is_a_folder'),
     ('a UTF-16 dump read as UTF-8', "if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):", "if False:", 'test_env_dumps_in_utf16'),
     ('a BOM read as part of a name', "text = raw.decode('utf-8-sig', errors='replace')", "text = raw.decode('utf-8', errors='replace')", 'test_env_dumps_in_utf16'),
-    ('no round inside long words', 'fine.append(lambda k: letters(glue(k)))', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
+    ('no round inside long words', 'fine.append(letters_round)', 'pass', 'test_a_culprit_inside_one_long_word'),  # re-pointed 2026-12-19 r2-gemini  # re-pointed r8
     ('long words split at once', "rb'[A-Za-z]{1,64}|[0-9]{1,64}|", "rb'[A-Za-z]+|[0-9]+|", 'test_a_word_of_a_megabyte'),
     ('no bare pass after the tidy', "    if not keep_commas and not runner.stopped:  # a removal", "    if False:  # a removal", 'test_a_removal_that_fails_only_with_its_comma'),
     ('a stopped search goes on', '        self.stopped = True\n', '        pass\n', 'test_a_removal_that_fails_only_with_its_comma'),
@@ -147,7 +147,7 @@ MUTANTS = [
     ('colour codes kept', "    text = COLOUR.sub('', text).replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", "    text = text.replace('\\r\\n', '\\n').replace('\\r', '\\n')\n    if inputs is not None:", 'test_colour_codes_are_not_part_of_it'),  # re-pointed 2026-12-19 r5-opus  # re-pointed r6-opus  # re-pointed r8
     ('CRLF preview printed as is', ".replace('\\r\\n', '\\n'))  # print writes", ")  # print writes", 'test_the_answer_on_screen_keeps_its_line_ends'),  # caught only on Windows
     ('blank runs never cut to bytes', "unit.isalnum() or unit.isspace()", "unit.isalnum()", 'test_a_culprit_inside_a_long_run_of_blanks'),
-    ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{len(runner.runs)} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
+    ('shrink counts its check runs', "          f'{checked.searched} runs{saved.where()}", "          f'{runner.run_count} runs{saved.where()}", 'test_the_run_count_is_what_found_the_answer'),
     # coverage gaps at e89b8f5 (98 %), tests by Gemini worker G, 2026-12-19 05:05 UTC: one per test
     ('a stray mask tag reused', "while tag in text:\n        tag = tag[:-1] + '\\x00>'", "if False:\n        tag = tag[:-1] + '\\x00>'", 'test_mask_keeps_stray_nul_tags_in_the_input'),
     ('links and submodules written', "if kind == b'blob' and mode != b'120000':", "if kind == b'blob':", 'test_a_revision_skips_links_and_submodules'),
@@ -232,7 +232,7 @@ MUTANTS = [
     ('elixir frames ignored', 'or EX_FRAME.findall(text)[:1]', '', 'test_an_elixir_custom_exception_keeps_its_message'),
     ('elixir named exception missed', "                   r'|^\\*\\*\\s+\\((?:[\\w.]+\\.)*([A-Z]\\w*)\\)(?=\\s|$)')", "                   r'|(?!)()')", 'test_an_elixir_custom_exception_keeps_its_message'),
     ('python message stops at blank line', '            elif i > start:  # a blank line inside the message', '            elif False:  # a blank line inside the message', 'test_a_python_message_runs_on_past_a_blank_line_in_any_wording'),  # re-pointed 2026-12-19 fix3
-    ('late flaky GOOD missed after search', '        if not runner.stopped and (search_cap(runner) is None or len(runner.runs) < search_cap(runner)):\n            if alike(target, attempt([]).outcome):\n                good_failed()', '        if False:\n            good_failed()', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),  # re-pointed 2026-12-19 fix3
+    ('late flaky GOOD missed after search', '        if not runner.stopped and (search_cap(runner) is None or runner.run_count < search_cap(runner)):\n            if alike(target, attempt([]).outcome):\n                good_failed()', '        if False:\n            good_failed()', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),  # re-pointed 2026-12-19 fix3
     ('late flaky GOOD missed under max-runs', '    if checked.verified and (reverted or (runner.stopped and len(answer) < len(edits))):', '    if False:', 'test_good_failing_mid_search_after_being_cached_is_called_flaky'),
     ('ctrl-c during shrink runs check', '        if runner.interrupted:  # Ctrl-C: exit 130 at once, no check runs\n', '        if False:  # Ctrl-C: exit 130 at once, no check runs\n', 'test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best'),
     ('ctrl-c during diff runs check', "    if checked.interrupted:\n        changes.put_back()\n        print(f'{len(answer)} of {len(edits)} changes so far", "    if False:\n        changes.put_back()\n        print(f'{len(answer)} of {len(edits)} changes so far", 'test_ctrl_c_during_search_exits_130_stops_at_once_and_keeps_best'),
@@ -382,6 +382,11 @@ MUTANTS = [
     ('a POSIX work folder tried inside a run of slashes', "\\.\\.)?(?<![/\\\\])[/\\\\]+' if root.startswith(", "\\.\\.)?[/\\\\]+' if root.startswith(", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
     ('file: and a POSIX folder split the slashes', "(?:file:(?:/*(?=[A-Za-z]:)|(?=[/\\\\])))?(?:{", "(?:file:/*(?=[/\\\\]|[A-Za-z]:))?(?:{", 'test_a_64_kb_run_of_slashes_is_read_in_bounded_time', 'posix'),
     ('code frame lines kept in the message', "if not is_log_noise(l) and not code_frame(l)]", "if not is_log_noise(l)]", 'test_a_code_frame_never_becomes_part_of_the_message'),
+    # the answer and what is said of it (tests/test_answer.py)
+    ('no second pass after the letters', "if runner.stopped or not given_to_letters or len(glue(kept)) >= given_to_letters[0]:", "if True:", 'test_a_token_that_only_becomes_removable_after_the_long_word_shrinks_goes_too'),
+    ('candidates that failed otherwise not counted', "        if not alike and outcome not in ('pass', 'no match'):", "        if False:", 'test_candidates_that_failed_another_way_are_counted_on_their_own_line'),
+    ('control bytes printed raw', "    return CONTROL.sub(lambda found:", "    return text.replace('\\r\\n', '\\n') if text else CONTROL.sub(lambda found:", 'test_control_bytes_in_the_answer_are_printed_as_codes_and_saved_as_they_are'),
+    ('the revert search skips the cache', "lambda chosen: alike_fin(target, outcome_of(chosen))", "lambda chosen: alike_fin(target, attempt(chosen).outcome)", 'test_a_revert_that_is_searched_for_runs_no_candidate_it_ran_before'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

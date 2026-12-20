@@ -188,8 +188,8 @@ class ShrinkTest(CliTest):
         self.assertIn("KeyError: 'item 2'", done.stderr.decode(), out)
 
     def test_single_line_json_loses_whole_bracketed_parts_in_few_runs(self):
-        # the bracket rounds. The item rounds (round 6) find the same answer without them, only slower: this table took
-        # 116 runs instead of 91 with -j 1, so the 250 above no longer saw them go
+        # the bracket rounds. The item rounds (comma-separated items) find the same answer without them, only slower:
+        # this table took 116 runs instead of 91 with -j 1, so the 250 above no longer saw them go
         rows = [{'item 1': f'row {i}', 'item 2': i + 0.5} for i in range(16)]
         del rows[11]['item 2']
         path = self.write('table.json', json.dumps({'rows': rows}))  # single-line JSON
@@ -563,7 +563,7 @@ class ShrinkTest(CliTest):
 
     @unittest.skipIf(sys.platform == 'darwin', 'macOS has no subreaper to bring such a process back (README, Limits)')
     def test_a_child_that_leaves_its_process_group_is_killed_too(self):
-        # round 3 (L1): Linux: a run's `setsid x &` and a double-fork daemon are outside its process group, and 26 of
+        # Linux: a run's `setsid x &` and a double-fork daemon are outside its process group, and 26 of
         # 26 outlived the search; Windows: a run's `cmd /c start /b` child outlived its run (taskkill ran only on a
         # run that hung, and found no tree once the parent had ended). The first run starts a child that writes its
         # mark 0.6 s later and ends at once; the second run takes 1.2 s, so a child that outlives its run writes the
@@ -592,7 +592,7 @@ class ShrinkTest(CliTest):
 
     @unittest.skipIf(os.name == 'nt', 'Windows cannot send SIGTERM or SIGHUP (TerminateProcess is not a signal)')
     def test_sigterm_or_sighup_to_whittle_cleans_up_like_ctrl_c(self):
-        # round 3 (L2): only Ctrl-C was handled: SIGTERM (exit 143) or SIGHUP (129) mid-search left the work folder in
+        # only Ctrl-C was handled: SIGTERM (exit 143) or SIGHUP (129) mid-search left the work folder in
         # /tmp, and runs that hang, each in its own session, went on with no one to end them
         hang = self.write('hang.py', 'import os, signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
                                      'open(sys.argv[2], "a").write(f"{os.getpid()}\\n")\n'
@@ -631,7 +631,7 @@ class ShrinkTest(CliTest):
 
     @unittest.skipIf(os.name == 'nt', 'a closed stdout (`>&-`) is a POSIX shell thing')
     def test_a_closed_stdout_is_no_traceback(self):
-        # round 3 (L5): stdout closed at the start: sys.stdout is None, and sys.stdout.reconfigure gave a traceback
+        # stdout closed at the start: sys.stdout is None, and sys.stdout.reconfigure gave a traceback
         path = self.write('in.txt', 'a\nb\nBOOM\n')
         done = subprocess.run(['sh', '-c', 'exec "$@" >&-', 'sh', PY, WHITTLE, 'shrink', path, '--', PY,
                                fixture('contains.py'), '{}', 'BOOM'], capture_output=True, timeout=120)
@@ -824,7 +824,7 @@ class FormatShrinkTest(CliTest):
         self.assertRegex(answer, rb'"fee": ?-3')
 
     def test_a_message_over_a_blank_line_keeps_its_bug_in_any_wording(self):
-        # round 2b (k7): no colon before the blank line, the reason at the margin after it; the empty input raised the
+        # no colon before the blank line, the reason at the margin after it; the empty input raised the
         # same first line with another reason, and the shrink answered 0 bytes, "verified"
         conf = ''.join(f'key{i}=v{i}\n' for i in range(20)) + 'port=-1\n' + ''.join(f'opt{i}=x\n' for i in range(8))
         for first, bad, empty in (('Invalid configuration', 'port: must be positive', 'host: missing'),
@@ -916,13 +916,14 @@ class FormatShrinkTest(CliTest):
         self.assertNotIn('\nverified', out)
 
 
-class Round4CliTest(CliTest):
-    """End-to-end CLI tests for all 6 Round 4 classes."""
+class ToolOutputCliTest(CliTest):
+    """End to end, failures as real tools print them: several failing tests, a compiler's first error, a long
+    missing key, the same exception on another line, a tool that takes only the file's own name; and the line that
+    says what was compared when no message was read."""
 
     def test_test_runner_shrink_keeps_the_first_failing_test_and_its_error(self):
-        # 1. unittest multi-test (t09 class): removing "items" changes test_row_1 from ValueError
-        # to KeyError; round 5 (class 11): the first failing test is the target, test_row_2's
-        # AssertionError may go
+        # 1. unittest with several failing tests: removing "items" changes test_row_1 from ValueError
+        # to KeyError; the first failing test is the target, test_row_2's AssertionError may go
         rows = [{'items': [1], 'expect': 1}, {'items': ['abc'], 'expect': 0}, {'items': [5], 'expect': 1}]
         path = self.write('rows.json', json.dumps(rows))
         ut = self.write('test_ut.py',
@@ -946,7 +947,7 @@ class Round4CliTest(CliTest):
         self.assertIn('verified', out)
         self.assertNotIn('NOT verified', out)
 
-        # 2. cargo test-like output with random thread ID + summary line (t19 class)
+        # 2. output like cargo test's: a random thread id and a summary line
         cargo_sim = self.write('cargo_sim.py',
                                'import random, sys\ntid = random.randint(10000, 99999)\n'
                                'lines = [l for l in open(sys.argv[1]).read().splitlines() if l.strip()]\n'
@@ -964,7 +965,7 @@ class Round4CliTest(CliTest):
         ans_c = read(os.path.join(self.dir, 'cases.whittled.txt')).decode()
         self.assertIn(';', ans_c, out)  # must NOT drift to unwrap(None) on a line without ';'
 
-        # 3. node --test-like output with varying durations (t13 class)
+        # 3. output like node --test's: durations that vary from run to run
         nt_sim = self.write('nt_sim.py',
                             'import json, random, sys\nsys.stdout.reconfigure(encoding="utf-8")\n'
                             'cases = json.load(open(sys.argv[1]))\nfails = []\n'
@@ -985,7 +986,7 @@ class Round4CliTest(CliTest):
         self.assertEqual(len(ans_nt), 2, out)  # case 1 must still be case 1, not case 0 with undefined
 
     def test_compiler_shrink_rejects_a_new_plain_error_before_the_target(self):
-        # cargo build / rustc class (t20): syntax error without code before E0425 must be rejected
+        # like cargo build / rustc: a new syntax error without a code, printed before E0425, must be rejected
         sim = self.write('cargo_build_sim.py',
                          'import sys\nsrc = open(sys.argv[1]).read()\nerrs = []\n'
                          'if "fn one(s: &str)" not in src:\n'
@@ -1003,7 +1004,7 @@ class Round4CliTest(CliTest):
         self.assertIn('missing_symbol_name', ans, out)
 
     def test_missing_key_of_any_length_stays_intact_when_shrinking(self):
-        # t02 class: 55-char missing key present in input must stay exact, never shrink to "" or "s"
+        # a 55-character missing key that is in the input must stay exact, never shrink to "" or "s"
         long_key = 'settings.notifications.email.digest.frequency.daily.now'
         prog = self.write('i18n.py',
                           'import json, sys\nMSGS = {"ok": "OK"}\n'
@@ -1017,7 +1018,7 @@ class Round4CliTest(CliTest):
         self.assertEqual(ans, [{'keys': [long_key]}], out)
 
     def test_same_exception_on_another_line_of_the_program_is_another_failure(self):
-        # t12 class: outer JSON parse on line 3 vs payload JSON parse on line 6
+        # the outer JSON parse on line 3 and the payload's JSON parse on line 6 are two failures
         prog = self.write('read_feed.py',
                           'import json, sys\n'
                           'raw = open(sys.argv[1], encoding="utf-8").read()\n'
@@ -1039,7 +1040,7 @@ class Round4CliTest(CliTest):
         self.assertEqual(read(os.path.join(self.dir, 'bad_prog.whittled.py')).strip(), b'raise ValueError("boom")')
 
     def test_saved_answer_is_verified_and_keeps_original_name_when_tool_needs_it(self):
-        # 1. Tool requiring exact filename Orders.java (javac / t16 class)
+        # 1. a tool that needs the exact file name Orders.java (like javac)
         javac_sim = self.write('javac_sim.py',
                                'import os, sys\np = sys.argv[1]\n'
                                'if os.path.basename(p) != "Orders.java":\n'
@@ -1058,7 +1059,7 @@ class Round4CliTest(CliTest):
         check_run = subprocess.run([PY, javac_sim, saved], capture_output=True, text=True)
         self.assertIn('cannot find symbol BAD_SYM', check_run.stderr)
 
-        # 2. Tool rejecting '.' in stem (rustc / t18 class)
+        # 2. a tool that rejects a '.' in the file's stem (like rustc)
         rustc_sim = self.write('rustc_sim.py',
                                'import os, sys\np = sys.argv[1]\nstem = os.path.splitext(os.path.basename(p))[0]\n'
                                'if "." in stem:\n'
@@ -1182,7 +1183,7 @@ class DiffTest(CliTest):
         self.assertIn('1 of 1 changes cause it', out)
 
     def test_links_and_pipes_a_tree_holds_are_said_to_be_skipped(self):
-        # round 3 (L8): GOOD and BAD differing only in a link (to a failing folder outside, or to nowhere) read "BAD
+        # GOOD and BAD differing only in a link (to a failing folder outside, or to nowhere) read "BAD
         # passes in all 3 runs", with no word that whittle copies no link to a folder
         outside = os.path.normpath(self.write('outside/data/x.txt', 'BOOM\n'))
         for side in ('good', 'bad'):
@@ -1267,7 +1268,7 @@ class DiffTest(CliTest):
         # BAD adds a file, stopped whittle with "Permission denied" or "Cannot create a file when that file already
         # exists"; and a run that turned sub/ into a link to a folder outside had whittle write sub/x.txt through it
         outside = os.path.join(self.dir, 'outside')
-        self.write('outside/precious.txt', 'mine\n')  # round 3: whittle now removes what a run made; never through a link
+        self.write('outside/precious.txt', 'mine\n')  # whittle removes what a run made, but never through a link
         for side, app in (('good', 'ok\n'), ('bad', 'ok\nBAD\n')):
             self.write(f'{side}/app.txt', app)
             self.write(f'{side}/keep.txt', 'keep\n')
@@ -1372,7 +1373,7 @@ class DiffTest(CliTest):
         self.assertLessEqual(int(re.search(r'\((\d+) runs\)', out)[1]), 21, out)
 
     def test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran(self):
-        # the same for two files (mutant worker's lead, r8): the by-hunk round refined every edit a second time, so no
+        # the same for two files: the by-hunk round refined every edit a second time, so no
         # candidate from round 2 on was known again by diff's memory and the second search ran them all again. Ten
         # one-line changes, each between kept lines; the answer is A2's. 24 runs here, 27 when they run again
         alpha, beta = 'alpha_' + 'k' * 40, 'beta_' + 'k' * 40
@@ -1508,7 +1509,7 @@ class DiffTest(CliTest):
         return temp, dict(os.environ, TMP=temp, TEMP=temp, TMPDIR=temp)
 
     def test_what_a_run_creates_in_its_folder_is_gone_before_the_next(self):
-        # round 2b (k9): a run appended to a new out.log and, on BAD, made it read-only; the next run could not
+        # a run appended to a new out.log and, on BAD, made it read-only; the next run could not
         # append (PermissionError), and BAD "ends in more than one way". The class: anything a run makes in its folder
         # (files, folders, read-only marks) must not reach the next run, which sees its candidate's files only
         k9 = ('import os, stat\ncfg = open("job.cfg").read()\nwith open("out.log", "a") as f:\n    f.write("run\\n")\n'
@@ -1533,9 +1534,8 @@ class DiffTest(CliTest):
     def test_what_a_run_creates_beside_a_shrink_input_is_gone_before_the_next(self):
         # the same in shrink: a run that leaves a backup beside its input made the next run see
         # it. The runs of the original and of the saved answer are in the user's own folder now,
-        # which is never reset between runs (loc-r8, R1: the user's own runs see what earlier
-        # ones left), so the script writes its leftovers only beside copies, in whittle's run
-        # folders, which are
+        # which is never reset between runs (the user's own runs see what earlier ones left), so
+        # the script writes its leftovers only beside copies, in whittle's run folders, which are
         script = self.write('bak.py', 'import os, sys\nfolder = os.path.dirname(sys.argv[1])\n'
                                       'if [n for n in os.listdir(folder)\n'
                                       '        if n.endswith(".bak") or n == "made"]:\n'
@@ -1553,7 +1553,7 @@ class DiffTest(CliTest):
 
     @unittest.skipIf(os.name == 'nt', 'Windows does not keep a program out of a read-only folder')
     def test_a_run_that_makes_a_folder_read_only_gets_goods_tree_back(self):
-        # round 3 (L3): a run that wrote sub/f.txt and then made sub read-only (chmod 555): whittle could not delete the
+        # a run that wrote sub/f.txt and then made sub read-only (chmod 555): whittle could not delete the
         # file, made it write-only (chmod 0200) and wrote GOOD's bytes into it; every later run saw an unreadable
         # file, and the work folder stayed behind in the temp folder
         run = ('import os\nif open("sub/f.txt").read() != "one" or not os.access("ro", os.W_OK):\n'
@@ -1610,7 +1610,7 @@ class DiffTest(CliTest):
         self.assertCleanExit(out)
 
     def test_max_runs_counts_every_run_the_check_too(self):
-        # round 3 (R-B9): the answer's check and a second search's runs of the original ran on top of --max-runs
+        # the answer's check and a second search's runs of the original ran on top of --max-runs
         # (--max-runs 8 made 15 runs), and diff --env --max-runs 5 made 6 runs before its search began
         counted = ('import os, sys, uuid\nopen(os.path.join(sys.argv[-1], uuid.uuid4().hex), "w").close()\n'
                    'text = open(sys.argv[1]).read() if len(sys.argv) > 2 else ""\n')
@@ -1639,7 +1639,7 @@ class DiffTest(CliTest):
             self.assertIn(f'give at least {least}', out)
 
     def test_max_runs_holds_when_the_saved_answer_does_not_fail(self):
-        # round 5, class 14a: after a check of the saved answer that failed otherwise, the probe run and the check
+        # after a check of the saved answer that failed otherwise, the probe run and the check
         # under the original's name ran past --max-runs (a tool that takes no `.whittled.` name: javac, rustc)
         tool = self.write('tool.py', 'import os, sys, uuid\nopen(os.path.join(sys.argv[2], uuid.uuid4().hex), "w").close()\n'
                                      'if "whittled" in sys.argv[1]: sys.exit(0)\n'
@@ -1724,7 +1724,7 @@ class DiffTest(CliTest):
         self.assertIn("  CERT: (unset) -> '-----BEGIN-----\\nAAAA\\n-----END-----'\n", out)
 
     def test_a_value_of_an_env_0_dump_keeps_its_cr_lf(self):
-        # round 3 (N1): CR LF became LF before the dump was split at its NULs, so a value `a\r\nBAD` lost its CR and
+        # CR LF became LF before the dump was split at its NULs, so a value `a\r\nBAD` lost its CR and
         # BAD passed in all 3 runs
         good = self.write('good.env', b'LANG=C\0PAY=a\r\nb\0')
         bad = self.write('bad.env', b'LANG=C\0PAY=a\r\nBAD\0')
@@ -1817,7 +1817,7 @@ class DiffTest(CliTest):
         self.assertIn('1 of 1 changes cause it', out)
         self.assertIn('v.txt:1\n    - 1\n    + 2', out)
         self.assertNotIn('link', out.split('changes cause it')[1])  # never written, never a change
-        self.assertIn('BAD: 2 not copied, as whittle copies files only', out)  # but said (round 3, L8)
+        self.assertIn('BAD: 2 not copied, as whittle copies files only', out)  # but said
         self.assertNotIn('sub', out.split('changes cause it')[1])
 
 
@@ -2056,7 +2056,7 @@ class HostileTest(CliTest):
 
     @unittest.skipIf(os.name == 'nt', 'a named pipe is a Linux and macOS file (mkfifo)')
     def test_an_answer_path_that_is_a_pipe_stops_before_the_search(self):
-        # round 3 (L7): in.whittled.txt a pipe no one reads: whittle hung at its first save, with no word
+        # in.whittled.txt a pipe no one reads: whittle hung at its first save, with no word
         path = self.write('in.txt', 'a\nb\nBOOM\n')
         os.mkfifo(os.path.join(self.dir, 'in.whittled.txt'))
         temp, env = os.path.join(self.dir, 'temp'), dict(os.environ, TMPDIR=os.path.join(self.dir, 'temp'))
@@ -2275,7 +2275,7 @@ class HostileTest(CliTest):
 
 
 class EveryLineTest(CliTest):
-    """Round 5, class 0: under the fingerprints, every line an answer prints must be one the original printed."""
+    """Under the fingerprints, every line an answer prints must be one the original printed."""
     CONFIG = ''.join(f'KEY{i}={i}\n' for i in range(30)) + 'SHARDS=0\n' + ''.join(f'OPT{i}=x\n' for i in range(9))
 
     def shrink(self, *flags):
@@ -2284,7 +2284,7 @@ class EveryLineTest(CliTest):
         return code, out, read(os.path.join(self.dir, 'job.whittled.cfg'))
 
     def test_a_new_line_above_the_same_last_line_is_searched_again(self):
-        # tester B t05 (cmd.exe): the last line was the target, and 0 bytes printed `Missing operand.` above it,
+        # a cmd.exe script: the last line was the target, and 0 bytes printed `Missing operand.` above it,
         # where the original printed `Divide by zero error.`: "verified"
         code, out, answer = self.shrink()
         self.assertEqual(code, 0, out)
@@ -2313,7 +2313,7 @@ class EveryLineTest(CliTest):
                  '    sys.exit(1)\n')
 
     def test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside(self):
-        # tester J T04: under --max-runs the search again stopped inside its first round, and the
+        # under --max-runs the search again stopped inside its first round, and the
         # report said `605 bytes -> 605 bytes; saved to blk.whittled.txt` while the file held the
         # 0 bytes it had set aside: the size line and the saved file must be the same bytes
         prog = self.write('two_phase.py', self.TWO_PHASE)
@@ -2334,7 +2334,7 @@ class EveryLineTest(CliTest):
                 self.assertLess(int(said[1]), 605, out)
 
     def test_a_search_again_runs_no_candidate_the_first_search_ran(self):
-        # tester E t22, J T04: a search again began from the input and ran again what the first
+        # a search again began from the input and ran again what the first
         # search had run; its check is the first's and more, read from the same outcome
         log = self.state('seen.log')
         logged = self.write('logged.py', 'import runpy, sys\n'
@@ -2354,11 +2354,13 @@ class EveryLineTest(CliTest):
         self.assertEqual(again, {}, out)  # the original and the answer run again on purpose
 
 
-class Round6CliTest(CliTest):
-    """End-to-end CLI tests for Round 6 classes."""
+class MixedOutputCliTest(CliTest):
+    """End to end, outputs that mix other lines into the failure (a linter naming the saved file, logs, banners,
+    javac's detail lines, test ids holding the run folder, sets in random order, random tokens), JSON whose
+    strings hold commas, and what diff and a second search report."""
 
     def test_saved_module_stem_verifies_and_new_module_fails(self):
-        # class 1 (C t03/t19 pylint `************* Module prog.whittled`)
+        # a linter like pylint names the module it checks: `************* Module prog.whittled`
         linter = self.write(
             'pylint_sim.py',
             'import os, sys\n'
@@ -2377,7 +2379,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(read(os.path.join(self.dir, 'prog.whittled.py')), b'unit')
 
     def test_interleaved_info_logs_shrink_deterministically(self):
-        # class 2 (C t08 java.util.logging + ExecutorService)
+        # info log lines from several threads (java.util.logging and an ExecutorService) interleave differently each run
         prog = self.write(
             'logged.py',
             'import random, sys\n'
@@ -2402,7 +2404,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(read(os.path.join(self.dir, 'cfg.whittled.ini')).strip(), b'port=eighty')
 
     def test_first_error_holds_for_banner_and_webpack_shapes(self):
-        # class 3: two error-report shapes the base gets wrong (Elm banner and webpack ERROR in)
+        # two error-report shapes whose first error was read wrong: Elm's banner and webpack's `ERROR in`
         elm_sim = self.write(
             'elm_sim.py',
             'import sys\n'
@@ -2443,7 +2445,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(read(os.path.join(self.dir, 'app.whittled.js')).strip(), b'FIRST_IMP')
 
     def test_javac_detail_lines_keep_the_real_missing_symbol(self):
-        # class 4 (J T08): import java.util.Lsit; must not shrink to import java.util;
+        # javac: `import java.util.Lsit;` must not shrink to `import java.util;`
         javac_sim = self.write(
             'javac_detail.py',
             'import sys\n'
@@ -2470,7 +2472,7 @@ class Round6CliTest(CliTest):
         self.assertIn('import java.util.Lsit;', ans, out)
 
     def test_second_search_running_out_of_budget_says_what_happened(self):
-        # class 4b (J T04): when --max-runs expires in the second search before shrinking,
+        # when --max-runs runs out in the second search before it shrinks anything,
         # never hand back the original as verified; explain what was set aside and why
         prog = self.write(
             'two_phase.py',
@@ -2499,7 +2501,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(len(read(os.path.join(self.dir, 'big.whittled.txt'))), int(said[1]), out)
 
     def test_test_file_with_run_folder_in_nodeids_shrinks_and_verifies(self):
-        # class 4d (E t01/t17/t20): runner prints staged path in test ids
+        # the test runner prints the run folder's path in its test ids
         runner_sim = self.write(
             'pytest_path_sim.py',
             'import os, sys\n'
@@ -2526,7 +2528,7 @@ class Round6CliTest(CliTest):
         self.assertNotIn(b'BUG_B', ans)
 
     def test_work_folder_failure_is_refused_before_searching(self):
-        # class 4e (E t11/t16): another whittle's vanished folder never becomes target
+        # another whittle's work folder, gone mid-run, never becomes the target
         prog = self.write(
             'vanished.py',
             'import sys\n'
@@ -2545,7 +2547,7 @@ class Round6CliTest(CliTest):
         self.assertNotIn('an empty input fails the same way', out)
 
     def test_diff_reports_other_revert_failure_and_prefers_clean_revert(self):
-        # class 4f (E t04): (1) unequal JSON replace hunk finds the 2-line port change and prints
+        # (1) a JSON hunk replacing 3 lines with 4 finds the 2-line port change and prints
         # what BAD - these failed with; (2) when a broken-revert subset competes with a clean one,
         # prefer the clean revert without dragging in an unrelated second bug
         app = self.write(
@@ -2593,7 +2595,7 @@ class Round6CliTest(CliTest):
         self.assertNotIn('broken revert', out)
 
     def test_a_set_of_names_printed_in_a_random_order_is_one_failure(self):
-        # class 5e: names in braces that no quote or number marks (masking sorts quoted items and numbers itself) come
+        # names in braces that no quote or number marks (masking sorts quoted items and numbers itself) come
         # in another order every run; the original's runs would be five different failures, and no answer would match
         prog = self.write('names.py', 'import random, sys\n'
                           't = open(sys.argv[1], encoding="utf-8").read()\n'
@@ -2608,7 +2610,7 @@ class Round6CliTest(CliTest):
         self.assertIn('verified: fails as the target in 5/5 runs', out)
 
     def test_random_token_with_echo_and_reordered_set_both_shrink_and_verify(self):
-        # class 5a (message with random token + long echoed input shrinks to minimal input)
+        # a message with a random token and a long echo of the input shrinks to the minimal input
         prog_a = self.write(
             'rand_echo.py',
             'import secrets, sys\n'
@@ -2638,7 +2640,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 2/2 runs', out)
         self.assertIn(b'"sku"', read(os.path.join(self.dir, 'long.whittled.json')))
-        # class 5e (set printed in random order across processes)
+        # a set printed in another order by each process
         prog_e = self.write(
             'set_order.py',
             'import random, sys\n'
@@ -2656,7 +2658,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(read(os.path.join(self.dir, 'set.whittled.txt')).strip(), b'BAD')
 
     def test_json_trailing_commas_shrink_even_when_strings_hold_commas(self):
-        # class 6: a JSON file with `[,]` inside a string still drops trailing commas outside strings
+        # a JSON file with `[,]` inside a string still drops the trailing commas outside strings
         prog = self.write(
             'jcheck.py',
             'import json, sys\n'
@@ -2675,7 +2677,7 @@ class Round6CliTest(CliTest):
         self.assertEqual(ans, b'{"items":[{"price":","}]}', out)  # the bad price's comma, not an emptied price
 
     def test_asyncio_task_shrinks_and_single_line_json_drops_unused_fields(self):
-        # class 5c (asyncio Task-N: 12 tasks shrink to 1) & class 6 (single-line JSON drops fields)
+        # asyncio's Task-N numbers: 12 tasks shrink to 1; and single-line JSON drops the fields it does not need
         async_prog = self.write(
             'async_app.py',
             'import asyncio, gc, json, sys\n'

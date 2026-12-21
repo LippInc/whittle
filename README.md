@@ -4,6 +4,7 @@
 
 **Find the smallest thing that still breaks it.** Give whittle something that fails and the command that shows the
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
+See it run in [a one-minute video](https://youtu.be/Wiy0xfIbuWA).
 
 **Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
 standard library only, nothing to install). It takes about 30 minutes, not seconds: its tests start real processes

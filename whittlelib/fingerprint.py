@@ -10,11 +10,11 @@ import os
 import re
 import threading
 
-from .text import cut
+from .text import cut, indent
 from .masking import (INPUT_WORD, MISSING_KEY_ERROR, QUOTED, SEARCHES, Source, Whole, has_missing_key, mask,
                       unescaped)
 from .scope import COLOUR
-from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, is_log_noise
+from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, frame_only, is_log_noise
 from .errors import (BANNER_DIAG, CMAKE_ERR, ESBUILD_ERR, LINT_DIAG, SUMMARY, TOOL_ERROR, WEBPACK_ERR,
                      chain_of, ending_panic, single_failure)
 from .suites import test_failures
@@ -598,6 +598,73 @@ def _is_error_start(plain):
                 or BANNER_DIAG.match(plain) or WEBPACK_ERR.match(plain)
                 or ESBUILD_ERR.match(plain) or CMAKE_ERR.match(plain)
                 or LINT_DIAG.match(plain) or TOOL_ERROR.match(plain))
+
+
+# short error tags ERROR_START does not match (`ERR: ...`, `CRITICAL: ...`, `SEVERE: ...`)
+EXTRA_ERROR = re.compile(r'\b(?:err|crit(?:ical)?|severe)\b', re.I)
+
+
+def _said_lines(parsed):
+    """Normalized lines already named in `parsed`, so extra_error_lines() leaves them out."""
+    if parsed is None:
+        return set()
+    if parsed.form == 'tests':
+        out = set()
+        for _, sub in parsed.said:
+            if sub is not None:
+                out |= _said_lines(sub)
+        return out
+    blocks = [parsed.said] + list(parsed.causes)
+    return {' '.join(line.split()) for block in blocks for line in block if isinstance(line, str) and line.strip()}
+
+
+def _is_extra_error(plain):
+    """Does `plain` look like an error line even after masking paths and quoted values?"""
+    if not (_is_error_start(plain) or EXTRA_ERROR.search(plain)):
+        return False
+    if BANNER_DIAG.match(plain) or LINT_DIAG.match(plain):
+        return True
+    masked = mask(plain)
+    return bool(_is_error_start(masked) or EXTRA_ERROR.search(masked))
+
+
+def extra_error_lines(text, parsed=None):
+    """Error-looking lines in `text` (and indented detail lines under them) that are not already in `parsed`, skipping
+    warnings, non-error log noise, summaries, passing tests and stack frames. Used by `check` to tell apart runs that
+    end on the same generic error line (`FATAL: worker aborted`) after different earlier errors, without splitting a
+    stable failure on ordinary chatter or holding megabytes of output."""
+    clean = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+    raw_lines = clean.split('\n')
+    where = frame_only(raw_lines)
+    said = _said_lines(parsed)
+    kept, warned, err_indent, err_colon = [], False, None, False
+    for idx, line in enumerate(raw_lines):
+        plain = ' '.join(line.split())
+        if not plain:
+            warned, err_indent, err_colon = False, None, False
+            continue
+        warned = (bool(WARNING.match(line))
+                  or warned and (not line[:1].strip()
+                                 or bool(SOURCE_LINE.match(line))
+                                 or (idx + 1 < len(raw_lines)
+                                     and bool(MARKS.fullmatch(raw_lines[idx + 1])))))
+        if warned or where[idx] or SUMMARY.search(plain) or is_log_noise(line) \
+                or PASS_LINE.match(line) or EXPLAIN_FOOTER.match(line) or WARN_SUMMARY.match(line):
+            err_indent, err_colon = None, False
+            continue
+        if said and (plain in said or any(plain.endswith(': ' + s) for s in said)):
+            err_indent, err_colon = None, False
+            continue
+        if _is_extra_error(plain):
+            kept.append(line.rstrip())
+            err_indent = indent(line)
+            err_colon = plain.endswith(':')
+        elif err_indent is not None and (indent(line) > err_indent or err_colon):
+            kept.append(line.rstrip())
+            err_colon = False
+        else:
+            err_indent, err_colon = None, False
+    return '\n'.join(kept)
 
 
 def ends_run(lines, parsed, traced, names=None, text=None, kept=None):

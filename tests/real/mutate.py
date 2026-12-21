@@ -659,6 +659,9 @@ MUTANTS = [
     ('a passed disk probe still advises reading by name', '            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=True)', '            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=False)', 'test_timeout_target_in_stdin_mode_includes_stdin_hint'),
     # held-out G11 (tests/test_core.py): cargo test prints failing tests in the order its threads finish
     ('cargo tests read in the order threads finish', '    out.sort(key=lambda test: test[:2])', '    out.sort(key=lambda test: test[0])', 'test_test_runners_name_every_failing_test_and_its_failure'),
+    # fix round S67-A: strong-basis check splitting on earlier errors, and strict check keeping copied path tokens
+    ('check ignores extra error lines on a strong basis', '        if self.keep_text and self.source is None and not outcome.basis:', '        if False:', 'test_check_tells_apart_different_errors_ending_on_the_same_generic_line'),
+    ('strict mask hides copied path tokens as <path>', "    text = PATH.sub('<path>', text) if source is None else PATH.sub(mask_path, text)", "    text = PATH.sub('<path>', text)", 'test_shrink_keeps_unquoted_slash_route_when_shorter_route_hits_same_line'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

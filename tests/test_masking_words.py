@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
-from whittlelib.fingerprint import Lines, remains_of, strict, whole_alike  # noqa: E402
+from whittlelib.fingerprint import Lines, remains_of, signature, strict, whole_alike  # noqa: E402
 from whittlelib.masking import INPUT_WORD, Source, copied, mask  # noqa: E402
 from whittlelib.scope import InputScope  # noqa: E402
 
@@ -431,6 +431,35 @@ class MaskingWordsUnitTest(unittest.TestCase):
         self.assertTrue(whole_alike(strict("ValueError: bad '[7, BAD]'\n", payload),
                                     strict("ValueError: bad '[BAD]'\n", payload)))
 
+    def test_unquoted_path_copied_from_input_stays_distinct_in_strict_check(self):
+        # Fix 2 (I42): two unquoted routes in the input (`api/v1/payments` vs `x/y/z`) both mask to `<path>` in
+        # signature(), but the strict check treats a path-looking token copied from the input as `<in>` with its echo
+        src = 'svc/ok/ep_01\nx/y/z\napi/v1/payments\nsvc/ok/ep_02\n'
+        orig_err = 'ValueError: deprecated route api/v1/payments not allowed\n'
+        other_err = 'ValueError: deprecated route x/y/z not allowed\n'
+        self.assertEqual(signature(orig_err), 'ValueError: deprecated route <path> not allowed')
+        self.assertEqual(signature(other_err), 'ValueError: deprecated route <path> not allowed')
+        orig = strict(orig_err, src)
+        other = strict(other_err, src)
+        self.assertEqual(orig, 'ValueError: deprecated route <in> not allowed')
+        self.assertEqual(orig.echoes, ('api/v1/payments',))
+        self.assertEqual(other.echoes, ('x/y/z',))
+        self.assertFalse(whole_alike(orig, other))
+        self.assertTrue(whole_alike(orig, orig))
+        # trailing punctuation stays outside the echo, and echoes stay in left-to-right order beside quoted copies
+        mixed_src = 'api/v1/payments\ncustomer_42\n'
+        mixed = strict("ValueError: route api/v1/payments, for 'customer_42'.\n", mixed_src)
+        self.assertEqual(mixed, 'ValueError: route <in>, for <in>.')
+        self.assertEqual(mixed.echoes, ('api/v1/payments', 'customer_42'))
+        # paths NOT in the input (temp folders, candidate file paths) still mask to <path>
+        temp_a = strict('ValueError: failed in /var/tmp/run_alpha/work/out.dat\n', src)
+        temp_b = strict('ValueError: failed in /var/tmp/run_beta/work/out.dat\n', src)
+        self.assertEqual(temp_a, 'ValueError: failed in <path>')
+        self.assertEqual(temp_a.echoes, ())
+        self.assertTrue(whole_alike(temp_a, temp_b))
+        # a partial word match (`/etc` inside `foo/etcetera`) is not a copied path
+        self.assertEqual(strict('ValueError: cannot open /etc\n', 'foo/etcetera\n'), 'ValueError: cannot open <path>')
+
 
 class MaskingWordsCliTest(CliTest):
     """End-to-end shrinks confirming no drift on 1-char syntax errors and no bogus second search on unittest."""
@@ -744,6 +773,81 @@ class MaskingWordsCliTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('verified: fails as the target in 3/3 runs', out)
         self.assertIn(b'arrow', read(os.path.join(self.dir, 'rules2.whittled.txt')))
+
+    def test_shrink_keeps_unquoted_slash_route_when_shorter_route_hits_same_line(self):
+        # Fix 2 (a) (I42): unquoted `api/v1/payments` and shorter confuser `x/y/z` hit the same ValueError line;
+        # the strict final check compares path-looking input copies so whittle searches again and keeps api/v1/payments
+        prog = self.write(
+            'validate_routes.py',
+            'import sys\n'
+            "routes = [l.strip() for l in open(sys.argv[1], 'r', encoding='utf-8') if l.strip()]\n"
+            "for bad in ('api/v1/payments', 'x/y/z'):\n"
+            '    if bad in routes:\n'
+            "        raise ValueError(f'deprecated route {bad} not allowed')\n"
+            "print('routes ok')\n",
+        )
+        lines = [f'svc/ok/ep_{i:02d}' for i in range(1, 55)]
+        lines[6] = 'x/y/z'
+        lines[44] = 'api/v1/payments'
+        path = self.write('routes.txt', '\n'.join(lines) + '\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'routes.whittled.txt')).strip(), b'api/v1/payments')
+
+    def test_shrink_verifies_when_error_prints_the_candidates_own_file_path(self):
+        # Fix 2 (b): the error names the candidate's own file path (which differs per copy) alongside input text;
+        # it must run on copies without failing otherwise and still verify
+        prog = self.write(
+            'cand_path.py',
+            'import os, sys\n'
+            'path = os.path.abspath(sys.argv[1])\n'
+            'text = open(path, encoding="utf-8").read()\n'
+            'if "BOOM" in text:\n'
+            '    raise ValueError(f"failed reading {path}")\n',
+        )
+        path = self.write('sub/cand.txt', 'line1\nline2\nBOOM\nline3\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('fails otherwise', out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'sub', 'cand.whittled.txt')).strip(), b'BOOM')
+
+    def test_shrink_keeps_input_file_path_when_program_fails_cannot_open_it(self):
+        # Fix 2 (c): an input lists `data/a/b.csv` and the program fails `cannot open data/a/b.csv`; it shrinks to
+        # that line and verifies
+        prog = self.write(
+            'open_csv.py',
+            'import sys\n'
+            'for line in open(sys.argv[1], encoding="utf-8").read().splitlines():\n'
+            '    if line.strip() == "data/a/b.csv":\n'
+            '        raise OSError(f"cannot open {line.strip()}")\n',
+        )
+        path = self.write('files.txt', 'data/ok/one.csv\ndata/ok/two.csv\ndata/a/b.csv\ndata/ok/three.csv\n')
+        code, out = whittle('shrink', path, '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'files.whittled.txt')).strip(), b'data/a/b.csv')
+
+    def test_shrink_masks_a_temp_folder_path_not_in_the_input_that_differs_between_runs(self):
+        # Fix 2 (d): a temp folder path outside the input changes on every run and must still mask to <path>
+        cnt = os.path.join(self.dir, 'run_cnt.txt')
+        prog = self.write(
+            'temp_path.py',
+            f'import os, pathlib, sys, tempfile\n'
+            'if "BOOM" not in open(sys.argv[1], encoding="utf-8").read():\n'
+            '    sys.exit(0)\n'
+            f'p = pathlib.Path({cnt!r})\n'
+            'n = int(p.read_text()) if p.exists() else 0\n'
+            'p.write_text(str(n + 1))\n'
+            'folder = os.path.join(tempfile.gettempdir(), f"scratch_run_{n}", "stage", "out.dat")\n'
+            'raise OSError(f"cannot write {folder}")\n',
+        )
+        path = self.write('temp_in.txt', 'ok1\nok2\nBOOM\nok3\n')
+        code, out = whittle('shrink', path, '-j', '1', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 3/3 runs', out)
+        self.assertEqual(read(os.path.join(self.dir, 'temp_in.whittled.txt')).strip(), b'BOOM')
 
 
 if __name__ == '__main__':

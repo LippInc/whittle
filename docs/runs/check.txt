@@ -1,5 +1,5 @@
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.11-0.18 s)
-    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.24-0.44 s)
-    3x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.26-0.30 s)
-[1.3 s, exit 1]
+    4x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.16-0.19 s)
+    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.13-0.19 s)
+    4x  pass  (0.06-0.12 s)
+[0.5 s, exit 1]

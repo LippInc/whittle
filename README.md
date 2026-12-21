@@ -22,8 +22,8 @@ $ python3 tests/real/run_15412.py ../pytest-15412
 $ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
 target: exit 1: testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType  (BAD fails this way 3/3; GOOD: pass)
 15 of 181 changes fail as the target, but the answer prints a line the original never did:
-  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x1b0079ee5d0>
-  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x1f8796d7380> (its nearest line)
+  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x20da242e5d0>
+  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x287456f7380> (its nearest line)
 so whittle searches again from the start, comparing every line too
 16 of 181 changes cause it (244 runs):
   src/_pytest/python_api.py:19
@@ -47,7 +47,7 @@ so whittle searches again from the start, comparing every line too
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure, though BAD - these fails another way: exit 1: IndentationError: unexpected indent in <module>
 144 candidates failed another way and were not taken
-[415.4 s, exit 0]
+[276.0 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -78,7 +78,7 @@ verified: fails as the target in 3/3 runs
 164 candidates failed another way and were not taken
 ---
 {"items":[{"price":","}]}
-[11.8 s, exit 0]
+[9.5 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -87,10 +87,10 @@ A test that fails only sometimes: `check` lists every way it ended (exit 1 if mo
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.11-0.18 s)
-    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.24-0.44 s)
-    3x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.26-0.30 s)
-[1.3 s, exit 1]
+    4x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.16-0.19 s)
+    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.13-0.19 s)
+    4x  pass  (0.06-0.12 s)
+[0.5 s, exit 1]
 ```
 <!-- end check -->
 
@@ -106,7 +106,7 @@ empty file:
 ```
 $ python3 tests/fixtures/make_mailbox.py list.mbox
 
-[0.3 s, exit 0]
+[0.2 s, exit 0]
 $ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
 target: exit 1: IndexError: list index out of range in startswith_fws (_header_value_parser.py:151, mailstats.py:22)  (the same in 3/3 runs)
 1,163,446 bytes -> 87 bytes (0.00748 %) in 177 runs; saved to list.whittled.mbox
@@ -115,14 +115,14 @@ verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[31.6 s, exit 0]
+[11.4 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
 1,163,446 bytes -> 0 bytes (0 %) in 10 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[6.9 s, exit 0]
+[3.4 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -138,10 +138,10 @@ error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
 target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run (subprocess.py:577, git_commit.py:14)  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (12 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpwc5mjbo8/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpkq9x7pgs/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[8.9 s, exit 0]
+[4.3 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -258,17 +258,17 @@ Each bad input below ends in one sentence, no traceback:
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 no `{}` in the command, so whittle sends the input on stdin
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.6 s, exit 3]
+[0.5 s, exit 3]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
 no `{}` in the command, so whittle sends the input on stdin
 the command writes into the folder it runs in (counter.txt), so whittle runs it one at a time; each run sees what the runs before it left, as yours do
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> (flaky.py:10) | exit 1: TimeoutError: upstream slow in <module> (flaky.py:12) | pass
 see `whittle check` for how often each happens
 whittle: 1 file: counter.txt changed while whittle ran (by its runs, by you or by another program); whittle left each as it is
-[0.7 s, exit 3]
+[0.6 s, exit 3]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
-git says: fatal: Not a valid object name v0.1
+git says: fatal: not a git repository (or any of the parent directories): .git
 [0.4 s, exit 4]
 ```
 <!-- end bad -->
@@ -282,7 +282,7 @@ file in the temp folder.
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[285.8 s, exit 0]
+[251.2 s, exit 0]
 ```
 <!-- end survey -->
 
@@ -339,8 +339,8 @@ it guards; the tests must catch each:
 ```
 $ python3 tests/real/mutate.py .
 ...
-555 of 555 planted bugs caught by the tests (11 more only another OS can catch)
-[3674.9 s, exit 0]
+558 of 559 planted bugs caught by the tests (13 more only another OS can catch)
+[4075.7 s, exit 1]
 ```
 <!-- end mutate -->
 
@@ -353,19 +353,24 @@ Those bugs were written with their fixes. A model that never saw the tests plant
 ```
 $ python3 tests/real/ablation.py ../pytest-15412
 target    variant        kept, in how many runs         time   the failure it ended on
-prices    as shipped     25 bytes, 257 runs           14.2 s   exit 1: ValueError: could not convert string...
-prices    no blocks      25 bytes, 2,265 runs         59.8 s   exit 1: ValueError: could not convert string...
-prices    no comma tidy  25 bytes, 416 runs           22.6 s   exit 1: ValueError: could not convert string...
-prices    type only      25 bytes, 257 runs           15.1 s   exit 1: ValueError in parse_price (price.py:12)
-prices    --any-failure  0 bytes, 5 runs               1.4 s   failure
-prices    -j 1           25 bytes, 222 runs           32.8 s   exit 1: ValueError: could not convert string...
+prices    as shipped     25 bytes, 257 runs            8.4 s   exit 1: ValueError: could not convert string...
+prices    no blocks      25 bytes, 2,265 runs         65.0 s   exit 1: ValueError: could not convert string...
+prices    no comma tidy  25 bytes, 416 runs           15.5 s   exit 1: ValueError: could not convert string...
+prices    type only      25 bytes, 257 runs           10.7 s   exit 1: ValueError in parse_price (price.py:12)
+prices    --any-failure  0 bytes, 5 runs               1.3 s   failure
+prices    -j 1           25 bytes, 222 runs           22.7 s   exit 1: ValueError: could not convert string...
 ...
 ```
 <!-- end ablation -->
 
 ## How AI tools were used
 
-TODO before submission: written by the team at the code walk-through (rule R7).
+Claude (Opus 5.5, in Claude Code) planned the build, wrote most of the code and tests, and reviewed and merged every
+change. Gemini 4 workers wrote some fixes, and a second, independent version of the code-quality rework, each on its
+own branch; Claude reviewed each diff, and a fix went in only with a test that fails on the old code. GLM, DeepSeek and
+Gemini also reviewed each diff for bugs; each lead was checked by reading the code or running it, then fixed or
+dismissed. Other models wrote the eight held-out sets and their answer keys, GLM-5.3 planted the blind bugs, and
+DeepSeek graded held-out answers against the keys, with Claude reading every grade that changed.
 
 ## Tests
 
@@ -378,7 +383,7 @@ the text was printed by no run, or a run broke.
 $ python3 -m unittest discover -s tests
 ...
 
-OK (skipped=13)
-[1859.4 s, exit 0]
+OK (skipped=20)
+[1528.1 s, exit 0]
 ```
 <!-- end tests -->

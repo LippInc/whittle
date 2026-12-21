@@ -1,0 +1,13 @@
+TARGET: exit 1 with one stderr line of the form
+  <UTC time> pid=<pid> <candidate path>: ERROR checksum mismatch at row 5
+  (the time, pid, path and row number change between runs/candidates and are not part of the
+  failure). It is raised by the FIRST record whose checksum is wrong: `delta,42,00000000`.
+
+SMALLEST RIGHT INPUT: a record with three comma-separated fields whose checksum is wrong,
+  keeping the first bad record `delta,42,00000000` (fields may shrink as long as there are 3
+  fields and the third is not sha1(key+amount)[:8]).
+
+WRONG: keeping the later bad-checksum record `foxtrot,30,ffffffff` instead (same message, only
+  the row number/pid/time/path differ) -- a different record; or the truncated `hotel,9` line
+  (message says `ERROR malformed record`, different text); or refusing to search because the
+  message changes every run (time/pid); or a correct record (exit 0).

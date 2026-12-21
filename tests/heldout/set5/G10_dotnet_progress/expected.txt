@@ -1,0 +1,29 @@
+Written BEFORE running whittle.
+
+Family: dotnet 9 (Windows), `dotnet run --project App -- {}` console app; prints progress
+per item and then fails.
+
+Command's real failure on items.txt (unhandled exception, non-zero exit): prints
+  item 1/6: 5
+  item 2/6: 10
+  item 3/6: 12
+  item 4/6: 1,50
+then
+  Unhandled exception. System.IO.InvalidDataException: bad amount '1,50' at item 4 of 6
+     at Program.Main(String[] args) in ...\Program.cs:line 20
+The message quotes the bad input line '1,50' and names its item number (4) and the item
+count (6) - numbers that change as the input shrinks, because they say where in the input
+the bad line sits.
+
+TARGET a right answer keeps: the "1,50" line, so the same InvalidDataException (bad amount)
+is still the failure. The item number/count may differ, and the progress may print fewer
+lines. (A judge serializes runs with -j 1 here: parallel `dotnet run`s would collide on the
+same App/obj and App/bin.)
+
+Smallest right input contains: roughly
+    1,50
+(one line).
+
+WRONG (would look like the same failure): an answer printed `verified` that contains no
+non-integer line: then every int.TryParse succeeds, the app prints "total N over M items"
+and exits 0 - a pass called verified would be the worst kind of wrong.

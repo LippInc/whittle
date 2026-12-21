@@ -1,0 +1,32 @@
+/* Main application layout stylesheet */
+.header {
+    display: flex;
+    width: 960px;
+    height: 64px;
+    padding: 12px;
+    background: #ffffff;
+}
+
+.sidebar {
+    position: relative;
+    min-width: 220px;
+    max-width: 320px;
+    padding: 16px;
+    margin: 0;
+}
+
+.card {
+    display: block;
+    width: 400px;
+    padding: 20px;
+    margin: 8px;
+    border-style: solid;
+    border-width: 4;
+    color: #222222;
+}
+
+.footer {
+    height: 48px;
+    padding: 10px;
+    opacity: 1;
+}

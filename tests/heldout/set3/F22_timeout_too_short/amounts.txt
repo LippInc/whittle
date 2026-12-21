@@ -1,0 +1,6 @@
+alpha,10
+beta,-4
+gamma,7
+delta,3
+epsilon,12
+zeta,8

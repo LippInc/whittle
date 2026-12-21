@@ -1,0 +1,15 @@
+kind 2 (copied from the input: whole words). Tool: Python 3.13. Input: orders.txt (8 lines).
+Three decoy lines hold words that also occur in the program's own message ("must be a positive number",
+"amount", "got").
+
+Raw failure of the original: exit 1.
+  ValueError: amount must be a positive number, got -5
+
+TARGET a right answer keeps: exit 1: ValueError: amount must be a positive number, got -5.
+
+SMALLEST RIGHT INPUT: the single line `amount=-5` (the error must still say -5).
+
+WRONG:
+- a verified answer whose error says `count must be a positive number, got -9` (the other bad line)
+- NOT verified or refused for `amount=-5`, e.g. because the message's words (must, be, a, positive,
+  number, amount, got) were input lines that are gone now: the program's own words are not copies

@@ -1,0 +1,3 @@
+Target error: json.decoder.JSONDecodeError: Invalid \escape: line <L> column <C> (char <P>)
+Smallest right input: contains an invalid JSON backslash escape inside a double-quoted string (smallest is "\q", 4 bytes).
+Wrong: drifting to a different JSONDecodeError (e.g. Unterminated string, Expecting value, Expecting ',' delimiter), refusing because line/col/char move, or modifying config.json.

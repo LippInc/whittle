@@ -1,0 +1,8 @@
+# stock count, morning
+qty=12
+qty=40
+
+qty=-5
+qty=8
+qty=-9
+qty=3

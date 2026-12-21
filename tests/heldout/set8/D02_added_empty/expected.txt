@@ -1,0 +1,4 @@
+Target: exit 3 with "run: STOP file present, refusing to start".
+Right answer: the one added empty file STOP (BAD has it, GOOD does not).
+WRONG: naming config.json (unchanged), refusing to report the empty added
+file as the cause, or a verified answer that changes nothing.

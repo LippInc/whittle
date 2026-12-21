@@ -4,6 +4,7 @@ import collections
 import hashlib
 import itertools
 
+from .text import plural
 from .runner import Stop
 
 
@@ -18,11 +19,6 @@ FEWEST = {'shrink': 2, 'diff': 5}
 # after 1-minimal settles, try removing pairs when at most this many units remain (C(10, 2) = 45 pairs at most;
 # measured on prices.json: 7 lines -> +18 runs (+8.5 %), while 16-17 tokens stay above the cap)
 PAIR_LIMIT = 10
-
-
-def pieces(count):
-    """'1 piece', '2 pieces', '1,234 pieces': the progress line's count."""
-    return f'{count:,} piece' + ('' if count == 1 else 's')
 
 
 def max_runs_cap(runner):
@@ -63,12 +59,10 @@ def search_cap(runner):
     """How many runs in all the search may have reached when it stops (None: no --max-runs): --max-runs is a cap on
     every run, the first runs and the answer's check included, so the search stops where the check still fits.
     (With the check, and a second search's run of the original, on top, --max-runs 8 made 15 runs.)"""
-    args = runner.args
     caps = [cap for cap in [getattr(runner, 'limit', None)] if cap is not None]  # its own: checking
-    if args.max_runs:
-        mode = getattr(args, 'mode', None)
-        reserved = CHECKS.get(mode, 0) * getattr(args, 'runs', 0) + PROBES.get(mode, 0)
-        caps.append(args.max_runs - reserved)
+    user = max_runs_cap(runner)
+    if user is not None:
+        caps.append(user)
     return min(caps, default=None)
 
 
@@ -202,7 +196,7 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
     try:
         active = None
         for number, regroup in enumerate(rounds, 1):
-            runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
+            runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), "piece")} left')
             groups = regroup(kept)
             removable = [i for i, (_, can_go) in enumerate(groups) if can_go]
 
@@ -214,7 +208,7 @@ def reduce(runner, rounds, kept, fails_on, save, try_chunks=True, rotate=False, 
                 nonlocal kept
                 kept = pick(set(chosen), groups)
                 save(kept)
-                runner.progress.show(f'round {number} of {len(rounds)}: {pieces(len(kept))} left')
+                runner.progress.show(f'round {number} of {len(rounds)}: {plural(len(kept), "piece")} left')
 
             cache = {}
             chosen = ddmin(removable, fails, runner, better,

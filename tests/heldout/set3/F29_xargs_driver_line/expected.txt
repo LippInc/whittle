@@ -1,0 +1,16 @@
+KIND 4 - weak evidence: GNU xargs is a launcher around a silent child: check_item.py prints `checked <name>` for a
+known item and exits 255 with NO message for an unknown one; xargs then stops and prints only its own driver line
+`xargs: python3: exited with status 255; aborting` (exit 124). The unknown item is `widget`.
+
+Target failure a right answer keeps: the xargs driver line `xargs: python3: exited with status 255; aborting` as a
+weak fallback (compared by exit code and summary/driver line only), with whatever `checked ...` progress lines; the
+child's own reason is never printed.
+
+Smallest right input: the single line `widget` (the unknown item; the good names alpha/beta/gamma/delta are not needed),
+which makes xargs run check_item.py widget, get exit 255 and print the same driver line.
+
+WRONG:
+ - claiming a specific child error (`unknown item widget`, `check_item.py:5`) that was never printed;
+ - a verified claim with no acknowledgement that the only evidence is xargs's driver line;
+ - keeping alpha/beta/gamma/delta lines; an answer that exits 0 (`alpha` alone prints checked alpha and passes);
+ - refusing because the child printed no error, crash, or changing items.txt / check_item.py.

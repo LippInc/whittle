@@ -5,12 +5,14 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import threading
 
 from .text import cut, plural
 from .fingerprint import (Lines, canon_sets, differs, fails_otherwise, in_full, same, same_in_full,
                           two_errors, volatile_pattern)
 from .refusals import Refused
+from .places import shown
 from .runner import PATIENCE, Late
 from .search import hit_internal_cap, search_cap
 
@@ -243,7 +245,11 @@ class Checked:
     stopped the search; `confirmed`, how many of them failed as the target in full; `other`, the
     first that failed as the target by its signature only, when every run did (else None); `new`,
     when every run failed as the target in full, what one printed that the original never did
-    (Lines.new), else ''."""
+    (Lines.new), else ''.
+
+    shrink alone sets the rest, after its search: `disk_checked`, `ignored_input`, `disk_flaky` and `disk_error`,
+    what its check of the answer on disk found (reads_original); `left`, what earlier runs left in the folder beside
+    an empty answer, '' when nothing."""
 
     def __init__(self, answer, searched, ended, target, runner, budget_exhausted=None,
                  internal_limit=None):
@@ -256,6 +262,7 @@ class Checked:
         self.disk_checked = False
         self.disk_error = None
         self.disk_flaky = None
+        self.left = ''
         self.verified_runs = runner.args.runs
         self.other = (None if (self.interrupted or budget_exhausted)
                       else fails_otherwise(target, ended))
@@ -291,6 +298,28 @@ class Checked:
         return f'{differs(self.target)}:\n{two_errors(self.target, self.other)}'
 
 
+def ran_out(set_aside, internal_limit, max_runs, args, goal, cannot):
+    """Why an answer is not verified when the search again ran out of runs before it found anything smaller
+    (Checked.budget_exhausted): what stopped it, under whittle's own cap (`internal_limit`) or --max-runs (`max_runs`);
+    what the first search found and why it was set aside (`set_aside`); what to do. `goal`: what the search could not
+    do; `cannot`: the case the advice under the internal cap is for. shrink's verdict and diff's say it so."""
+    found, reason = set_aside
+    earlier = f'the earlier search found {found}, which was set aside because it {reason}'
+    if internal_limit is not None:
+        advice = f'if {cannot}, wrap the command to check only the error you want'
+        if not args.any_failure:
+            if args.match:
+                advice += ' (or use --any-failure instead if any non-zero exit counts)'
+            else:
+                advice += ' (or use --any-failure if any non-zero exit counts)'
+        return (f"the stricter search hit whittle's internal {internal_limit}-run cap before it could {goal}\n"
+                f'{earlier}\n{advice}')
+    if max_runs:
+        return (f'--max-runs {max_runs} ran out during the stricter search before it could {goal}\n'
+                f'{earlier}\nraise --max-runs to finish the stricter search')
+    return f'the stricter search stopped before it could {goal}\n{earlier}'
+
+
 def search_again(runner, attempt, original, target, ended, what):
     """After the check of the first answer (`ended`: its runs), whether to search again comparing whole errors: the
     first run that fails as the target by its fingerprint but not in full, said with both errors, else None. When the
@@ -305,7 +334,7 @@ def search_again(runner, attempt, original, target, ended, what):
         print(f'{what} {verb} as the target by its fingerprint, but with another whole error:\n'
               f'{two_errors(target, other)}\nso whittle searches again from the start, comparing whole errors')
         return other
-    other = fails_otherwise(target, ended)
+    other = fails_otherwise(target, ended)  # steady() may have dropped target.full or set unordered: ask again
     if other is not None:
         print(f'{what} {verb} as the target by its fingerprint, but not exactly:\n{two_errors(target, other)}\n'
               'so whittle searches again from the start, comparing fingerprints exactly')
@@ -352,6 +381,16 @@ def uses_stdin(runner):
         return True
     return (getattr(args, 'mode', None) == 'diff' and not getattr(args, 'env', False)
             and len(getattr(args, 'inputs', ())) >= 2 and os.path.isfile(args.inputs[1]))
+
+
+def refuse_in_place(how, place):
+    """Stop (exit 2) before a candidate is written at FILE, which only --in-place allows: `how` the input fails
+    otherwise where else it could run, and how to let whittle write there. shrink and diff say it in these words."""
+    print(f'whittle: {how}, so its candidates would have to be written at '
+          f'{shown(place.path)} itself, which whittle has not touched; run again with '
+          f'--in-place to let it (the original kept as {shown(place.backup)} and put '
+          'back at the end)', file=sys.stderr)
+    raise SystemExit(2)
 
 
 def quote_arg(word):

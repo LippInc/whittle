@@ -1,0 +1,7 @@
+Target: exit 1 with "run: strict mode refuses the plain locale".
+The failure needs BOTH changed variables: MODE (relaxed -> strict) and
+LOCALE_OK (yes -> no); reverting either one alone passes. LANG (C.UTF-8 -> C)
+is a decoy the program never reads.
+Right answer: the MODE and LOCALE_OK changes together (both named).
+WRONG: naming only one of them (reverting it alone does not fix the failure),
+naming LANG, or a refusal.

@@ -1873,6 +1873,57 @@ class DiffTest(CliTest):
         self.assertIn('1 of 2 changes cause it', out)
         self.assertIn('  plugins/a.py: deleted\n', out)
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits only')
+    def test_diff_folder_copies_keep_execute_permission_bits(self):
+        # both folders hold an executable app.sh (755), BAD changes two lines and one fails; copies must keep +x
+        body = '#!/bin/sh\nA={a}\nB={b}\nif [ "$B" = 2 ]; then echo "ValueError: bad" >&2; exit 1; fi\n'
+        good_app = self.write('good/app.sh', body.format(a=1, b=1))
+        bad_app = self.write('bad/app.sh', body.format(a=2, b=2))
+        os.chmod(good_app, 0o755)
+        os.chmod(bad_app, 0o755)
+        check = self.write('check.sh', './app.sh\n')
+        code, out = whittle('diff', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'),
+                            '--', 'bash', check)
+        self.assertEqual(code, 0, out)
+        self.assertIn('1 of 2 changes cause it', out)
+        self.assertIn('    - B=1\n    + B=2\n', out)
+        self.assertNotIn('A=2', out)
+        self.assertIn('verified:', out)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits only')
+    def test_diff_folder_mode_only_difference_reports_permissions(self):
+        # same bytes, 755 in GOOD and 644 in BAD: ./app.sh exits 126 when not executable; never blame GOOD
+        good_app = self.write('good/app.sh', '#!/bin/sh\necho ok\n')
+        bad_app = self.write('bad/app.sh', '#!/bin/sh\necho ok\n')
+        os.chmod(good_app, 0o755)
+        os.chmod(bad_app, 0o644)
+        check = self.write('check.sh', './app.sh\n')
+        code, out = whittle('diff', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'),
+                            '--', 'bash', check)
+        self.assertEqual(code, 0, out)
+        self.assertIn('app.sh: 755 in GOOD, 644 in BAD', out)
+        self.assertNotIn('not what causes it', out)
+        self.assertNotIn('name a file outside it by its full path', out)
+        # bash's own 'Permission denied' is read by exit code and last line: `verified (by exit code ...)`
+        self.assertIn('fails as the target 3/3', out)
+        self.assertNotIn('NOT verified', out)
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits only')
+    def test_diff_run_that_chmods_copy_does_not_change_original(self):
+        # a command that chmods app.sh in its copy must not alter GOOD or BAD, and the next run gets 755 back
+        body = '#!/bin/sh\nA={a}\nB={b}\nif [ "$B" = 2 ]; then echo "ValueError: bad" >&2; exit 1; fi\n'
+        good_app = self.write('good/app.sh', body.format(a=1, b=1))
+        bad_app = self.write('bad/app.sh', body.format(a=2, b=2))
+        os.chmod(good_app, 0o755)
+        os.chmod(bad_app, 0o755)
+        check = self.write('check.sh', './app.sh\nrc=$?\nchmod 600 app.sh\nexit $rc\n')
+        code, out = whittle('diff', os.path.join(self.dir, 'good'), os.path.join(self.dir, 'bad'),
+                            '-j', '1', '--', 'bash', check)
+        self.assertEqual(code, 0, out)
+        self.assertIn('    - B=1\n    + B=2\n', out)
+        self.assertEqual(stat.S_IMODE(os.stat(good_app).st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE(os.stat(bad_app).st_mode), 0o755)
+
     def test_diff_environments_read_from_env_0(self):
         # `env -0` and /proc/<pid>/environ end each variable with a NUL byte, so a value can hold newlines
         good = self.write('good.env', b'LANG=C\0')
@@ -2082,6 +2133,86 @@ class CheckTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('3x  pass', out)
 
+    def test_check_tells_apart_different_errors_ending_on_the_same_generic_line(self):
+        # two alternating earlier errors followed by the same generic FATAL line must split into two outcomes
+        counter = self.state('count')
+        script = self.write(
+            'job.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'if n % 2 == 0:\n'
+            '    print("ERROR: cache entry missing: session", file=sys.stderr)\n'
+            'else:\n'
+            '    print("ERROR: disk quota exceeded", file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '10', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r'5x  exit 1: FATAL: worker aborted  \(also printed: ERROR: cache entry missing: session\)  \(')
+        self.assertRegex(out, r'5x  exit 1: FATAL: worker aborted  \(also printed: ERROR: disk quota exceeded\)  \(')
+
+    def test_check_keeps_a_stable_error_with_varying_numbers_time_and_hex_id_as_one_outcome(self):
+        # masking keeps numbers, times and hex ids from splitting a stable failure
+        counter = self.state('count')
+        script = self.write(
+            'stable_ids.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'hex_id = f"a{n + 1:07x}f"\n'
+            'print(f"run {n + 1} at 12:00:{n:02d} id {hex_id}", file=sys.stderr)\n'
+            'print(f"ERROR: attempt {n + 1} at 12:00:{n:02d} req 0x{hex_id} timed out", file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'6x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
+    def test_check_keeps_a_stable_error_with_reordered_lines_as_one_outcome(self):
+        # printing the same lines in a different order on different runs is still one outcome
+        counter = self.state('count')
+        script = self.write(
+            'reordered.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'lines = ["ERROR: cache entry missing: session", "ERROR: disk quota exceeded", "worker step done"]\n'
+            'if n % 2:\n'
+            '    lines.reverse()\n'
+            'for line in lines:\n'
+            '    print(line, file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'6x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
+    def test_check_keeps_a_stable_error_with_a_repeating_random_word_above_it_as_one_outcome(self):
+        # ordinary non-error words above a read error message (drawn from 10 words so several repeat 2+ times)
+        # do not mean the failure changed
+        counter = self.state('count')
+        script = self.write(
+            'rand_word.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]\n'
+            'pick = [0, 1, 2, 0, 3, 1, 4, 5, 2, 6, 7, 3, 8, 9][n % 14]\n'
+            'print(words[pick], file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '14', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'14x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
 
 class HostileTest(CliTest):
     """Bad input must end in one clear sentence and a non-zero exit, never a traceback or a hang."""
@@ -2113,7 +2244,9 @@ class HostileTest(CliTest):
 
     def test_a_timeout_too_short_for_a_diff_says_to_raise_it(self):
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
-        code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
+        # a command that cannot end in time: 'pass' could end in the moment between the timeout and the poll after it
+        # on a busy machine (whittle then reads its exit code), and the test failed now and then under load
+        code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
         self.assertEqual(code, 3)
         self.assertIn('GOOD fails the same way too', out)
         self.assertIn('raise --timeout', out)
@@ -2685,6 +2818,150 @@ class NumbersTest(CliTest):
             self.assertIn(b'got 1005', ran.stderr, out)
         else:
             self.assertIn('NOT verified', out)
+
+    def test_a_failed_check_leaves_the_whittled_name_before_searching_again(self):
+        # the first answer fails the strict check (number check and whole-error check) and whittle searches again:
+        # the failed answer must leave FILE.whittled.EXT before the second search starts, never staying there during it
+        rows = 'amount\n0\n200\n0\n300\n0\n400\n0\n105\n'
+        path = self.write('sales.csv', rows)
+        whittled = os.path.join(self.dir, 'sales.whittled.csv')
+        log = self.state('sales.log')
+        prog = self.write('sales.py', (
+            'import csv, os, sys\n'
+            f'whittled, log = {whittled!r}, {log!r}\n'
+            'p = sys.argv[1]\n'
+            'raw = open(p, "rb").read()\n'
+            'held = open(whittled, "rb").read().hex() if os.path.exists(whittled) else ""\n'
+            'with open(log, "a", encoding="utf-8") as f:\n'
+            '    f.write(f"{os.path.basename(p)}\\t{len(raw)}\\t{int(os.path.exists(whittled))}\\t{held}\\n")\n'
+            'total = sum(int(row["amount"]) for row in csv.DictReader(open(p, encoding="utf-8")))\n'
+            'if total != 1000:\n'
+            '    raise ValueError(f"budget mismatch: expected 1000, got {total}")\n'
+        ))
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle searches again from the start, comparing every line too, and the numbers of the error', out)
+        entries = [line.split('\t') for line in read(log).decode('utf-8').splitlines()]
+        first_check = [i for i, row in enumerate(entries) if row[0] == 'sales.whittled.csv' and int(row[1]) < 10]
+        self.assertTrue(first_check, entries)
+        # after the first check finishes, search_lined re-runs the original (full length) and then the second search runs
+        orig_len = len(rows.encode('utf-8'))
+        second_start = next(i for i in range(first_check[-1] + 1, len(entries))
+                            if entries[i][0] != 'sales.whittled.csv' and int(entries[i][1]) == orig_len)
+        second_check = next(i for i in range(second_start, len(entries)) if entries[i][0] == 'sales.whittled.csv')
+        during_second = entries[second_start:second_check]
+        self.assertGreaterEqual(len(during_second), 4, entries)
+        self.assertEqual([row for row in during_second if row[2] != '0'], [],
+                         f'sales.whittled.csv stayed on disk after the failed check: {during_second}')
+        self.assertTrue(os.path.isfile(whittled), out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'sales.unverified.csv')), out)
+
+        # with an earlier sales.whittled.csv already there before whittle ran, a failed check puts it back too
+        earlier = b'earlier verified\n'
+        self.write('sales.whittled.csv', earlier)
+        os.remove(log)
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        entries = [line.split('\t') for line in read(log).decode('utf-8').splitlines()]
+        first_check = [i for i, row in enumerate(entries) if row[0] == 'sales.whittled.csv' and int(row[1]) < 10]
+        second_start = next(i for i in range(first_check[-1] + 1, len(entries))
+                            if entries[i][0] != 'sales.whittled.csv' and int(entries[i][1]) == orig_len)
+        second_check = next(i for i in range(second_start, len(entries)) if entries[i][0] == 'sales.whittled.csv')
+        during_second = entries[second_start:second_check]
+        self.assertTrue(during_second, entries)
+        self.assertTrue(all(row[3] == earlier.hex() for row in during_second),
+                        f'earlier sales.whittled.csv was not restored after the failed check: {during_second}')
+
+        # whole-error search-again path (strict=True) leaves the .whittled. name before steady() and the second search too
+        key_data = ''.join(f'n{i}={i}\n' for i in range(3)) + 'alpha_' + 'k' * 40 + '=1\n'
+        key_path = self.write('keys_in.txt', key_data)
+        key_whittled = os.path.join(self.dir, 'keys_in.whittled.txt')
+        key_log = self.state('keys.log')
+        key_prog = self.write('keys_watch.py', (
+            'import os, runpy, sys\n'
+            f'whittled, log = {key_whittled!r}, {key_log!r}\n'
+            'p = sys.argv[-1]\n'
+            'with open(log, "a", encoding="utf-8") as f:\n'
+            '    f.write(f"{os.path.basename(p)}\\t{os.path.getsize(p)}\\t{int(os.path.exists(whittled))}\\n")\n'
+            'sys.argv = sys.argv[1:]\n'
+            'runpy.run_path(sys.argv[0], run_name="__main__")\n'
+        ))
+        code, out = whittle('shrink', key_path, '-j', '1', '--runs', '2', '--', PY, key_prog, fixture('keys.py'), '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('so whittle searches again from the start, comparing whole errors', out)
+        k_entries = [line.split('\t') for line in read(key_log).decode('utf-8').splitlines()]
+        k_first = [i for i, row in enumerate(k_entries) if row[0] == 'keys_in.whittled.txt' and int(row[1]) == 0]
+        self.assertTrue(k_first, k_entries)
+        k_orig_len = len(key_data.encode('utf-8'))
+        k_second_start = next(i for i in range(k_first[-1] + 1, len(k_entries))
+                              if k_entries[i][0] != 'keys_in.whittled.txt' and int(k_entries[i][1]) == k_orig_len)
+        k_second_check = next(i for i in range(k_second_start, len(k_entries))
+                              if k_entries[i][0] == 'keys_in.whittled.txt')
+        k_during = k_entries[k_second_start:k_second_check]
+        self.assertGreaterEqual(len(k_during), 4, k_entries)
+        self.assertEqual([row for row in k_during if row[2] != '0'], [],
+                         f'keys_in.whittled.txt stayed on disk during whole-error second search: {k_during}')
+
+    def test_a_hard_kill_during_second_search_leaves_no_whittled_file(self):
+        # hard kill (SIGKILL / TerminateProcess) during the second search must leave only .unverified., never .whittled.
+        rows = 'amount\n0\n200\n0\n300\n0\n400\n0\n105\n'
+        path = self.write('sales.csv', rows)
+        seen_check = self.state('seen_check')
+        in_second = self.state('in_second')
+        paused = self.state('paused')
+        orig_len = len(rows.encode('utf-8'))
+        prog = self.write('sales_kill.py', (
+            'import csv, os, sys, time\n'
+            f'seen_check, in_second, paused, orig_len = {seen_check!r}, {in_second!r}, {paused!r}, {orig_len}\n'
+            'p = sys.argv[1]\n'
+            'size = os.path.getsize(p)\n'
+            'if os.path.basename(p) == "sales.whittled.csv":\n'
+            '    open(seen_check, "w").close()\n'
+            'elif os.path.exists(seen_check):\n'
+            '    if size == orig_len:\n'
+            '        open(in_second, "w").close()\n'
+            '    elif os.path.exists(in_second):\n'
+            '        open(paused, "w").close()\n'
+            '        time.sleep(60)\n'
+            'total = sum(int(row["amount"]) for row in csv.DictReader(open(p, encoding="utf-8")))\n'
+            'if total != 1000:\n'
+            '    raise ValueError(f"budget mismatch: expected 1000, got {total}")\n'
+        ))
+        proc = subprocess.Popen([PY, WHITTLE, 'shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}'],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        deadline = time.monotonic() + 60
+        while not os.path.exists(paused) and time.monotonic() < deadline and proc.poll() is None:
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(paused), 'never reached the second search')
+        proc.kill()
+        proc.communicate(timeout=30)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'sales.whittled.csv')),
+                         'hard kill during second search left an unverified answer under .whittled.')
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, 'sales.unverified.csv')))
+
+    def test_an_answer_verified_after_original_prints_same_line_is_still_saved_as_whittled(self):
+        # if the first check sees a line the original had not printed yet (so it leaves .whittled.), and search_lined
+        # then sees the original print that line too, settle() must still write the verified answer to .whittled.
+        count = self.state('count', '0')
+        path = self.write('note.txt', 'a\nb\nBOOM\nc\n')
+        prog = self.write('late_line.py', (
+            'import sys\n'
+            f'c = {count!r}\n'
+            'n = int(open(c).read()) + 1\n'
+            'open(c, "w").write(str(n))\n'
+            'if "BOOM" in open(sys.argv[1]).read():\n'
+            '    if n > 4:\n'
+            '        print("late warning: cache warmed")\n'
+            '    raise ValueError("boom")\n'
+        ))
+        code, out = whittle('shrink', path, '-j', '1', '--runs', '2', '--', PY, prog, '{}')
+        self.assertEqual(code, 0, out)
+        self.assertIn('verified: fails as the target in 2/2 runs', out)
+        whittled = os.path.join(self.dir, 'note.whittled.txt')
+        self.assertTrue(os.path.isfile(whittled), out)
+        self.assertEqual(read(whittled).strip(), b'BOOM', out)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'note.unverified.txt')), out)
 
     def test_a_unittest_assertion_with_other_numbers_keeps_the_call_that_made_them(self):
         # t04: `AssertionError: 95 != 100` shrank to a test that no longer moved anything (`0 != 100`), verified

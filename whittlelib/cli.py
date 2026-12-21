@@ -190,7 +190,7 @@ def main(argv=None, as_program=False):
             for number, before in handled.items():
                 signal.signal(number, before)
             sys.stdout.flush()  # the answer first, then what the end says of the user's folders
-            for line in runner.workspace.said:  # what could not be put back in the user's folders
+            for line in runner.workspace.not_put_back:  # what could not be put back in the user's folders
                 print(line, file=sys.stderr)
         if broke is not None:  # replaces what the body ended with: the answer it printed stays printed
             print(broke.code, file=sys.stderr)
@@ -241,7 +241,7 @@ def closed(runner):
     runner.why = 'the console window closing'
     runner.stop_all()
     runner.workspace.put_back_now()
-    for line in runner.workspace.said + ['whittle: the console window closed: what whittle '
+    for line in runner.workspace.not_put_back + ['whittle: the console window closed: what whittle '
                                          'wrote in your folders is put back']:
         with contextlib.suppress(Exception):
             print(line, file=sys.stderr, flush=True)

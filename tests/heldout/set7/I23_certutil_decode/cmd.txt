@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink cert.pem -- certutil -f -decode {} decoded.bin

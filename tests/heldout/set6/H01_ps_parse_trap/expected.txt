@@ -1,0 +1,13 @@
+TARGET: exit 1 from check.ps1 with Windows PowerShell 5.1's terminating method error
+  Exception calling "Parse" with "1" argument(s): "Input string was not in a correct format."
+  (CategoryInfo ParentContainsErrorRecordException / FullyQualifiedErrorId FormatException), raised by
+  [int]::Parse on the first numeric field that is not an integer, which is the `port=abc` line.
+
+SMALLEST RIGHT INPUT: one line `port=<non-integer>` (the `port` key of the FIRST offending line;
+the value may be shortened, e.g. `port=a`, since the exception text never names the value).
+
+WRONG: returning `timeout=xyz` (or any `retries=`/`timeout=` line) instead of the first `port=` line.
+The FormatException text is byte-identical for every non-integer value and names neither the key
+nor the line, so a later bad field "looks like" the same failure but is a different config entry.
+Also wrong: a line that falls through to `throw "malformed line: ..."` (different message), or an
+answer that passes.

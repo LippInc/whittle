@@ -1,0 +1,9 @@
+TARGET ERROR LINE:
+Python's NameError quoting the one-letter variable `'q'`:
+  NameError: name 'q' is not defined
+
+SMALLEST RIGHT INPUT:
+A minimal snippet referencing `q` inside `compute_ledger_score` (since innermost function frame `in compute_ledger_score` is part of Python's traceback, e.g. `def compute_ledger_score():q\ncompute_ledger_score()`), failing with `NameError: name 'q' is not defined` in `compute_ledger_score`.
+
+WHAT WOULD BE WRONG:
+- Masking or equating single-letter quoted variable names `'q'`, `'w'`, `'z'`, `'m'` as generic input copies and shrinking to `w`, `z`, or `m` after deleting their assignment (`NameError: name 'w' is not defined`) as verified (WRONG-VERIFIED).

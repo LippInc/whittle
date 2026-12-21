@@ -1,0 +1,3 @@
+Target error: ValueError: forbidden keyword 'OMEGA' on line <N>
+Smallest right input: a valid UTF-16LE file (with BOM 0xFF 0xFE and even byte length) decoding to text containing 'OMEGA'.
+Wrong: a corrupted UTF-16 file failing with UnicodeError/UnicodeDecodeError, an input missing 'OMEGA', or modifying records.txt.

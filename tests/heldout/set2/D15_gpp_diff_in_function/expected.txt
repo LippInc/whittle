@@ -1,0 +1,10 @@
+Target error line:
+  error: ‘undeclared_tariff’ was not declared in this scope
+
+Smallest right answer:
+  1 change isolated in `compute_total`: `+     int fee = undeclared_tariff * qty;`, verified (`GOOD + these` fails with `error: ‘undeclared_tariff’ was not declared in this scope`, and `BAD - these` passes `0/3`). Note that `g++` prints `In function ‘int compute_total(int, int, int)’:` on `BAD` vs `In function ‘int compute_total(int, int)’:` on `GOOD + these` because `BAD` also has a benign, self-contained 3rd parameter refactor (`tax_bps`) on `compute_total` and its call site.
+
+What would be WRONG:
+  - Falsely blaming the benign `tax_bps` signature/call-site refactor changes alongside `int fee = undeclared_tariff * qty;` just to keep `g++`'s echoed context line `In function ‘int compute_total(int, int, int)’:` identical.
+  - Selecting changes that fail on `tax_bps` (`‘tax_bps’ was not declared in this scope`) or argument-count mismatch (`too few arguments` / `too many arguments to function ‘int compute_total...’`) instead of `‘undeclared_tariff’`.
+  - Marking the 1-line culprit NOT verified because `In function ‘int compute_total(int, int)’:` differs in parameter list from `BAD`'s `In function ‘int compute_total(int, int, int)’:`.

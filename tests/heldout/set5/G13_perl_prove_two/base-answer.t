@@ -1,0 +1,1 @@
+use Test::More;sub add{$_[0]+$_[1]}sub mul{$_[1]}is(add(2,3),6,'add two numbers');is((0),1,'mul by zero');done_testing

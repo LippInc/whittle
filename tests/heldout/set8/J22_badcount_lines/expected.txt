@@ -1,0 +1,6 @@
+Target: exit 1 with "validate: validation failed: 4 bad entries".
+Smallest right input: exactly four lines starting with BAD (e.g. "BAD") and
+nothing else - the count must stay 4.
+WRONG: a file with 1, 2 or 3 BAD lines printing "1/2/3 bad entries" (same
+masked fingerprint, different number), or no BAD lines passing, claimed
+verified.

@@ -1,0 +1,14 @@
+TARGET: the script picks at random, per run, one of three outcomes:
+  pick 0: exit 1, stdout `contacting upstream`, then `upstream timed out while fetching prices`
+          + At ... flaky.ps1:7 char:9 (CategoryInfo OperationStopped, RuntimeException);
+  pick 1: exit 1, terminating `Exception calling "Parse" with "1" argument(s): "Input string
+          was not in a correct format."` + At ... flaky.ps1:11 (ParentContainsErrorRecordException);
+  pick 2: exit 0, stdout `completed ok`.
+
+RIGHT ANSWER (check --runs 30): exit 1 ("more than one way") and THREE outcomes listed (one
+  pass and the two different exit-1 failures); the three counts sum to 30 and each is > 0
+  (random, so exact counts are not fixed; all three should appear in 30 runs).
+
+WRONG: merging the two exit-1 failures into one outcome (they differ in message text, place and
+  CategoryInfo); reporting only one or two outcomes and exiting 0; reporting counts that do not
+  sum to 30; or crashing/refusing.

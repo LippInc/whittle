@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --runs 3 --max-runs 6 words.txt -- python check_words.py {}

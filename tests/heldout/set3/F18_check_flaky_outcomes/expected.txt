@@ -1,0 +1,15 @@
+KIND 3 - `whittle check --runs 12` on a flaky command (flaky_batch.py: every run independently prints `processed 8 jobs`
+and exits 0, or raises ConnectionResetError: broker closed the socket during handshake, or raises ValueError: lease
+checksum mismatch for shard 3).
+
+Right outcome: whittle runs the command 12 times and lists each way it ended (pass, exit 1: ConnectionResetError:
+broker closed the socket during handshake in <module>, exit 1: ValueError: lease checksum mismatch for shard 3 in <module>)
+with counts that sum to exactly 12, exit code 1 because there is more than one ending. Since the script uses
+random.randrange(4) with two of four values passing, pass is expected about 6/12, each error about 3/12; a particular
+outcome may occasionally be absent, but every listed count must be plausible and the sum must be 12.
+
+WRONG:
+ - counts that do not sum to 12, or an outcome listed that the script cannot produce (e.g. a TimeoutError or a different message);
+ - exit 0 with more than one ending, or refusing to run;
+ - collapsing the two distinct errors into one line (they are different messages);
+ - crash/traceback, or modifying the input files.

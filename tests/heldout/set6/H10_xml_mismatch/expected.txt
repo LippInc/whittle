@@ -1,0 +1,10 @@
+TARGET: xml.etree.ElementTree.ParseError: mismatched tag: line 19, column 4 (the `</prodct>`
+  closing tag for the <product id="4"> element; the line/column numbers are a place in the
+  input and may change when the file shrinks).
+
+SMALLEST RIGHT INPUT: a minimal XML document whose closing tag does not match the open element,
+  e.g. `<a></b>` (producing the same `mismatched tag: line ..., column ...` ParseError).
+
+WRONG: an answer that hits the second, later defect `undefined entity: line ..., column ...`
+  (the `&screw;` inside product 6) or another ParseError text (`junk after document element`,
+  `no element found`, `not well-formed`); or a well-formed document (passes).

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink andmed.txt -- python check_et.py {}

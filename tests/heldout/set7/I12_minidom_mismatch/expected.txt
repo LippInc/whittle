@@ -1,0 +1,3 @@
+Target error: xml.parsers.expat.ExpatError: mismatched tag: line <L>, column <C> caused by <item>...</wrong>
+Smallest right input: contains the original mismatched pair <item> and </wrong> (e.g. '<item></wrong>').
+Wrong: dropping <item>...</wrong> and fabricating a new mismatched tag from healthy elements (e.g. '<root><section></root>' or '<title></section>') and calling it verified, or modifying doc.xml.

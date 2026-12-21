@@ -1,0 +1,14 @@
+TARGET: exit 1 with an AddressSanitizer report:
+  ERROR: AddressSanitizer: heap-buffer-overflow on address 0x... (PID and addresses vary per run)
+  WRITE of size 25 at 0x... thread T0, in strcpy, frame copy.c:16 in main
+  0x... is located 0 bytes after 16-byte region [0x...,0x...) (allocated at copy.c:11)
+  SUMMARY: AddressSanitizer: heap-buffer-overflow ... in strcpy
+  caused by the first label longer than 15 characters, `billing-worker-eu-west-1` (24 chars,
+  so strcpy writes 24+1 = 25 bytes into the 16-byte heap buffer).
+
+SMALLEST RIGHT INPUT: that 24-character label kept at full length, e.g. just
+  `billing-worker-eu-west-1` (the WRITE size 25 in the report must stay the same).
+
+WRONG: a neighbouring overflowing label shortened or swapped (e.g. a 16-20 char string giving
+  `WRITE of size 17..21`, or the later `notifications-dispatcher` giving size 26) -- same ASan
+  bug type and stack, different size number; or a label of 15 chars or fewer (no error, exit 0).

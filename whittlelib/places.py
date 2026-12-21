@@ -813,7 +813,10 @@ def recover():
             if not yours(f):
                 continue  # another user's (the shared /tmp): neither acted on nor removed
             try:
-                info = session_fields(json.loads(f.read().decode() or '{}'), session)
+                text = f.read()
+                if not text and just_made(f):
+                    continue  # a whittle starting now made it and has not locked it yet (Session)
+                info = session_fields(json.loads(text.decode() or '{}'), session)
             except (ValueError, OSError):
                 info = {}
             if not taken_over(f, info.get('pid')):
@@ -851,6 +854,20 @@ def yours(f):
         return True
     try:
         return os.fstat(f.fileno()).st_uid == os.geteuid()
+    except OSError:
+        return False
+
+
+JUST_MADE = 60  # seconds: an empty session file younger than this is a starting whittle's, not a killed one's
+
+
+def just_made(f):
+    """Was this open (empty) session file made in the last JUST_MADE seconds? A whittle starting at the same
+    moment has made it (mkstemp) and not locked it yet: on Linux and macOS another start took it for a killed
+    whittle's and deleted it, so a hard kill of the first left nothing for the next start to put back. An empty
+    one that stays (its whittle was killed before writing it) holds nothing to put back and goes later."""
+    try:
+        return time.time() - os.fstat(f.fileno()).st_mtime < JUST_MADE
     except OSError:
         return False
 
@@ -907,6 +924,8 @@ def running_on(path):
         session = os.path.join(SESSIONS, name)
         try:
             with open(session, 'r+b') as f:
+                if not f.read(1):
+                    continue  # empty: no copy in it, and a whittle starting now may be about to lock it
                 try:
                     lock(f)
                     continue  # no whittle holds it: ended, or killed (recover's)
@@ -1193,11 +1212,20 @@ class Watch:
     own files (`skip`) and its own output, redirected into a file there, are left out."""
 
     def __init__(self, roots, skip):
-        self.roots = []
+        # one folder named two ways is listed once, by its first name: the start folder reads back as its real path,
+        # while the input's folder can be named through a link (macOS: /tmp is /private/tmp). whittle's own files
+        # there carry the name the user gave, so mine() also tries each other name of the folder
+        self.roots, reals, aliases = [], [], {}
         for root in roots:
             root = os.path.abspath(root)
-            if not any(os.path.normcase(root) == os.path.normcase(r) for r in self.roots):
+            real = os.path.normcase(os.path.realpath(root))
+            if real not in reals:
                 self.roots.append(root)
+                reals.append(real)
+                continue
+            first = self.roots[reals.index(real)]
+            if os.path.normcase(root) != os.path.normcase(first):
+                aliases.setdefault(first, []).append(root)
         # whittle's own output, redirected into a file there (`> whittle.out`), is not the runs'
         streams = []
         for fd in (1, 2):
@@ -1206,9 +1234,19 @@ class Watch:
                 if stat.S_ISREG(info.st_mode):
                     streams.append(info)
 
+        # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1). Compared
+        # by real path: the temp folder can be reached through a link (macOS: /var is /private/var), and the folder
+        # the command runs in then reads back as the real one
+        own_name = os.path.normcase(os.path.basename(SESSIONS))
+        own = os.path.normcase(os.path.realpath(SESSIONS))
+
         def mine(path):
-            # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1)
-            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):
+            if skip(path):
+                return True
+            if aliases and any(skip(os.path.join(other, os.path.basename(path)))
+                               for other in aliases.get(os.path.dirname(path), ())):
+                return True
+            if os.path.normcase(os.path.basename(path)) == own_name and os.path.normcase(os.path.realpath(path)) == own:
                 return True
             if not streams:
                 return False

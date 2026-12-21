@@ -10,11 +10,11 @@ import os
 import re
 import threading
 
-from .text import cut
+from .text import cut, indent
 from .masking import (INPUT_WORD, MISSING_KEY_ERROR, QUOTED, SEARCHES, Source, Whole, has_missing_key, mask,
                       unescaped)
 from .scope import COLOUR
-from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, is_log_noise
+from .traces import ASSERT_LINE, ERRORISH, GUTTER, NAMED, SOURCE_LINE, Failure, frame_only, is_log_noise
 from .errors import (BANNER_DIAG, CMAKE_ERR, ESBUILD_ERR, LINT_DIAG, SUMMARY, TOOL_ERROR, WEBPACK_ERR,
                      chain_of, ending_panic, single_failure)
 from .suites import test_failures
@@ -156,6 +156,15 @@ class Lines:
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
         self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
         self.exact = False  # diff's: the input does not shrink, so a copy of it is the original's, to the letter
+        # what learn() reads from the original's runs, once, before the first answer's lines are compared
+        self.echoes = {}  # a line's compact key -> what each `<in>` in it stood for in the original's runs (None: any)
+        self.in_keys = []  # (compact key, key) of each line of the original's that holds `<in>`
+        self.places = set()  # the places (`file:line`) the original named outside the input
+        self.wild = []  # patterns of the lines that differed between the original's runs (wildcards)
+        self.anagrams = set()  # token bags of those lines that came in more than one order
+        self.canon_seen = set()  # the same for a set printed in more than one order (canon_sets)
+        self.error_printed = ''  # when numbered: the original's error as printed (other_numbers)
+        self.numbers = []  # when numbered: the numbers each of the original's runs said (numbers_said)
 
     def add(self, texts, original=True):
         """More runs: of the original (their first errors count too), or of another case that does
@@ -377,7 +386,7 @@ class Lines:
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
             if self.numbered:
-                self.said = as_printed(parsed[0]) if parsed else ''
+                self.error_printed = as_printed(parsed[0]) if parsed else ''
                 self.numbers = [numbers_said(one, self.source) for one in parsed if one is not None]
             self.seen = seen
 
@@ -480,7 +489,7 @@ class Lines:
             if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)
                    for at, number in enumerate(numbers)):
                 return (f'says other numbers than the original (whittle masks numbers when it compares errors):\n'
-                        f'  original: {cut(self.said, 300)}\n'
+                        f'  original: {cut(self.error_printed, 300)}\n'
                         f'  answer:   {as_printed(parsed)}')
         return ''
 
@@ -589,6 +598,73 @@ def _is_error_start(plain):
                 or BANNER_DIAG.match(plain) or WEBPACK_ERR.match(plain)
                 or ESBUILD_ERR.match(plain) or CMAKE_ERR.match(plain)
                 or LINT_DIAG.match(plain) or TOOL_ERROR.match(plain))
+
+
+# short error tags ERROR_START does not match (`ERR: ...`, `CRITICAL: ...`, `SEVERE: ...`)
+EXTRA_ERROR = re.compile(r'\b(?:err|crit(?:ical)?|severe)\b', re.I)
+
+
+def _said_lines(parsed):
+    """Normalized lines already named in `parsed`, so extra_error_lines() leaves them out."""
+    if parsed is None:
+        return set()
+    if parsed.form == 'tests':
+        out = set()
+        for _, sub in parsed.said:
+            if sub is not None:
+                out |= _said_lines(sub)
+        return out
+    blocks = [parsed.said] + list(parsed.causes)
+    return {' '.join(line.split()) for block in blocks for line in block if isinstance(line, str) and line.strip()}
+
+
+def _is_extra_error(plain):
+    """Does `plain` look like an error line even after masking paths and quoted values?"""
+    if not (_is_error_start(plain) or EXTRA_ERROR.search(plain)):
+        return False
+    if BANNER_DIAG.match(plain) or LINT_DIAG.match(plain):
+        return True
+    masked = mask(plain)
+    return bool(_is_error_start(masked) or EXTRA_ERROR.search(masked))
+
+
+def extra_error_lines(text, parsed=None):
+    """Error-looking lines in `text` (and indented detail lines under them) that are not already in `parsed`, skipping
+    warnings, non-error log noise, summaries, passing tests and stack frames. Used by `check` to tell apart runs that
+    end on the same generic error line (`FATAL: worker aborted`) after different earlier errors, without splitting a
+    stable failure on ordinary chatter or holding megabytes of output."""
+    clean = COLOUR.sub('', text).replace('\r\n', '\n').replace('\r', '\n')
+    raw_lines = clean.split('\n')
+    where = frame_only(raw_lines)
+    said = _said_lines(parsed)
+    kept, warned, err_indent, err_colon = [], False, None, False
+    for idx, line in enumerate(raw_lines):
+        plain = ' '.join(line.split())
+        if not plain:
+            warned, err_indent, err_colon = False, None, False
+            continue
+        warned = (bool(WARNING.match(line))
+                  or warned and (not line[:1].strip()
+                                 or bool(SOURCE_LINE.match(line))
+                                 or (idx + 1 < len(raw_lines)
+                                     and bool(MARKS.fullmatch(raw_lines[idx + 1])))))
+        if warned or where[idx] or SUMMARY.search(plain) or is_log_noise(line) \
+                or PASS_LINE.match(line) or EXPLAIN_FOOTER.match(line) or WARN_SUMMARY.match(line):
+            err_indent, err_colon = None, False
+            continue
+        if said and (plain in said or any(plain.endswith(': ' + s) for s in said)):
+            err_indent, err_colon = None, False
+            continue
+        if _is_extra_error(plain):
+            kept.append(line.rstrip())
+            err_indent = indent(line)
+            err_colon = plain.endswith(':')
+        elif err_indent is not None and (indent(line) > err_indent or err_colon):
+            kept.append(line.rstrip())
+            err_colon = False
+        else:
+            err_indent, err_colon = None, False
+    return '\n'.join(kept)
 
 
 def ends_run(lines, parsed, traced, names=None, text=None, kept=None):
@@ -1025,8 +1101,7 @@ def remains_of(part, whole, split_long=True, literal_word=None):
     '1,2,3'; see is_list_remains), so '15' of '-15', '50' of '1,50', '5' of '0.5' and '1.3' of '1.2.3' are other
     values. A value with no word left may go: ',' of '1,50' (and '.' of '1.5', which no rule of this shape can tell
     from it)."""
-    rest = iter(whole)
-    if not all(char in rest for char in part):
+    if not in_order(part, whole):
         return False
     if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):
         return False  # a literal value with a word: '15' of '-15', '50' of '1,50', '1.3' of '1.2.3' are other values

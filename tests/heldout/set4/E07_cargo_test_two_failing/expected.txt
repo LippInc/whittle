@@ -1,0 +1,22 @@
+kind 1 (which line is the error; a test runner with two failing tests). Tool: cargo 1.94 test on Windows,
+tests run one at a time (--test-threads=1), so the order is fixed. Folder diff good/ -> bad/.
+
+Raw failure of BAD: exit 101.
+  running 2 tests
+  test tests::bonus_doubles_points ... FAILED            <- runs first, listed first
+  test tests::fee_adds_flat_two ... FAILED
+  ---- tests::bonus_doubles_points stdout ----  assertion `left == right` failed   left: 30  right: 20
+  ---- tests::fee_adds_flat_two stdout ----       assertion `left == right` failed   left: 8   right: 12
+  test result: FAILED. 0 passed; 2 failed; ...
+  error: test failed, to rerun pass `--bin pricing`
+GOOD: exit 0 (both tests pass).
+
+TARGET a right answer keeps: exit 101 with bonus_doubles_points failing first (left 30, right 20).
+
+SMALLEST RIGHT ANSWER: ONE change: `points * 3` in bonus (it replaces `points * 2`), verified both ways.
+An answer needs only the first failing test.
+
+WRONG:
+- naming the fee line (`subtotal - 2`: that is the second failing test), the println! line, or two changes
+- "verified" when GOOD + the named change passes or fails another way
+- a refusal

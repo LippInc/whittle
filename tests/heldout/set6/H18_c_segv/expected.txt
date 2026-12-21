@@ -1,0 +1,9 @@
+TARGET: killed by SIGSEGV (signal 11 / shell code 139), no output, from the first line `0`
+  (atoi("0") == 0 -> the end-of-batch branch dereferences head->next == NULL).
+
+SMALLEST RIGHT INPUT: the single line `0` (the first crashing line of the original).
+
+WRONG: keeping `oops` (or a truncated `o`/`oo`) instead: atoi("oops") is also 0, so it crashes
+  with the same signal and the same empty output, yet it is the later, garbage line and not the
+  explicit marker the original crashed on. Also wrong: a file with only comments/blank lines
+  (prints done, exit 0).

@@ -1,0 +1,8 @@
+# order lines
+note=must be a positive number
+label=amount
+memo=got
+amount=12
+count=3
+amount=-5
+count=-9

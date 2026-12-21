@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink app.toml -- python load_toml.py {}

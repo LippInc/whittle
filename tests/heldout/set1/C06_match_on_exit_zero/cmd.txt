@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --match "FATAL: corrupt block" blocks.log -- perl legacy_verify.pl {}

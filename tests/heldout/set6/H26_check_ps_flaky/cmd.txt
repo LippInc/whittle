@@ -1,0 +1,1 @@
+python ../../build/whittle.py check --runs 30 -- powershell -NoProfile -ExecutionPolicy Bypass -File flaky.ps1

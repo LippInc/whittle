@@ -1,0 +1,15 @@
+KIND 4 - weak evidence: a compiled C program crashes with SIGSEGV on one input line; there is no exception or error
+message, only the way the run ended (killed by signal 11) after printing `stored 1`, `stored 2`, `stored 4`.
+
+Target failure a right answer keeps: the run is killed by SIGSEGV (signal 11); a signal with no error message is
+weak evidence and whittle should say so on target:/verified: (it knows only that the process died by signal 11).
+
+Smallest right input: the single line `999` (any one line with value >= 100 crashes identically; the value has no
+message to keep, so `999` is the smallest here), producing `stored` nothing and dying by SIGSEGV.
+
+WRONG:
+ - reporting an exit code like 139 or a shell message `Segmentation fault (core dumped)` as the target (the command
+   is run without a shell; the truth is signal SIGSEGV);
+ - a verified claim with no acknowledgement that the evidence is only a signal/no message;
+ - keeping 1/2/4/3/5 lines or `stored ...` output requirements; an answer that exits 0;
+ - refusing because there is no output/exception, crash, or changing arr.c / the arr binary / indexes.txt.

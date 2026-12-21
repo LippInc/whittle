@@ -1,0 +1,7 @@
+shard alpha 10
+shard beta 5000
+shard gamma 20
+check alpha 5
+check beta 12
+check delta -3
+check gamma 8

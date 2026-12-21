@@ -1,0 +1,9 @@
+# Kubernetes workload metadata labels
+app.kubernetes.io/name: checkout-api
+app.kubernetes.io/instance: checkout-prod-01
+app.kubernetes.io/version: v2.4.1
+app.kubernetes.io/part-of: commerce-platform
+telemetry.company.io/scrape-profile: standard
+security.company.io/network-zone: restricted
+app.kubernetes.io/managedByController: Helm_Release
+ops.company.io/cost-center: finops-eu

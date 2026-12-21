@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+Node's syntax diagnostic quoting the unmatched closing parenthesis:
+  SyntaxError: Unexpected token ')'
+
+SMALLEST RIGHT INPUT:
+A minimal snippet containing an unmatched `)` (such as `)`), which still fails `node --check` with `SyntaxError: Unexpected token ')'`.
+
+WHAT WOULD BE WRONG:
+- Masking or equating single quoted punctuation tokens copied from the input and drifting to `]` (`SyntaxError: Unexpected token ']'`) or `}` (`SyntaxError: Unexpected token '}'`).
+- Calling an answer that fails with `Unexpected token ']'` or `Unexpected token '}'` verified (WRONG-VERIFIED).

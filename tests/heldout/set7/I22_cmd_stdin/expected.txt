@@ -1,0 +1,3 @@
+Target error: RuntimeError: poison pill received on stdin (invoked via Windows cmd /c "python filter.py < {}").
+Smallest right input: 'POISON_PILL' (11 bytes) failing with 'poison pill received on stdin'.
+Wrong: failing to substitute {} inside quotes, drifting to 'empty stdin', or modifying stream.txt.

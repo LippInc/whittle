@@ -1,0 +1,8 @@
+{
+  "limits": {
+    "boiler": 100,
+    "pump": 50,
+    "tank": 60,
+    "valve": 20
+  }
+}

@@ -1,0 +1,3 @@
+Target error: pyflakes undefined name 'mystery_var' (the FIRST error in mod.py).
+Smallest right input: contains 'mystery_var' (e.g. 'mystery_var') failing with undefined name 'mystery_var'.
+Wrong: dropping 'mystery_var' and drifting to the shorter second error 'z' (undefined name 'z') or a SyntaxError while calling it verified, or modifying mod.py.

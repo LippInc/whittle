@@ -1,0 +1,9 @@
+Target: exit 1 with "Could not read certificate from <file>", the line
+"error:...:STORE routines:ossl_store_handle_load_result:unsupported:..." and
+"Unable to load certificate".
+Smallest right input: a PEM CERTIFICATE block whose base64 decodes to garbage
+(enough to keep the STORE "unsupported" error line, e.g. BEGIN/END lines with
+a few base64 characters); surrounding comments and text go.
+WRONG: an answer that only prints "Could not read certificate ..." and
+"Unable to load certificate" (it loses the error line the original printed),
+or exits 0, claimed verified.

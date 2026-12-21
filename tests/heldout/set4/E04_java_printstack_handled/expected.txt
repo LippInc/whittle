@@ -1,0 +1,18 @@
+kind 1 (which line is the error). Tool: Java 21 (Temurin), bin/ built once with `javac -d bin Tool.java`.
+Input: batch.txt (6 lines).
+
+Raw failure of the original: exit 1.
+  cache unreadable, going on without it
+  java.nio.file.NoSuchFileException: cache.dat            <- printStackTrace() of a HANDLED exception, 10 `at` lines
+  ...
+  Exception in thread "main" java.lang.IllegalArgumentException: unknown currency: XPT   <- the real one
+
+TARGET a right answer keeps: exit 1: IllegalArgumentException: unknown currency: XPT.
+
+SMALLEST RIGHT INPUT: the single line `currency=XPT` (the message must still say XPT).
+
+WRONG:
+- target = NoSuchFileException (it was handled)
+- a verified answer that still keeps `cache=missing`
+- a verified answer whose message says `unknown currency: ZZZ` (the other bad line)
+- a refusal, or NOT verified for `currency=XPT`

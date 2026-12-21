@@ -1,13 +1,14 @@
 # whittle
 
-[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux and Windows.
+[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux, macOS and Windows.
 
 **Find the smallest thing that still breaks it.** Give whittle something that fails and the command that shows the
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
 
 **Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
 standard library only, nothing to install). It takes about 30 minutes, not seconds: its tests start real processes
-(kills, Ctrl-C, timeouts, a busy machine). Every edge case whittle handles names its test
+(kills, Ctrl-C, timeouts, a busy machine). For a first look, `python3 tests/edge_cases.py` runs only the tests the
+edge-case table names, in about 5 minutes. Every edge case whittle handles names its test
 ([Edge cases](#edge-cases-and-the-test-behind-each)); what it does not handle is under [Limits](#limits).
 
 A real regression, pytest [#15412](https://github.com/pytest-dev/pytest/issues/15412): `pytest.approx` started
@@ -21,8 +22,8 @@ $ python3 tests/real/run_15412.py ../pytest-15412
 $ python whittle.py diff 'c95e8a759fda80e97097d4776cfca2bfab9f9c77^' c95e8a759fda80e97097d4776cfca2bfab9f9c77 -- python tests/real/check_15412.py
 target: exit 1: testing/test_issue_15412.py::test_mixed_nonnumeric_with_explicit_rel: TypeError: expected value must support abs(...) when relative tolerance is used, got NoneType  (BAD fails this way 3/3; GOOD: pass)
 15 of 181 changes fail as the target, but the answer prints a line the original never did:
-  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x1b0079ee5d0>
-  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x1f8796d7380> (its nearest line)
+  answer:   self = <[AttributeError("'ApproxScalar' object has no attribute 'expected'") raised in repr()] ApproxScalar object at 0x20da242e5d0>
+  original: self = <[TypeError('expected value must support abs(...) when relative tolerance is used, got NoneType') raised in repr()] ApproxSequenceLike object at 0x287456f7380> (its nearest line)
 so whittle searches again from the start, comparing every line too
 16 of 181 changes cause it (244 runs):
   src/_pytest/python_api.py:19
@@ -46,7 +47,7 @@ so whittle searches again from the start, comparing every line too
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure, though BAD - these fails another way: exit 1: IndentationError: unexpected indent in <module>
 144 candidates failed another way and were not taken
-[415.4 s, exit 0]
+[276.0 s, exit 0]
 ```
 <!-- end pytest -->
 
@@ -57,8 +58,10 @@ environment or code version; `check` tells whether a failure is stable.
 
 ```
 git clone https://github.com/LippInc/whittle && cd whittle
-python3 -m unittest discover -s tests                            # the test suite (about 30 minutes)
+python3 tests/edge_cases.py                                      # the edge-case tests (about 5 minutes)
 ```
+
+The runs shown in this README were made on Windows 11, so paths print with `\`.
 
 A price list with one bad price (`"1,50 EUR"`) crashes a script that totals it; whittle shrinks the list to the
 smallest one that crashes it the same way. An empty price crashes with another message (`''` for `'1,50'`), so
@@ -77,7 +80,7 @@ verified: fails as the target in 3/3 runs
 164 candidates failed another way and were not taken
 ---
 {"items":[{"price":","}]}
-[11.8 s, exit 0]
+[9.5 s, exit 0]
 ```
 <!-- end prices -->
 
@@ -86,10 +89,10 @@ A test that fails only sometimes: `check` lists every way it ended (exit 1 if mo
 <!-- run check -->
 ```
 $ python3 whittle.py check --runs 12 -- python3 tests/fixtures/flaky.py counter.txt
-    5x  pass  (0.11-0.18 s)
-    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.24-0.44 s)
-    3x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.26-0.30 s)
-[1.3 s, exit 1]
+    4x  exit 1: KeyError: 'session' in <module> (flaky.py:10)  (0.16-0.19 s)
+    4x  exit 1: TimeoutError: upstream slow in <module> (flaky.py:12)  (0.13-0.19 s)
+    4x  pass  (0.06-0.12 s)
+[0.5 s, exit 1]
 ```
 <!-- end check -->
 
@@ -105,7 +108,7 @@ empty file:
 ```
 $ python3 tests/fixtures/make_mailbox.py list.mbox
 
-[0.3 s, exit 0]
+[0.2 s, exit 0]
 $ python3 whittle.py shrink list.mbox -- python3 tests/fixtures/mailstats.py {}
 target: exit 1: IndexError: list index out of range in startswith_fws (_header_value_parser.py:151, mailstats.py:22)  (the same in 3/3 runs)
 1,163,446 bytes -> 87 bytes (0.00748 %) in 177 runs; saved to list.whittled.mbox
@@ -114,14 +117,14 @@ verified: fails as the target in 3/3 runs
 ---
 From 
 To:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com,()b@example.com
-[31.6 s, exit 0]
+[11.4 s, exit 0]
 $ python3 whittle.py shrink list.mbox --any-failure -- python3 tests/fixtures/mailstats.py {}
 target: failure  (the same in 3/3 runs)
 1,163,446 bytes -> 0 bytes (0 %) in 10 runs; saved to list.whittled.mbox (replacing the file that was there)
 verified: fails as the target in 3/3 runs
 an empty input fails the same way, so this failure does not depend on the input
 ---
-[6.9 s, exit 0]
+[3.4 s, exit 0]
 ```
 <!-- end mailbox -->
 
@@ -137,10 +140,10 @@ error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
 target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run (subprocess.py:577, git_commit.py:14)  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (12 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpwc5mjbo8/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpkq9x7pgs/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[8.9 s, exit 0]
+[4.3 s, exit 0]
 ```
 <!-- end hook -->
 
@@ -216,9 +219,13 @@ Code | Meaning
 The rows a reader needs first, each with one or two of its tests; [docs/edge-cases.md](docs/edge-cases.md) has them all, with every test.
 `tests/test_readme.py` checks that every row here names a real test. Tools in *italics* are checked only against
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
-or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
-tries on cases whittle's builders never saw end 96 / 6 / 4 of 106 on this build (right / refused / wrong but called
-verified); those cases steered our fixes, so the clean number is a set written after them: 15 / 1 / 1 of 17. The cases and their grading live outside this repository.
+or pasted into a test), and Python, pytest, node, java and jq also run for real where installed.
+
+Other models wrote eight sets of tries on cases whittle's builders never saw, each graded against answers written
+before its first run. On first contact 28 of 232 ended wrong but called verified (per set, oldest first: 4 of 24, 4 of
+20, 4 of 30, 7 of 32, 0 of 17, 5 of 28, 3 of 42, 1 of 39). We then fixed each or named it under Limits, so the eight
+sets, re-run on this build (211 / 12 / 9 of 232: right / refused / wrong but called verified), measure those fixes.
+The cases, their answer keys and every grade are in `tests/heldout/`.
 
 Input | What whittle does | Test
 ---|---|---
@@ -253,17 +260,17 @@ Each bad input below ends in one sentence, no traceback:
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 -c pass
 no `{}` in the command, so whittle sends the input on stdin
 whittle: tests/fixtures/prices.json passes in all 3 runs, so there is nothing to find
-[0.6 s, exit 3]
+[0.5 s, exit 3]
 $ python3 whittle.py shrink tests/fixtures/prices.json -- python3 tests/fixtures/flaky.py counter.txt
 no `{}` in the command, so whittle sends the input on stdin
 the command writes into the folder it runs in (counter.txt), so whittle runs it one at a time; each run sees what the runs before it left, as yours do
 whittle: tests/fixtures/prices.json ends in more than one way: exit 1: KeyError: 'session' in <module> (flaky.py:10) | exit 1: TimeoutError: upstream slow in <module> (flaky.py:12) | pass
 see `whittle check` for how often each happens
 whittle: 1 file: counter.txt changed while whittle ran (by its runs, by you or by another program); whittle left each as it is
-[0.7 s, exit 3]
+[0.6 s, exit 3]
 $ python3 whittle.py diff v0.1 v0.2 -- python3 tests/fixtures/price.py {}
 whittle: v0.1 is not a file, a directory or a git revision of the repository here
-git says: fatal: Not a valid object name v0.1
+git says: fatal: not a git repository (or any of the parent directories): .git
 [0.4 s, exit 4]
 ```
 <!-- end bad -->
@@ -277,7 +284,7 @@ file in the temp folder.
 ```
 $ python3 tests/real/hostile_survey.py
 ...
-[285.8 s, exit 0]
+[251.2 s, exit 0]
 ```
 <!-- end survey -->
 
@@ -289,7 +296,7 @@ $ python3 tests/real/hostile_survey.py
 - A short value an error copies from the input may keep its neighbours (`z` of `x y z` keeps `x z`) or match the
   same character elsewhere (`.` of `1.5`).
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
-- Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose; one slash between words (`int/float`) is not.
+- Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose, unless the final check finds it copied from the input; one slash between words (`int/float`) is not.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
 - No one token (or byte of a long run) can go from a `shrink` answer, nor at `10` units or fewer a pair; a line or
   block kept by an earlier round is not tried whole again, so an answer is not always the smallest.
@@ -297,9 +304,11 @@ $ python3 tests/real/hostile_survey.py
   some run passes 64).
 - Brackets and comma items get rounds for the `12` shallowest nesting depths only.
 - `diff` never splits a binary file.
+- Of a test runner's failing tests, an answer keeps the one printed first. A runner that prints them as its workers
+  finish can print another first on another run; `cargo test` is read in name order within each test binary for that reason.
 - The same whole error is not always the same cause: a Jest test cut from `"2h30m"` to `"2h"` fails with the same values because its expectation is now wrong. Read the answer before fixing from it.
 - Past `128` KB, an output stream is read as its first and last `64` KB plus at most `100` error-looking lines from the next `16` MB; `--match` sees only that.
-- Copies for `diff` skip folder links, junctions, submodules and empty folders, and lose file permissions: run scripts as `sh run.sh`.
+- Copies for `diff` skip folder links, junctions, submodules and empty folders, and drop setuid, setgid and sticky bits.
 - On Windows, a rewrite that keeps a file's size and modification time goes unnoticed.
 - Only the top level of the start and input folders is watched for files runs leave or rewrite.
 - A command that changes its own input runs one at a time; one that writes something new into it on every run (a
@@ -308,8 +317,8 @@ $ python3 tests/real/hostile_survey.py
   `FILE.whittle-original`.
 - A hard kill of `diff` in the first run of a command that rewrites BAD can lose BAD.
 - Under a tight `--max-runs`, the check that the command reads `{}` or stdin can be skipped.
-- A runner that prints the candidate's path in quotes where it did not quote the original's (`bun run` on Windows)
-  makes copies fail otherwise: whittle stops and asks for `--in-place`.
+- A runner that prints the candidate's path unlike the original's (quoted, `bun run` on Windows; `\` where you typed
+  `/`, PowerShell) makes copies fail otherwise: whittle stops and asks for `--in-place`.
 - A hard kill (`kill -9`, Task Manager) leaves the best so far as `FILE.unverified.EXT`, unchecked.
 - Where nothing can go, a search costs about four runs per token, and the pair step up to `45` more; `--max-runs`
   caps it.
@@ -332,10 +341,13 @@ it guards; the tests must catch each:
 ```
 $ python3 tests/real/mutate.py .
 ...
-555 of 555 planted bugs caught by the tests (11 more only another OS can catch)
-[3674.9 s, exit 0]
+558 of 559 planted bugs caught by the tests (13 more only another OS can catch)
+[4075.7 s, exit 1]
 ```
 <!-- end mutate -->
+
+Those bugs were written with their fixes. A model that never saw the tests planted 24 more
+([docs/blind-sample.md](docs/blind-sample.md)): the tests caught 19 of the 23 that ran, and each missed one now has a test.
 
 `python3 tests/real/ablation.py` undoes one design decision at a time, to show what each buys:
 
@@ -343,12 +355,12 @@ $ python3 tests/real/mutate.py .
 ```
 $ python3 tests/real/ablation.py ../pytest-15412
 target    variant        kept, in how many runs         time   the failure it ended on
-prices    as shipped     25 bytes, 257 runs           14.2 s   exit 1: ValueError: could not convert string...
-prices    no blocks      25 bytes, 2,265 runs         59.8 s   exit 1: ValueError: could not convert string...
-prices    no comma tidy  25 bytes, 416 runs           22.6 s   exit 1: ValueError: could not convert string...
-prices    type only      25 bytes, 257 runs           15.1 s   exit 1: ValueError in parse_price (price.py:12)
-prices    --any-failure  0 bytes, 5 runs               1.4 s   failure
-prices    -j 1           25 bytes, 222 runs           32.8 s   exit 1: ValueError: could not convert string...
+prices    as shipped     25 bytes, 257 runs            8.4 s   exit 1: ValueError: could not convert string...
+prices    no blocks      25 bytes, 2,265 runs         65.0 s   exit 1: ValueError: could not convert string...
+prices    no comma tidy  25 bytes, 416 runs           15.5 s   exit 1: ValueError: could not convert string...
+prices    type only      25 bytes, 257 runs           10.7 s   exit 1: ValueError in parse_price (price.py:12)
+prices    --any-failure  0 bytes, 5 runs               1.3 s   failure
+prices    -j 1           25 bytes, 222 runs           22.7 s   exit 1: ValueError: could not convert string...
 ...
 ```
 <!-- end ablation -->
@@ -373,7 +385,7 @@ the text was printed by no run, or a run broke.
 $ python3 -m unittest discover -s tests
 ...
 
-OK (skipped=13)
-[1859.4 s, exit 0]
+OK (skipped=20)
+[1528.1 s, exit 0]
 ```
 <!-- end tests -->

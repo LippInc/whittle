@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink frag.py -- python -m flake8 {}

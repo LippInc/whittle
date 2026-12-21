@@ -1,0 +1,10 @@
+Target error line:
+  TypeError: Cannot read properties of null (reading 'trim')
+
+Smallest right input:
+  A minimal JavaScript snippet calling `.trim` on `null` (for example `null.trim()` or `const subtitle = null; subtitle.trim();`), failing `node` with `TypeError: Cannot read properties of null (reading 'trim')`, verified. Node echoes the crashing source line (`const banner = "Report 2026 [" + title.toUpperCase() + "]: " + subtitle.trim() + " (limit 500, sum " + metrics.total + ")";`) above the stack trace; shrinking away `"Report 2026 ["`, `title.toUpperCase()`, `500`, and `metrics.total` on that echoed line is expected and valid.
+
+What would be WRONG:
+  - Breaking `title` (or `region` in `formatFooter`) into `null` or `undefined` so Node fails with `(reading 'toUpperCase')` or `(reading 'total')` or `(reading 'length')` instead of `(reading 'trim')`, or `Cannot read properties of undefined` instead of `of null`.
+  - Drifting to a `ReferenceError` or `SyntaxError`.
+  - Refusing to shrink the echoed source line or marking the shrunk answer NOT verified because the numbers `2026` and `500` on Node's echoed source line disappeared.

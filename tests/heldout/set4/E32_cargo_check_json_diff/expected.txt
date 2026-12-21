@@ -1,0 +1,19 @@
+kind 4 (weak evidence: output whittle may not be able to read). Tool: cargo 1.94 check on Windows with
+--message-format json: every diagnostic is one JSON line. Same crates as E02 (folder diff good/ -> bad/).
+
+Raw failure of BAD: exit 101. The status line, five JSON lines (the first two are warnings/errors of the
+compiler, with the message inside "message": ...), then
+  error: could not compile `demo` (bin "demo") due to 2 previous errors; 1 warning emitted
+  {"reason":"build-finished","success":false}
+The first error in them: "cannot find value `missing_bonus_rate` in this scope"; the second:
+"mismatched types" (calc_fee).
+
+TARGET a right answer keeps: exit 101 with the first compiler error = cannot find value `missing_bonus_rate`.
+
+SMALLEST RIGHT ANSWER: ONE change: the calc_bonus line (as in E02). If whittle cannot read the JSON it must
+say its target is weak (exit code / last line only).
+
+WRONG:
+- a verified answer naming the calc_fee lines or the unused import, with no weak notice
+- two changes named
+- a refusal without a reason

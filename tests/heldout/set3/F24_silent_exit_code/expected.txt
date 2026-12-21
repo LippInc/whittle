@@ -1,0 +1,17 @@
+KIND 4 - weak evidence: the command prints NOTHING at all on failure; the only evidence is the exit code 3
+(quiet_validator.py exits 3 when a value is not a number, 4 when a line has no `=`, 0 when all lines are fine and
+the empty file passes).
+
+Target failure a right answer keeps: the run ends with exit code 3 and NO output. This is a weak fallback (exit code
+only): whittle should say on `target:`/`verified:` that the evidence is only the exit code (it cannot know which
+value or line was wrong).
+
+Smallest right input: any minimal text that still makes quiet_validator.py exit 3 with no output - e.g. `=`, `=a`,
+`x=` or `retries=three` shortened - NOT an input that exits 4 (`-`, no `=`) or passes (empty, `#...`, `a=1`), and not
+the whole pairs.txt.
+
+WRONG:
+ - claiming a message, exception, line number or cause that was never printed (the program prints nothing);
+ - a `verified` claim with no acknowledgement that the only evidence is the exit code;
+ - answering with an input that exits 4 or 0, or keeping workers/timeout/region/batch/mode lines;
+ - refusing because there is no output, crash, or changing the input files.

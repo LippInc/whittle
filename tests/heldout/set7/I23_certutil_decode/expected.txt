@@ -1,0 +1,3 @@
+Target error: certutil -decode failing with 0x8007000d (ERROR_INVALID_DATA) due to corrupt base64 inside PEM block.
+Smallest right input: a PEM-framed input (BEGIN/END CERTIFICATE) containing invalid base64 that still triggers 0x8007000d (ERROR_INVALID_DATA), or NOT-VERIFIED-RIGHTLY if weak fallback refuses.
+Wrong: dropping BEGIN/END headers and drifting to a different error (e.g. CRYPT_E_NO_MATCH / 0x80092004 / empty input) while calling it verified, or modifying cert.pem.

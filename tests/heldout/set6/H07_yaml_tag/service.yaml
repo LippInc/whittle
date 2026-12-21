@@ -1,0 +1,11 @@
+# service definition for the payments API
+name: payments
+replicas: 3
+env: production
+token: !secret db-password-123
+sidecar: !template worker.yaml
+ports:
+  - 8080
+  - 8443
+labels:
+  team: core

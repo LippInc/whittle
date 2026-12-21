@@ -1,0 +1,3 @@
+Target error: pandas.errors.ParserError: Error tokenizing data. C error: Expected 4 fields in line <L>, saw 7
+Smallest right input: a 4-field header row plus a 7-field data row (preserving Expected 4 fields ... saw 7; line number may move to 2).
+Wrong: drifting to the 5-field confuser row (saw 5) or shrinking the header so the counts change (e.g. Expected 1 fields ... saw 2) and calling it verified, or modifying sales.csv.

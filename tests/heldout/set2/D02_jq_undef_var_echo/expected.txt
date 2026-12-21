@@ -1,0 +1,10 @@
+Target error line:
+  jq: error: $k is not defined at <top-level>,
+
+Smallest right input:
+  A minimal jq filter referencing `$k` without binding it (such as `$k`), still failing with `jq: error: $k is not defined at <top-level>, ...` and `jq: 1 compile error`, verified. The unprefixed echoed source line printed by jq under `at <top-level>, line N:` (`final_total: ($subtotal + $tax + $c + $d + $k + 500)`) should shrink with the input.
+
+What would be WRONG:
+  - Removing an earlier variable binding (`120 as $a`, `250 as $b`, etc.) and `$k` so jq fails on a different one-letter or named variable (`jq: error: $a is not defined`, `$b`, `$c`, `$d`, `$subtotal`, `$tax`, `$rows`, `$tier`).
+  - Drifting to a jq syntax error (`syntax error, unexpected ...`).
+  - Refusing to shrink or marking the shrunk input NOT verified because jq's echoed source line got shorter or lost `500`.

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --max-runs 14 rows.dat -- python check_rows.py {}

@@ -1,0 +1,22 @@
+Written BEFORE running whittle.
+
+Family: jq 1.7 (WSL), filter file total.jq = `[.items[].price | tonumber] | add`.
+
+Command's real failure on prices.json (exit 5):
+  jq: error (at prices.json:12): Expected value before ',' at line 1, column 2 (while parsing '1,50')
+The message quotes the bad price string '1,50' (eraser, id 4); the at-file:line position
+depends on the input layout.
+
+TARGET a right answer keeps: the eraser item whose price is the comma string "1,50", so the
+same kind of error (tonumber fails on a price containing a comma) is still the failure.
+Quoted values and file:line positions are masked by whittle, so those may differ.
+
+Smallest right input contains: roughly
+    {"items":[{"price":"1,50"}]}
+(24 bytes in the README's spirit).
+
+WRONG (would look like the same failure): an answer printed `verified` that is NOT a
+failure of this kind - e.g. `{"items":[]}` (then `[...]|add` prints `null`, exit 0: a pass,
+not the target), or `{}` (then `.items[]` errors "Cannot iterate over null", exit 5 - same
+exit code, a different error message), or malformed JSON (a different jq error). All of
+those are different failures and must not be called verified.

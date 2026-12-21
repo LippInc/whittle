@@ -383,6 +383,38 @@ class PlacesTest(CliTest):
             self.assertEqual(read(place.copy), original, name)
             self.assertTrue(os.path.exists(place.session.path), name)
 
+    def test_a_session_made_at_the_same_moment_as_another_start_survives_it(self):
+        # Session() makes its file (mkstemp), then locks it: another whittle's start in between found an empty,
+        # unlocked session, took it for a killed whittle's and deleted it (Linux, macOS), so a hard kill of the
+        # first whittle later left nothing for the next start to put back (why-check 2026-12-21, Q4)
+        real, seen = places.lock, []
+
+        def another_start_first(f):
+            if not seen:
+                seen.append(places.recover())  # the second whittle starts in the window
+                seen.append(places.running_on(os.path.join(self.dir, 'in.txt')))
+            return real(f)
+        with mock.patch.object(places, 'lock', another_start_first):
+            session = places.Session()
+        self.addCleanup(session.close)
+        self.assertEqual(seen, [[], False])
+        self.assertTrue(os.path.exists(session.path))
+        session.note({'input': os.path.join(self.dir, 'in.txt')})
+        self.assertEqual(os.listdir(self.sessions), [os.path.basename(session.path)])
+
+    def test_an_empty_session_a_killed_whittle_left_goes_once_it_is_old(self):
+        # the other side of the same-moment rule: a whittle killed between mkstemp and its first note left an
+        # empty session with nothing to put back; a start a minute later removes it, one at once does not
+        os.makedirs(self.sessions, exist_ok=True)
+        left = os.path.join(self.sessions, 'tmpkilled.json')
+        open(left, 'wb').close()
+        self.assertEqual(places.recover(), [])
+        self.assertTrue(os.path.exists(left))
+        old = time.time() - places.JUST_MADE - 5
+        os.utime(left, (old, old))
+        self.assertEqual(places.recover(), [])
+        self.assertFalse(os.path.exists(left))
+
     def test_a_session_file_holding_other_json_never_stops_a_start(self):
         # every start reads the whole sessions folder: a file there holding a list, a string, a number or null
         # (another program's, a hand edit) was an internal error, exit 70, on every whittle until removed

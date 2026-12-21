@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink format_me.py -- black --check {}

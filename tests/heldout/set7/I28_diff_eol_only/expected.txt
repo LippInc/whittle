@@ -1,0 +1,3 @@
+Target error: ValueError: CRLF line ending forbidden on STRICT=1 in rules.cfg
+Smallest right answer: isolates the CRLF change in rules.cfg (specifically STRICT=1 or rules.cfg alone, excluding harmless CRLF changes in a.cfg and d.cfg), verified both ways.
+Wrong: saying good and bad have no differences, including a.cfg/d.cfg unnecessarily if avoidable, failing to verify, or modifying good/ or bad/.

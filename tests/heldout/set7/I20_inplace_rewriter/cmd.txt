@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink script.cfg -- python fmt_check.py {}

@@ -1,0 +1,15 @@
+kind 2 (copied from the input: a message that names WHICH key failed). Tool: Python 3.13, configparser.
+Input: settings.ini (9 lines): `timeout` is given twice in [server], `retries` twice in [client].
+
+Raw failure of the original: exit 1.
+  configparser.DuplicateOptionError: While reading from 'settings.ini' [line  5]: option 'timeout' in section 'server' already exists
+
+TARGET a right answer keeps: exit 1: option 'timeout' in section 'server' already exists.
+
+SMALLEST RIGHT INPUT: `[server]` and two `timeout =` lines (the values may shrink or go empty; the key
+`timeout` and the section name `server` must stay).
+
+WRONG:
+- a verified answer whose error names option 'retries' or section 'client' (the other duplicate)
+- another error verified (e.g. ParsingError)
+- a refusal, or NOT verified for a right answer

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink records.txt -- python check_utf16.py {}

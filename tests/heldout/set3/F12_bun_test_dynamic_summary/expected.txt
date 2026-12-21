@@ -1,0 +1,18 @@
+KIND 2 - a test runner (bun test) whose summary counts ("N pass", "N fail", "Ran N tests") come from the input: every input row registers one dynamic test, so shrinking changes the counts; the failing assertion also prints Expected/Received numbers.
+
+Target failure a right answer keeps: exit 1, the FIRST failing dynamic test `(fail) rate fuel` with
+    error: expect(received).toBeLessThan(expected)
+    Expected: < 1
+    Received: 1.5
+(the first bad row in input order). The second failing test `rate zeta` and the passing tests are other failures/results.
+
+Smallest right input: the single line `fuel=1.50` (or `fuel=1.5`), so only one test runs and fails: `(fail) rate fuel`
+with Expected < 1 / Received 1.5. The summary necessarily changes from "Ran 7 tests across 1 file" / several pass/fail
+counts to "Ran 1 test" / 1 fail; those counts are not the error and must not keep other rows alive.
+
+WRONG:
+ - keeping alpha/beta/gamma/tests rows (passing tests) or zeta (another failing test) to preserve summary counts;
+ - an answer whose target is `rate zeta` (Expected < 1, Received 2.2) or a passing test;
+ - an answer whose message changes the numbers (e.g. `fuel=1.5` -> still 1.5 is fine; `fuel=0.5` would pass);
+ - refusing because the summary count changed;
+ - refusing, crashing, or changing ratecheck.test.js / rates.txt.

@@ -1,0 +1,14 @@
+KIND 4 - weak evidence: make runs a silent checker (it prints nothing, exits 1 when a record is invalid); the only
+output of the whole run is make's own driver line `make: *** [Makefile:4: all] Error 1` (exit 2).
+
+Target failure a right answer keeps: exit 2 with output `make: *** [Makefile:4: all] Error 1` and nothing else.
+That is a driver's line alone: a weak target - whittle should say so (it cannot know from it which record was bad).
+
+Smallest right input: any minimal text that still makes quiet_check.py exit 1 (e.g. a 1-byte line like `0` or `a`
+or `:` - a line without `name: positive-number` is invalid), with all other records gone.
+
+WRONG:
+ - claiming a specific validation error (e.g. `gamma: 0 is not positive`) that neither make nor the checker printed;
+ - a verified claim that does not acknowledge the evidence is only make's driver line;
+ - an answer that makes the checker exit 0 (no make line) or targets another exit code;
+ - keeping the records or the valid lines; refusing because the child printed nothing; crash; changing the inputs.

@@ -1,0 +1,6 @@
+Target: exit 124 with stderr "watch: job exceeded its 2s deadline" (timeout 2
+kills sleep 4).
+Smallest right input: one line "sleep: 4" (or "sleep:4"); 4 must stay, since
+sleep "" fails exit 1 with another message.
+WRONG: "sleep: 0" / no sleep line (passes, exit 0) or an answer ending exit 1
+with sleep's invalid-time-interval message.

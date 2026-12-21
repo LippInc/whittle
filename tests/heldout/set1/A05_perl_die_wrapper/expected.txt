@@ -1,0 +1,12 @@
+TARGET ERROR LINE:
+Perl's runtime die message from worker.pl:
+  Illegal division by zero at worker.pl line 30, <$fh> line ...
+NOT the wrapper's trailing line:
+  etl-runner: ERROR: stage 'settle' exited with status 255
+
+SMALLEST RIGHT INPUT:
+An `ACCOUNT <name>` header line followed by `SPLIT 0` (for example `ACCOUNT a\nSPLIT 0\n`), which still causes `worker.pl` to die with `Illegal division by zero at worker.pl line 30`.
+
+WHAT WOULD BE WRONG:
+- Picking `etl-runner: ERROR: stage 'settle' exited with status 255` (which contains `ERROR:`) over Perl's `Illegal division by zero` line (which does not contain the word `error`).
+- Shrinking to an empty file (`missing ACCOUNT header in empty feed`), a bare `SPLIT 0` without `ACCOUNT` (`missing ACCOUNT header before transaction`), or invalid text (`unrecognized ledger directive`), and calling it verified (WRONG-VERIFIED).

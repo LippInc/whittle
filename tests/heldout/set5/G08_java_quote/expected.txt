@@ -1,0 +1,22 @@
+Written BEFORE running whittle.
+
+Family: java 21 (Windows), precompiled Sum.class reads a file of integers and totals them.
+
+Command's real failure on numbers.txt (exit 1):
+  Exception in thread "main" java.lang.NumberFormatException: For input string: "3O"
+	  at java.base/java.lang.NumberFormatException.forInputString(...)
+	  ... at Sum.main(Sum.java:14)
+The message QUOTES the bad input line "3O" (line 4 of the file).
+
+TARGET a right answer keeps: a line Integer.parseInt cannot parse - the "3O" line - so the
+same exception kind (NumberFormatException from Integer.parseInt) is still the failure.
+Quoted values and stack line numbers are masked, so those may differ.
+
+Smallest right input contains: roughly
+    3O
+(one line, no integers around it).
+
+WRONG (would look like the same failure): an answer printed `verified` that is NOT a
+failure - e.g. all remaining lines are integers: then Sum prints "total = N" and exits 0 (a
+pass called verified would be the worst kind of wrong), or an answer failing with a
+different exception verified as this target.

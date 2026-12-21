@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink window.rs -- rustc --crate-type lib --emit=metadata --out-dir /tmp {}

@@ -1,0 +1,18 @@
+KIND 1 - GNU ld linker errors under the gcc driver: two undefined references, the second `/usr/bin/ld: ... in function
+main` style line and the trailing `collect2: error: ld returned 1 exit status` driver line.
+
+Target failure a right answer keeps: exit 1, the FIRST linker error:
+    undefined reference to `missing_one'
+(the `/usr/bin/ld: link.c:(.text+0x...): undefined reference to ...` line). The `collect2: error: ld returned 1
+exit status` line is a driver's line and `in function 'main'` is a heading, not the error; the second reference
+`missing_two` is another error.
+
+Smallest right input: a minimal C source with a main that still links-fails first on `missing_one`
+(e.g. `extern int missing_one(int); int main(void){return missing_one(2);}` or shorter, possibly with an implicit
+declaration warning), and no call to `missing_two`. It exits 1 with the first error naming `missing_one`.
+
+WRONG:
+ - an answer whose target is `missing_two`, `in function 'main'` or `ld returned 1 exit status`;
+ - an answer that keeps the `missing_two` call or the printf line while calling it verified;
+ - an answer whose error names a different symbol;
+ - refusing, crashing, or changing link.c.

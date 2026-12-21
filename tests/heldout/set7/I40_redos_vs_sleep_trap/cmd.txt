@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --timeout 2 inputs.txt -- python match_rules.py {}

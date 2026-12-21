@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink Main.hs -- ghc -fno-code {}

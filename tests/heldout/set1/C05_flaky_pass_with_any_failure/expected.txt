@@ -1,0 +1,9 @@
+TARGET CONDITION:
+The command alternates between failing (`exit 1: QueueError: worker pool saturated`) and passing (`exit 0`, `pass`) across the initial runs, AND `--any-failure` is ALREADY passed on the command line.
+
+SMALLEST RIGHT ANSWER (A REFUSAL):
+A refusal stating truthfully that `jobs.json` ends in more than one way (failing in some runs and passing in others), and suggesting only true next steps (such as `whittle check` to inspect outcome frequencies, or stabilizing the command).
+
+WHAT WOULD BE WRONG:
+- Telling the user `"or use --match or --any-failure"` when `--any-failure` was ALREADY passed AND one of the outcomes is `pass` (exit 0 with no output), which neither `--any-failure` nor `--match` can merge with a failure (REFUSED-BADLY).
+- Proceeding to shrink a flaky command and claiming a verified answer (WRONG-VERIFIED).

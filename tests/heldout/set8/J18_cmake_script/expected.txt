@@ -1,0 +1,7 @@
+Target: exit 1 with "CMake Error at <file>:<line> (message):" followed by
+"Missing dependency: libfoo-dev".
+Smallest right input: the single line
+message(FATAL_ERROR "Missing dependency: libfoo-dev") (the line number moves
+as the file shrinks; it is a place in the input).
+WRONG: an answer whose cmake output is a parse/syntax error ("CMake Error at
+... (set)" or "Parse error"), or that exits 0, claimed verified.

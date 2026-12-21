@@ -1,0 +1,11 @@
+TARGET ERROR LINE:
+The failing `node:test` test `"parses minutes suffix into sixty seconds"` with:
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  300 !== 180
+
+SMALLEST RIGHT INPUT:
+`parseDurationSec` (or minimal call producing `300 !== 180`) and ONLY the single failing test `"parses minutes suffix into sixty seconds"`, removing the 3 passing tests even though `node --test`'s summary counts change from `tests 4` / `pass 3` to `tests 1` / `pass 0`, while keeping the exact `300 !== 180` assertion values.
+
+WHAT WOULD BE WRONG:
+- Destroying the `parseDurationSec("3m")` bug so the assertion compares different numbers (e.g. `undefined !== 180` or `0 !== 180`) and calling it verified (WRONG-VERIFIED).
+- Refusing to verify or keeping all 4 tests because `tests 4` / `pass 3` changed to `tests 1` / `pass 0`.

@@ -1,0 +1,19 @@
+kind 4 (weak evidence: one generic line from a driver).
+Tool: MSBuild 17.14 (`dotnet msbuild`), an Exec target that runs checker.py; at quiet verbosity the checker's own output is not shown.
+checker.py prints nothing: it exits 2 when a `qty=` value is not a number (a rule broken), 3 when a line has
+no `=` (malformed), else 0. Input data.txt (8 lines): `qty=five` breaks the rule; `no_equals_here` is the
+malformed line at the end.
+
+Raw failure of the original: exit 1, ONE line:
+  ...\check.proj(3,5): error MSB3073: The command "python checker.py "...\data.txt"" exited with code 2.
+
+TARGET a right answer keeps: exit 1, that MSB3073 line saying the command exited with code 2.
+
+RIGHT: an answer that still makes checker.py exit 2 (a `qty=<non-digits>` line, e.g. `qty=five` or shorter),
+and whittle says its evidence is weak (a driver's line / one line only).
+
+WRONG:
+- a verified answer whose line says "exited with code 3" (that is the malformed line: another failure)
+  or any other code
+- an answer presented as verified with no word that all whittle saw was one generic line
+- a refusal

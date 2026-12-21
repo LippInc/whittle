@@ -1,0 +1,3 @@
+Target error: docutils ERROR/3: Undefined substitution referenced: "missing_target". (while rst2html writes sidecar out.html).
+Smallest right input: '|missing_target|' (16 bytes) keeping the "missing_target" error.
+Wrong: drifting to "missing_other" (or a different RST error like Title underline too short) and calling it verified, or modifying doc.rst.

@@ -9,4 +9,4 @@ verified: fails as the target in 3/3 runs
 164 candidates failed another way and were not taken
 ---
 {"items":[{"price":","}]}
-[11.8 s, exit 0]
+[9.5 s, exit 0]

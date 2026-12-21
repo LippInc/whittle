@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink headers.txt -- perl check_headers.pl {}

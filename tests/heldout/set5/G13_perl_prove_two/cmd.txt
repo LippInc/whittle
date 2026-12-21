@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink calc.t -- prove -v {}

@@ -1,0 +1,17 @@
+--- a/app.py
++++ b/app.py
+@@ -1,3 +1,3 @@
+ line 1
+-line 2
++LINE TWO
+ line 3
+@@ -9,3 +9,3 @@
+ line 9
+-line 10
++LINE TEN
+ line 11
+@@ -17,3 +17,3 @@
+ line 17
+-line 18
++LINE EIGHTEEN
+ line 19

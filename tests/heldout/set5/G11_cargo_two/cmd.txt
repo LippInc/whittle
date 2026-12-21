@@ -1,0 +1,1 @@
+python ../../build/whittle.py -j 1 shrink tests/calc.rs --in-place -- cargo test --test calc

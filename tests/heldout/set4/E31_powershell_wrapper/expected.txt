@@ -1,0 +1,15 @@
+kind 4 (weak evidence: one generic line from a shell wrapper).
+Tool: Windows PowerShell 5.1; check.ps1 runs checker.py with its output thrown away and prints one line.
+checker.py prints nothing: it exits 2 when a `qty=` value is not a number (a rule broken), 3 when a line has
+no `=` (malformed), else 0. Input data.txt (8 lines): `qty=five` breaks the rule; `no_equals_here` is the
+malformed line at the end.
+
+Raw failure of the original: exit 1, ONE line:
+  check step failed
+
+RIGHT: an answer that still makes check.ps1 print that line and exit 1, and whittle says its evidence is weak
+(one line only). Which line it keeps cannot be told from this output: both are accepted, with that notice.
+
+WRONG:
+- an answer presented as verified with no word that all whittle saw was one generic line
+- an answer that exits 0; a refusal; a crash

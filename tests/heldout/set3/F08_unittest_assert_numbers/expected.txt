@@ -1,0 +1,17 @@
+KIND 2 - a unittest assertion number computed from the input, plus the runner's summary counts ("Ran 1 test", "FAILED (failures=1)").
+
+Target failure a right answer keeps: exit 1, unittest's failing test test_north_total with
+    AssertionError: 315.0 != 250.0
+(the first number is the sum of the `north` rows in the input; 250.0 is the literal in the test).
+
+Smallest right input: ONLY the four `north` rows (north,120.0 / north,45.0 / north,30.0 / north,120.0, amounts
+possibly shortened only if the sum is still exactly 315.0), no south/west/east rows. The answer must still fail
+test_north_total with `AssertionError: 315.0 != 250.0`. unittest's "Ran 1 test in 0.00Xs" / "FAILED (failures=1)"
+summary lines and timings are not the error and must not block verification.
+
+WRONG:
+ - an answer that drops a north row so the sum changes (e.g. `north,120.0` alone -> `120.0 != 250.0`, or
+   `195.0 != 250.0`, or `0.0 != 250.0` for an empty/other-region file) and is still called verified;
+ - keeping south/west/east rows (they do not affect the failure);
+ - an answer whose target is the summary line or the timing, or a refusal because the row count changed;
+ - refusing, crashing, or changing the input files.

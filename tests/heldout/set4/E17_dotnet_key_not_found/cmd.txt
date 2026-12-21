@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink units.txt -- dotnet bin/Till.dll {}

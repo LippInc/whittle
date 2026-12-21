@@ -1,0 +1,13 @@
+TARGET ERROR LINE:
+The failing Rust `#[test]` assertion in `test_triple_dash`:
+  assertion `left == right` failed
+    left: "alpha--beta"
+   right: "alpha-beta"
+(while `rustc --test`'s header changes from plural `running 5 tests` to singular `running 1 test`).
+
+SMALLEST RIGHT INPUT:
+`slugify` (or the minimal body needed to produce `"alpha--beta"` vs `"alpha-beta"`) and ONLY the single `#[test] fn test_triple_dash()` test function, with all 4 passing `#[test]` functions removed, verified cleanly.
+
+WHAT WOULD BE WRONG:
+- Keeping a second `#[test]` function or marking the 1-test answer NOT verified merely because `rustc --test`'s header changed from `running 5 tests` (plural) to `running 1 test` (singular).
+- Drifting to a compile error in `rustc` instead of the `test_triple_dash` test failure.

@@ -1,0 +1,33 @@
+{
+  "width": 1280,
+  "min_width": 640,
+  "max_width": 1920,
+  "hidden": false,
+  "divider": "solid",
+  "grid_columns": 12,
+  "valid": true,
+  "sidebar": {
+    "width": 280,
+    "hidden": false,
+    "divider": "dashed",
+    "fluid": true
+  },
+  "header": {
+    "width": 1280,
+    "sticky": true,
+    "middle_align": true
+  },
+  "widgets": [
+    {
+      "kind": "chart",
+      "width": 400,
+      "grid_span": 4
+    },
+    {
+      "kind": "table",
+      "width": 800,
+      "grid_span": 8
+    }
+  ],
+  "override_theme": "midnight"
+}

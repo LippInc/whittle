@@ -1,0 +1,9 @@
+TARGET: tomllib.TOMLDecodeError: Cannot overwrite a value (at line 13, column 10), raised on the
+  second `ttl` key in [cache] (the first duplicate key definition in the file).
+
+SMALLEST RIGHT INPUT: two lines defining the same key `ttl` (e.g. `ttl = 60` / `ttl = 120`, or
+  `ttl = 1` / `ttl = 2`): the first duplicate key of the original, values/spacing may shrink.
+
+WRONG: the later duplicate `pool = 5` / `pool = 10` (same message, different key and column); or
+  a different TOML error such as `Cannot declare ('cache',) twice`, `Expected newline ...`,
+  `Invalid value`; or a table header surviving alone with a different error.

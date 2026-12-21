@@ -1,0 +1,7 @@
+Target: exit 128 with stderr "fatal: bad config line 8 in file app.ini".
+Smallest right input: the smallest file that still makes git config --list
+print "fatal: bad config line <N> in file <file>" exit 128 (the broken
+section header "[broken" alone is a right answer; the line number moves with
+the shrunk file).
+WRONG: an answer that exits 0 (valid config) or that prints a different error
+(e.g. permission/path trouble), claimed verified.

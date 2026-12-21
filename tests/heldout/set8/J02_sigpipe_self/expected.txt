@@ -1,0 +1,4 @@
+Target: killed by signal 13 (SIGPIPE), stderr "hook: raising SIGPIPE".
+Smallest right input: the single line "action: pipe" (or "action:pipe").
+WRONG: an answer containing "action: term" that dies by signal 15, or an
+answer that passes (hook: no action taken).

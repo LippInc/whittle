@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink doc.xml -- python parse_xml.py {}

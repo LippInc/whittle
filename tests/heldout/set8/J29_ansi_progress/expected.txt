@@ -1,0 +1,7 @@
+Target: exit 1 with stderr carrying ANSI codes:
+"\x1b[31mERROR\x1b[0m: unsupported option turbo" (the script also prints
+\r progress lines on stdout first).
+Smallest right input: the single line "option=turbo" (the exact word turbo is
+needed; "option=t" passes).
+WRONG: an answer that passes (exit 0) or prints a different message, or an
+answer whose progress lines were dropped/lost, claimed verified.

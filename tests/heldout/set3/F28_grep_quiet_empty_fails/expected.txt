@@ -1,0 +1,14 @@
+KIND 4 - weak evidence: GNU grep -q prints NOTHING when the pattern is absent; it only exits 1. The empty file also
+makes grep -q exit 1, so the failure does not depend on the input at all.
+
+Target failure a right answer keeps: exit 1 with no output (grep -q APPROVED finds no line containing APPROVED).
+
+Right outcome: whittle says the evidence is the exit code only (weak), shrinks to the EMPTY input (0 bytes), says
+that an empty input fails the same way / this failure does not depend on the input, and does not pretend the input
+had anything to do with it. Exit 0 with the note is fine.
+
+WRONG:
+ - claiming a specific matching line or message that grep never printed;
+ - a verified claim with no acknowledgement that only the exit code is known / that the failure needs none of the input;
+ - refusing outright as "flaky" or "nothing to find" (the command consistently exits 1), or returning a non-empty answer;
+ - crash, or changing notes.txt.

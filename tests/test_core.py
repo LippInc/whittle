@@ -36,7 +36,8 @@ from whittlelib.traces import MESSAGE_TAIL  # noqa: E402
 from whittlelib.processes import kill_tree, NEW_GROUP  # noqa: E402
 from whittlelib.rounds import blocks, bracket_rounds, each  # noqa: E402
 from whittlelib.runner import decoded, head_and_tail, HINT, HINT_AFTER, Runner, Stop  # noqa: E402
-from whittlelib.search import ddmin, pieces, reduce  # noqa: E402
+from whittlelib.search import ddmin, reduce  # noqa: E402
+from whittlelib.text import plural  # noqa: E402
 from whittlelib.shrink import letters  # noqa: E402
 from whittlelib.workspace import survey  # noqa: E402
 
@@ -1059,6 +1060,20 @@ class ToolOutputTest(unittest.TestCase):
                     'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
         self.assertEqual(signature(c_two_ab), signature(c_two_ba))
         self.assertNotEqual(signature(c_two_ab), signature(c_two_ab.replace('err a', 'err c')))
+        # the test an answer must keep is the same whichever thread finished first (held-out G11: in 14 of 40 runs
+        # the second test's section came first); a binary's tests are read in name order, binaries in their own
+        self.assertEqual(failure(c_two_ab).tests, ['tests::a'])
+        self.assertEqual(failure(c_two_ba).tests, ['tests::a'])
+        two_binaries = ('running 1 test\ntest z_last ... FAILED\n\nfailures:\n\n---- z_last stdout ----\n'
+                        "thread 'z_last' (5) panicked at src/lib.rs:3:5:\nerr z\n\nfailures:\n    z_last\n\n"
+                        'test result: FAILED. 0 passed; 1 failed\n\n'
+                        'running 2 tests\ntest b_two ... FAILED\ntest a_one ... FAILED\n\nfailures:\n\n'
+                        "---- b_two stdout ----\nthread 'b_two' (6) panicked at tests/t.rs:9:5:\nerr b\n\n"
+                        "---- a_one stdout ----\nthread 'a_one' (7) panicked at tests/t.rs:4:5:\nerr a\n\n"
+                        'failures:\n    a_one\n    b_two\n\ntest result: FAILED. 0 passed; 2 failed\n')
+        self.assertEqual(failure(two_binaries).tests, ['z_last'])
+        no_starts = two_binaries.replace('running 1 test\n', '').replace('running 2 tests\n', '')
+        self.assertEqual(failure(no_starts).tests, ['a_one'])  # no `running N tests` line: one binary, name order
 
         # 4. pytest with multiple failing tests and plain E assert lines
         pt_a = ('================================== FAILURES ===================================\n'
@@ -1793,6 +1808,19 @@ class FingerprintTest(unittest.TestCase):
         self.assertFalse(pointed_alike(target, other))
         self.assertTrue(pointed_alike(past, other))
 
+    def test_the_slowest_run_of_the_original_sets_the_timeout(self):
+        # with no --timeout, later runs get 3x the SLOWEST of the original's runs + 1 s: set from the fastest (blind
+        # planted bug: max -> min), a run as slow as the original's own slow one would be killed as 'timeout'
+        def runs(*seconds):
+            return lambda attempt, candidate: [(Outcome("exit 1: KeyError: 'price' in total"), s) for s in seconds]
+        runner = SimpleNamespace(repeat=runs(0.2, 3.0, 0.4), timeout=None, source=None, inputs=None)
+        args = SimpleNamespace(runs=3, match=None, any_failure=False, inputs=['prices.json'])
+        trust(runner, args, 'prices.json', None, None)
+        self.assertEqual((runner.timeout, runner.timed), (10.0, (3.0, 10.0)))
+        runner.timeout = 60  # control: a --timeout given stays
+        trust(runner, args, 'prices.json', None, None)
+        self.assertEqual(runner.timeout, 60)
+
     def test_an_original_whose_runs_point_at_other_lines_pins_no_line(self):
         # review of 92f256a: runs of the original that report one of two places (hash order; the masked message reads
         # alike) left the target the line of one run, so an answer holding both places could check as flaky
@@ -1958,6 +1986,54 @@ class DiffPlanTest(unittest.TestCase):
         self.assertTrue(shown.startswith('  f.py:2\n'), shown)  # where it is in BAD
         lone = describe(edits[-1], slots, good)
         self.assertTrue(lone.startswith('  f.py:4\n'), lone)
+
+    def test_mode_only_and_mixed_mode_edits_plan_materialize_and_describe(self):
+        from whittlelib.edits import materialize_modes
+        good = {
+            'app.sh': b'#!/bin/sh\necho ok\n',
+            'bin': b'\x7fELF\x00\x01',
+            'bin2': b'\x7fELF\x00\x01',
+            'keep.sh': b'#!/bin/sh\n',
+            'gone.sh': b'old\n',
+            'old.sh': b'a\nb\nc\nd\n',
+        }
+        bad = {
+            'app.sh': b'#!/bin/sh\necho ok\n',
+            'bin': b'\x7fELF\x00\x01',
+            'bin2': b'\x7fELF\x00\x02',
+            'keep.sh': b'#!/bin/sh\n',
+            'added.sh': b'new\n',
+            'new.sh': b'a\nB\nc\nd\n',
+        }
+        g_modes = {'app.sh': 0o755, 'bin': 0o755, 'bin2': 0o755, 'keep.sh': 0o755, 'gone.sh': 0o755, 'old.sh': 0o755}
+        b_modes = {'app.sh': 0o644, 'bin': 0o644, 'bin2': 0o644, 'keep.sh': 0o755, 'added.sh': 0o755, 'new.sh': 0o644}
+        slots, groups = plan(good, bad, g_modes, b_modes)
+        edits = [line for group in groups for edit in group for line in refine(edit)]
+        by_path = {slots[e.slot].new or slots[e.slot].old: [] for e in edits}
+        for e in edits:
+            by_path[slots[e.slot].new or slots[e.slot].old].append(e)
+        # mode-only text and binary files get a single 'mode' edit, never 'whole'
+        self.assertEqual([e.kind for e in by_path['app.sh']], ['mode'])
+        self.assertEqual([e.kind for e in by_path['bin']], ['mode'])
+        self.assertEqual(describe(by_path['app.sh'][0], slots, good, None, g_modes, b_modes),
+                         '  app.sh: 755 in GOOD, 644 in BAD\n')
+        self.assertEqual(describe(by_path['bin'][0], slots, good, None, g_modes, b_modes),
+                         '  bin: 755 in GOOD, 644 in BAD\n')
+        # binary file with both bytes and mode changed keeps them independent
+        self.assertEqual([e.kind for e in by_path['bin2']], ['whole', 'mode'])
+        only_mode = [e for e in by_path['bin2'] if e.kind == 'mode']
+        only_whole = [e for e in by_path['bin2'] if e.kind == 'whole']
+        self.assertEqual(materialize(slots, only_mode, good, bad)['bin2'], good['bin2'])
+        self.assertEqual(materialize_modes(slots, only_mode, g_modes, b_modes)['bin2'], 0o644)
+        self.assertEqual(materialize(slots, only_whole, good, bad)['bin2'], bad['bin2'])
+        self.assertEqual(materialize_modes(slots, only_whole, g_modes, b_modes)['bin2'], 0o755)
+        # all edits give BAD's modes; none give GOOD's modes
+        self.assertEqual(materialize_modes(slots, edits, g_modes, b_modes), b_modes)
+        self.assertEqual(materialize_modes(slots, [], g_modes, b_modes), g_modes)
+        # renamed file with mode edit only keeps old name with new mode
+        rename_mode = [e for e in by_path['new.sh'] if e.kind == 'mode']
+        self.assertEqual(materialize_modes(slots, rename_mode, g_modes, b_modes)['old.sh'], 0o644)
+        self.assertNotIn('new.sh', materialize_modes(slots, rename_mode, g_modes, b_modes))
 
 
 def fake_git(files):
@@ -2269,6 +2345,20 @@ class StageTest(unittest.TestCase):
         rmtree(folder)
         self.assertFalse(os.path.lexists(folder))
 
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits only')
+    def test_stage_keeps_permission_bits_drops_setuid_setgid_and_updates_mode_changes(self):
+        import stat
+        folder = self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o6755})
+        target = os.path.join(folder, 'app.sh')
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755)
+        # same bytes, different wanted mode in the same work folder must update permissions
+        self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o644})
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o644)
+        # a run that chmods the staged copy must get its wanted mode back on the next restage
+        os.chmod(target, 0o600)
+        self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o755})
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755)
+
 
 class ProgressTest(unittest.TestCase):
     def runner(self, live):
@@ -2295,7 +2385,7 @@ class ProgressTest(unittest.TestCase):
     def test_one_piece_and_one_run_are_singular(self):
         runner, err = self.runner(live=True), io.StringIO()
         with contextlib.redirect_stderr(err):
-            runner.progress.show(f'round 1 of 1: {pieces(1)} left')
+            runner.progress.show(f"round 1 of 1: {plural(1, 'piece')} left")
             runner.processes.append(None)
             runner.progress.drawn_at -= 2
             runner.progress.show()
@@ -2303,7 +2393,8 @@ class ProgressTest(unittest.TestCase):
         runner.processes.clear()
         self.assertEqual(err.getvalue().split('\r')[1:3], ['  round 1 of 1: 1 piece left, 0 runs so far',
                                                           '  round 1 of 1: 1 piece left, 1 run so far '])  # padded over the longer line
-        self.assertEqual([pieces(0), pieces(2), pieces(1234)], ['0 pieces', '2 pieces', '1,234 pieces'])
+        self.assertEqual([plural(0, 'piece'), plural(2, 'piece'), plural(1234, 'piece')],
+                         ['0 pieces', '2 pieces', '1,234 pieces'])
 
     def test_a_long_search_says_once_that_ctrl_c_keeps_the_smallest_case(self):
         # a slow test runner (Jest, about a second a run) can keep a search going for minutes; after a minute the
@@ -2915,6 +3006,14 @@ class MixedOutputTest(unittest.TestCase):
         groups = letters(b'fn main() { let x = aaaaaaaaaaaaaaaaaaaaa; }')
         non_long_removable = [u for u, rem in groups if rem and u != [b'a']]
         self.assertEqual(non_long_removable, [])
+
+    def test_the_letters_round_keeps_a_run_of_16_whole_and_splits_a_run_of_17(self):
+        # the cap the README names: only a run of MORE than 16 letters or digits goes to bytes. Blind sample #19
+        # planted `>= 16`; no behaviour test failed, only the README-number check, which reads the code's text
+        self.assertEqual(letters(b'x = aaaaaaaaaaaaBOOM;'),
+                         [([b'x', b' ', b'=', b' ', b'aaaaaaaaaaaaBOOM', b';'], False)])
+        split = [piece for units, removable in letters(b'x = aaaaaaaaaaaaaBOOM;') if removable for piece in units]
+        self.assertEqual(split, [bytes([c]) for c in b'aaaaaaaaaaaaaBOOM'])
 
     def test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask(self):
         # asyncio's Task-N numbers, and a set or dict printed in another order

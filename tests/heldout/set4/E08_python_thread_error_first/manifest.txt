@@ -1,0 +1,6 @@
+# shard manifest
+thread_bad_key
+thread_bad_index
+shard=alpha
+shard=beta
+main_bad

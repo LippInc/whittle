@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink jobs.txt -- python exit_code.py {}

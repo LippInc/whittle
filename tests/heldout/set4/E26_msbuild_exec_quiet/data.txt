@@ -1,0 +1,8 @@
+# stock feed
+sku=101
+qty=4
+sku=102
+qty=five
+sku=103
+qty=9
+no_equals_here

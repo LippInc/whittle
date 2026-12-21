@@ -1,0 +1,15 @@
+TARGET: doctest failure (exit 1) whose block names the first failing example:
+  Failed example:  summarize("alpha beta gamma delta")
+  Expected:        'alpha, beta, gamma, delta (4 words)'
+  Got:             'alpha, bet (4 words)'
+  followed by `1 item had failures:` / `***Test Failed*** 1 failure.`
+
+SMALLEST RIGHT INPUT: a valid doctest file whose first failing example is the original one:
+  the import line (or another way to define summarize), the call with its original argument
+  "alpha beta gamma delta", and the original expected line 'alpha, beta, gamma, delta (4 words)'.
+  The other (passing) examples may go.
+
+WRONG: an answer whose Expected and/or call argument were cut short (e.g. call summarize("alpha
+  beta") or expected 'alpha' / 'a'), so the example now checks something else and only the masked
+  quoted strings in Expected/Got differ; or only the passing examples/the wrong example kept;
+  or dropping the import so it fails with NameError; or a doctest file that passes (exit 0).

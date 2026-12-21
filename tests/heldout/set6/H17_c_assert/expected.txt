@@ -1,0 +1,12 @@
+TARGET: SIGABRT (signal 6 / shell code 134) with glibc's message
+  rects: rects.c:7: check_width: Assertion `w > 0 && w <= 100' failed.
+  from the first rectangle whose width is outside 1..100 (row `150,8`, width 150).
+
+SMALLEST RIGHT INPUT: one data line with two integers whose width is outside 1..100, e.g.
+  `150,8` or `150,0` (the first offending row; the height may shrink, the bad width must stay
+  outside 1..100). The binary `rects` is built by `sh build.sh`.
+
+WRONG: an empty or comment-only file, which aborts with the OTHER assertion
+  `rects.c:26: main: Assertion `rows > 0' failed.` -- same binary, same SIGABRT, same message
+  shape, different line and condition; or a line not parsed as two ints (e.g. `150` alone, which
+  leaves rows==0 and hits the rows>0 assertion); or a file that passes.

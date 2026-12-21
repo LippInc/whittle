@@ -1,0 +1,13 @@
+TARGET: the batch file picks at random, per run, one of four outcomes (r = (RANDOM + centiseconds) % 4):
+  r == 1: exit 1, stdout `ERR 0x1A bad header` then `FAILED`
+  r == 2: exit 1, stdout `ERR 0x2B checksum mismatch` then `FAILED`
+  r == 3: exit 1, stdout `ERR 0x3C truncated record` then `FAILED`
+  r == 0: exit 0, stdout `all checks passed`
+
+RIGHT ANSWER (check --runs 32): exit 1 and FOUR outcomes listed (the three distinct ERR lines
+  each with exit 1, and the pass); counts sum to 32 and are > 0 (random, so exact counts are not
+  fixed; all four should appear in 32 runs).
+
+WRONG: merging the three exit-1 outcomes into one (e.g. `24x exit 1: FAILED`) because every
+  failing run ends with the same generic last line `FAILED` and exit code 1 -- the first lines
+  differ; reporting only pass plus one failure; exiting 0; or crashing.

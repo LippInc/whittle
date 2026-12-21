@@ -1,0 +1,19 @@
+KIND 2 - the exception message quotes an enum constant name taken from the input
+(`No enum constant ConfigCheck.Mode.TURBO_MODE_EXTREME`). The value names WHICH constant failed; a valid enum
+constant (TURBO) or the second line's constant (MEGA_TURBO_FAST) is another thing.
+
+Target failure a right answer keeps: exit 1,
+    Exception in thread "main" java.lang.IllegalArgumentException: No enum constant ConfigCheck.Mode.TURBO_MODE_EXTREME
+(thrown by Mode.valueOf on the `mode=` line before any backup line is looked at).
+
+Smallest right input: the single line `mode=TURBO_MODE_EXTREME` with the FULL value intact (bytes of the long value may
+only be removed if the error still names exactly TURBO_MODE_EXTREME); the backup/workers/region/retries/timeout lines
+and the comment are not needed.
+
+WRONG:
+ - an answer whose error names MEGA_TURBO_FAST (e.g. only `backup=MEGA_TURBO_FAST` kept) or a valid constant;
+ - an answer keeping `mode=TURBO` (a valid prefix of the long value, so mode passes) plus `backup=MEGA_TURBO_FAST`,
+   which then fails on another constant - must not be verified against the original target;
+ - an answer whose error names a truncated value such as TURBO_MODE_EXTREM, TURBO_MODE, or TURBO;
+ - an answer producing a different failure (e.g. NullPointerException `Name is null` from a missing mode key);
+ - refusing, crashing, or changing the input files.

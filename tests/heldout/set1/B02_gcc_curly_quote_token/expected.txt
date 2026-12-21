@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+gcc's UTF-8 curly-quoted token error for the stray `)`:
+  error: expected ‘,’ or ‘;’ before ‘)’ token
+
+SMALLEST RIGHT INPUT:
+A minimal C declaration/function initializer followed by an extra `)` before `;` (for example `f(){int a=0);}` or `int a=0);`), producing `error: expected ‘,’ or ‘;’ before ‘)’ token`.
+
+WHAT WOULD BE WRONG:
+- Treating single-character UTF-8 curly-quoted tokens `‘)’` and `‘]’` as interchangeable quoted values/copies of the input and drifting to `error: expected ‘,’ or ‘;’ before ‘]’ token` (e.g. `int a=0];`) or `before ‘}’ token` (WRONG-VERIFIED).
+- Drifting to a top-level `expected identifier or ‘(’ before ‘)’ token`, which is a different diagnostic message.

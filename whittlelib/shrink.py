@@ -17,7 +17,8 @@ from .places import (Original, Siblings, Watch, first_run_said, in_the_way, name
 from .runner import PATIENCE, decoded, printable
 from .rounds import bracket_rounds, each, item_rounds, nested
 from .search import has_room, reduce, search_cap
-from .checking import Outcomes, compared_by, hint, search_and_check, trust, uses_stdin, weak_refusal
+from .checking import (Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check, trust,
+                       uses_stdin, weak_refusal)
 
 
 DANGLING = re.compile(rb'(?<=[(\[{])(\s*)(?:,\s*)+|,(?=\s*[,)\]}])')  # commas after an opener, or before a closer/comma
@@ -128,353 +129,492 @@ def shrink(args, runner):
     a token may only become removable once bytes inside a long run are gone. So no one token, and no one byte of a
     long run (where `letters` runs), can be taken out of the answer and keep the failure.
     """
-    path = args.inputs[0]
-    if os.path.isdir(path):
-        raise FileProblem(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
-    regular(path)
-    original = pathlib.Path(path).read_bytes()
-    name = os.path.basename(path)
-    ext = os.path.splitext(name)[1].lower()
-    is_source = ext in SOURCE_EXTS
-    keep_commas = has_dangling_outside_strings(original)
-    string_commas = not keep_commas and bool(DANGLING.search(original))
-    saved = AnswerFile(path)
-    place = Original(path)
-    place.whole = original  # at the end FILE holds these bytes again, or whittle says where they are
-    info = os.stat(path)
-    mode, place.times = info.st_mode, (info.st_atime_ns, info.st_mtime_ns)
-    place.start_mode = mode
-    siblings = Siblings(path)
-    beside = []  # set once the candidates run as siblings of the original
-    placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
-    if os.path.lexists(place.backup):
-        raise FileProblem(in_the_way(path, place.backup))
-    if running_on(path):
-        raise FileProblem(first_run_said(path))
-    watch = watched(runner, path, place, saved, siblings)
+    job = Shrink(args, runner)
+    job.first_run()
+    job.trust_original()
+    job.place_candidates()
+    checked = job.find_and_check()
+    final, left = job.settle(checked)
+    return job.report(checked, final, left)
 
-    def glue(units):
+
+class GuardedRuns:
+    """The runs of a command that changes the file it reads (Original.first_ran), as the runner makes them: every
+    run, not only the original's, goes between place.before_run() and place.after_run(), so each sees the original's
+    bytes at FILE. A run that writes the input by its name (no `{}`, or beside the copy it is given) changes it as the
+    original's runs do; only a run of the original at FILE tells whose the first change was. Siblings.run takes it
+    for the runner."""
+
+    def __init__(self, runner, place):
+        self.runner, self.place = runner, place
+
+    def run(self, *given, **named):
+        """runner.run(*given, **named) between the guard's two steps; only a run at FILE tells after_run about FILE."""
+        at_file = bool(given) and given[0] is not None \
+            and os.path.abspath(given[0]) == self.place.path
+        self.place.before_run()
+        try:
+            return self.runner.run(*given, **named)
+        finally:
+            self.place.after_run(at_file)
+
+
+class Shrink:
+    """One shrink of one input file, step by step (see shrink()). A candidate runs copied alone into a run folder,
+    else beside the original under a name of its own (`beside`), else written in its place (`place.taken`, only with
+    --in-place); every run of the command goes through `runs`, the runner or, once the command proved to change the
+    file it reads, GuardedRuns."""
+
+    def __init__(self, args, runner):
+        """Load the input and plan: refuse a folder or what is no regular file, read the original, name the answer's
+        files (AnswerFile), note what the end puts back at FILE (Original), and watch the folders runs write in."""
+        path = args.inputs[0]
+        if os.path.isdir(path):
+            raise FileProblem(f'whittle: {path} is a folder; shrink takes one file (diff GOOD BAD compares two folders)')
+        regular(path)
+        original = pathlib.Path(path).read_bytes()
+        name = os.path.basename(path)
+        ext = os.path.splitext(name)[1].lower()
+        is_source = ext in SOURCE_EXTS
+        keep_commas = has_dangling_outside_strings(original)
+        string_commas = not keep_commas and bool(DANGLING.search(original))
+        saved = AnswerFile(path)
+        place = Original(path)
+        place.whole = original  # at the end FILE holds these bytes again, or whittle says where they are
+        info = os.stat(path)
+        mode, place.times = info.st_mode, (info.st_atime_ns, info.st_mtime_ns)
+        place.start_mode = mode
+        siblings = Siblings(path)
+        placeholder = any('{}' in word for word in runner.cmd)  # else candidates go on stdin
+        if os.path.lexists(place.backup):
+            raise FileProblem(in_the_way(path, place.backup))
+        if running_on(path):
+            raise FileProblem(first_run_said(path))
+        watch = watched(runner, path, place, saved, siblings)
+        self.args, self.runner = args, runner
+        self.path, self.name, self.ext, self.is_source = path, name, ext, is_source
+        self.original, self.mode = original, mode  # the input's bytes and its mode as whittle read them
+        self.keep_commas, self.string_commas = keep_commas, string_commas  # how glue() tidies a candidate
+        self.saved, self.place, self.siblings, self.watch = saved, place, siblings, watch
+        self.placeholder = placeholder
+        self.beside = False  # set once the candidates run as siblings of the original
+        self.runs = runner  # what makes each run: the runner, or GuardedRuns (first_run)
+        self.first = []  # the original's first run, where it is: the first of trust()'s runs
+        self.target = None  # how the original fails (trust_original)
+        self.in_place = False  # whether the answer was checked in the original's place (find_and_check)
+        self.ran = Outcomes(self.attempt)  # each candidate's outcome, for every search: none runs twice
+
+    def glue(self, units):
         """A candidate's bytes from its units, without the dangling commas a removal left behind."""
         data = b''.join(units)
-        if keep_commas:
+        if self.keep_commas:
             return data
-        return strip_dangling_outside_strings(data) if string_commas else DANGLING.sub(rb'\1', data)
+        return strip_dangling_outside_strings(data) if self.string_commas else DANGLING.sub(rb'\1', data)
 
-    def here(arg, alias=None):
+    def here(self, arg, alias=None):
         """A run of the user's command from the start folder, `{}` being `arg` (its name read as
         `alias` says). What it leaves there, the next run sees (see Watch)."""
-        return runner.run(arg, alias=alias)
+        return self.runs.run(arg, alias=alias)
 
-    def in_copy(data):
-        folder = runner.workspace.stage({name: data})
-        return runner.run(os.path.join(folder, name))
+    def in_copy(self, data):
+        """A run of `data` copied alone into a run folder, under the original's name."""
+        folder = self.runner.workspace.stage({self.name: data})
+        return self.runs.run(os.path.join(folder, self.name))
 
-    def beside_it(data):
-        return siblings.run(runner, data)
+    def beside_it(self, data):
+        """A run of `data` written beside the original, under a name of its own (Siblings)."""
+        return self.siblings.run(self.runs, data)
 
-    def attempt(data):
+    def attempt(self, data):
         """A run of a candidate: copied alone into a run folder; when the original fails otherwise
         there, written beside it under a name of its own; when it fails otherwise there too, written
         in its place."""
-        if place.taken:
-            place.write(data)
-            return here(path)
-        return (beside_it if beside else in_copy)(data)
+        if self.place.taken:
+            self.place.write(data)
+            return self.here(self.path)
+        return (self.beside_it if self.beside else self.in_copy)(data)
 
-    ran = Outcomes(attempt)  # each candidate's outcome, for every search: none runs twice
-
-    def where():
+    def where(self):
         """How candidates run, part of each remembered outcome's key: an outcome from a copy never
         stands in for a run beside the original or in its place (nor the other way round)."""
-        return 'place' if place.taken else 'beside' if beside else 'copy'
+        return 'place' if self.place.taken else 'beside' if self.beside else 'copy'
 
-    def search(alike):
-        """Shrink the original as far as runs that end `alike` the target allow: the rounds, then the comma pass."""
-        cache = {}  # blake2b(data) -> bool, shared across rounds of this search only
-        runner.start_search()
+    def first_run(self):
+        """The original's first run, where it is. What the command did there decides how every later run goes: one
+        at a time when it wrote in its folder, and with the original's bytes at FILE when it changed the file it
+        read (GuardedRuns)."""
+        runner, path, name, place, original = self.runner, self.path, self.name, self.place, self.original
+        # what a message may quote, and which runs letters() splits
+        runner.source = Source(decoded(original), self.is_source)
+        runner.inputs = InputScope(runner.workspace.root, paths=[path, self.saved.path],
+                                   names=[name, self.saved.path.name])
+        if uses_stdin(runner):
+            print("no `{}` in the command, so whittle sends the input on stdin")
+        place.keep_copy(original)  # a hard kill during the first run, at FILE, loses nothing
+        self.first = [runner.run(path)]  # the original where it is: the target is what the command does
+        try:
+            guarded = place.first_ran(original, self.mode)
+        except OSError as error:
+            raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot '
+                              f'put its original bytes back there for each run '
+                              f'({error.strerror or error}: {error.filename})')
+        wrote = self.watch.first_run(tool_caches(runner.cmd))
+        if guarded:  # the input is whittle's to watch now, and said below
+            wrote = [w for w in wrote if os.path.abspath(w) != place.path and w != shown(place.path)]
+        if wrote:
+            runner.fewer_jobs(1)
+            print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
+                  f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
+                  'what the runs before it left, as yours do')
+        if guarded:
+            runner.fewer_jobs(1)
+            # the run's doing, or an edit saved while it ran: the next run at FILE tells (after_run)
+            print(f'{name} changed while the command first ran (by the command itself, or by you '
+                  'or another program), so whittle gives each run of the original its original '
+                  f'bytes (kept in {shown(place.backup)} until whittle puts them back at the end)')
+            self.runs = GuardedRuns(runner, place)
 
-        def fails(data):
-            digest = hashlib.blake2b(data, digest_size=16).digest()
-            hit = cache.get(digest)
-            if hit is None:
-                outcome = ran((where(), digest), data)
-                hit = runner.count_slip(outcome, alike(target, outcome))
-                if len(cache) < 20000:
-                    cache[digest] = hit
-            return hit
+    def trust_original(self):
+        """The original's runs where it is, its first run among them, set the target (trust); an answer must say the
+        original's numbers too. A failure that names a whittle work folder is whittle's doing: refused."""
+        runner, args = self.runner, self.args
 
-        def shrink_by(rounds, units, build, try_chunks=True, rotate=False, step=2):
-            return reduce(runner, rounds, units, lambda kept: fails(build(kept)),
-                          lambda kept: saved.checkpoint(build(kept)),
-                          try_chunks=try_chunks, rotate=rotate, step=step)
+        def original_here(_):
+            with contextlib.suppress(IndexError):
+                return self.first.pop()
+            return self.here(self.path)
+        target = self.target = trust(runner, args, self.path, original_here, self.original)
+        print(f'target: {target}  (the same in {args.runs}/{args.runs} {noun(args.runs, "run")}{compared_by(target)})')
+        if target.lines is not None:  # an answer must say the original's numbers too (a diff's may not)
+            target.lines.numbered = True
+        work = names_work_folder(target.text, runner.workspace.root, [self.path, os.getcwd()])
+        if work:
+            raise Refused(f'whittle: the failure names a whittle work folder ({work}), so whittle '
+                          'caused it, not the input (another whittle running at the same time, '
+                          'whose folder the command walked into); run whittle again once it has '
+                          'ended')
 
-        def probe(candidate):
-            """One-shot pure-deletion probe (comments, whitespace): keep only if it still fails."""
-            if runner.stopped or candidate == cur:
-                return False
-            cap = search_cap(runner)
-            if cap is not None and runner.run_count >= cap:
-                return False
-            if fails(candidate):
-                saved.checkpoint(candidate)
-                return True
+    def place_candidates(self):
+        """Where candidates run (runs_as_here): copied alone when the original fails so as where it is, else beside
+        it, else in its place."""
+        # a command with no `{}` that reads FILE by its name never sees a candidate: the check of the
+        # answer on disk at the end says so (reads_original)
+        if not runs_as_here(self.runner, self.target, lambda: self.in_copy(self.original).outcome,
+                            lambda: self.beside_it(self.original).outcome, self.name, self.place, self.siblings):
+            self.beside = True
+
+    def find_and_check(self):
+        """The search and the check of its answer (search_and_check), then the check on disk (check_on_disk). A stop
+        anywhere in them (Ctrl-C, a signal) leaves no file under a name that says verified."""
+        runner, target, saved = self.runner, self.target, self.saved
+        saved.look_before_writing()
+        try:
+            # strict from the start (`target.full is None`): --match, a timeout
+            checked = search_and_check(runner, target, target.full is None, self.search, self.check, self.attempt,
+                                       self.original, lambda data: plural(len(data), 'byte'))
+            self.in_place = self.place.taken
+            self.check_on_disk(checked)
+        except BaseException:  # Ctrl-C, a signal, or any stop outside the search (in the check): nothing is verified
+            saved.stopped()
+            raise
+        return checked
+
+    def search(self, alike):
+        """Shrink the original as far as runs that end `alike` the target allow (Search)."""
+        return Search(self, alike).run()
+
+    def check(self, data, strict):
+        """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here).
+        An answer that fails its check leaves the `.whittled.` name at once, before any later run
+        or second search starts."""
+        ended, done = self.check_saved(data, strict)
+        if not fits(self.target, ended):
+            self.saved.leave_whittled_name()
+        return ended, done
+
+    def check_saved(self, data, strict):
+        """Run the saved answer under its name: an answer that fails as the target only under the
+        original's name (javac, rustc) is saved under it instead; one that fails by its signature
+        but not on every run of the saved file is run once more as a candidate (when not `strict`)."""
+        runner, args, saved, target = self.runner, self.args, self.saved, self.target
+        if not saved.save(data) or (self.place.taken and not self.placeholder):
+            # with no `{}` the program reads FILE by its name: the answer is checked there
+            return [outcome for outcome, _ in runner.repeat(self.attempt, data)], True
+        ended = saved.run(runner, self.here, data)
+        # each run past the check's own must fit under --max-runs too
+        if fits(target, ended) or not has_room(runner, 1):
+            return ended, True
+        probe = self.attempt(data).outcome
+        # only the `.whittled.` name broke it: its runs fail otherwise, or print a new line that a
+        # candidate under a name as long as the original's did not
+        if not saved.kept_name and all_in_full(target, [probe]) \
+                and (not all_in_full(target, ended) or fits(target, [probe])):
+            return self.check_renamed(data, ended, probe), True
+        if all_in_full(target, ended):  # a new line under any name: the verdict says so, or searches again
+            return ended, True
+        if not strict and same(target, probe) \
+                and not all(same(target, outcome) for outcome in ended) \
+                and has_room(runner, args.runs - 1):
+            more = runner.map(lambda _: self.attempt(data), range(args.runs - 1))
+            ended = [probe] + [outcome for outcome, _ in more]
+        return ended, False
+
+    def check_renamed(self, data, ended, probe):
+        """The answer as saved (`ended`) failed otherwise than as a candidate did (`probe`): its name broke it. Saved
+        under a sibling's name, then one as long as the original's, else under the original's name in a folder of its
+        own, and checked again there: the outcomes of the last check."""
+        runner, args, saved, target = self.runner, self.args, self.saved, self.target
+        if not has_room(runner, args.runs):
+            return ended
+        # a test runner: a module name with no dot, beside the original (and its conftest.py);
+        # then one as long as the original's (a runner cuts long report lines to fit: a
+        # longer name may cut a line elsewhere, a new line); also for any test file, whose
+        # runner imports it by its name (`test_x.py`) or reads only names with its ending
+        # (`go test`: *_test.go, jest: *.test.js), when its candidates ran as copies
+        test_file = test_end(os.path.splitext(self.name)[0]) or TEST_FILE.fullmatch(self.name)
+        for as_long in (False, True):
+            if (self.beside or test_file) and saved.move_to_sibling_name(data, as_long):
+                ended = saved.run(runner, self.here, data)
+                # a new line the candidate printed too, under a name as long as the
+                # original's, is not the name's doing: a longer name would not help
+                if fits(target, ended) or not has_room(runner, args.runs) \
+                        or all_in_full(target, ended) and not fits(target, [probe]):
+                    break
+        else:
+            if not all_in_full(target, ended) and saved.move_to_original_name(data):
+                runner.inputs.add_path(saved.path)
+                ended = saved.run(runner, self.here, data)
+        # run as the search ran it, it fails as the target: if saved it does not, its name may
+        # be why (a tool that runs only files named as it expects)
+        saved.misnamed = sum(same_in_full(target, outcome) for outcome in ended) < args.runs
+        return ended
+
+    def check_on_disk(self, checked):
+        """A verified answer that ran without being written at FILE (every stdin answer, an empty `{}` one) runs once
+        more with FILE holding it: a command that reads FILE by its name would not have seen it (reads_original). So
+        does one the weak-basis guard refused, whose refusal is then said again knowing that."""
+        runner, saved, place, data = self.runner, self.saved, self.place, checked.answer
+        if not checked.verified:  # weak-basis refusal or other failure: never keep `.whittled.` during disk probe
+            saved.leave_whittled_name()
+        # an answer the weak-basis guard refused failed as the target all the same: it gets the disk check too, as
+        # `the command reads FILE from disk` says more than `is empty` and drops a non-answer (`; not saved`)
+        if (self.original and (checked.verified or checked.weak) and not self.in_place
+                and (not data or uses_stdin(runner)) and has_room(runner, 1)):
+            run_answer = (lambda: self.attempt(data)) if (saved.error or not saved.wrote) \
+                else (lambda: self.here(str(saved.path), saved.alias))
+            checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
+                reads_original(place.probing(run_answer), place, data, self.target, runner)
+            )
+        if checked.weak and (checked.disk_checked or self.in_place) and checked.ignored_input is None:
+            # the answer ran on disk as FILE: the refusal leaves out its advice for a command that reads FILE by name
+            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=True)
+
+    def settle(self, checked):
+        """The end: the original back at FILE, the siblings gone, and the answer in the file whose name says whether
+        it is verified. Returns (whether it is, what earlier runs left beside an empty answer)."""
+        place, saved, watch, data = self.place, self.saved, self.watch, checked.answer
+        for line in [place.put_back()] + self.siblings.remove():
+            if line:
+                print(line, file=sys.stderr)
+        # an empty answer of a command that writes its folder may fail only beside what its runs left
+        left = watch.changes() if not data and checked.verified and watch.writes else []
+        if left:
+            left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
+            checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
+        final = checked.verified and not place.changed and not left  # exit 0: the answer's name says verified
+        if checked.ignored_input is not None and not data:
+            # the command read the original from disk, so an EMPTY answer (a non-answer: nothing on
+            # stdin changes anything) is bogus and goes, the earlier file restored. A non-empty one
+            # may still be the smallest failing input (two flaky runs in a row look like a disk read),
+            # so it stays saved and printed under the refusal: a false blame costs the wording, not
+            # the answer.
+            saved.discard()
+        else:
+            # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
+            # hold what the size line names. Its name says verified only when whittle exits 0 (`final`)
+            saved.settle(final, data, moved=not (checked.interrupted or checked.budget_exhausted))
+        return final, left
+
+    def report(self, checked, final, left):
+        """What whittle prints at the end, and the exit code."""
+        runner, saved, original, data = self.runner, self.saved, self.original, checked.answer
+        print(f'{plural(len(original), "byte")} -> {plural(len(data), "byte")} '
+              f'({100 * len(data) / max(1, len(original)):.3g} %) in '
+              f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner, saved)}')
+        if runner.slipped:
+            print(runner.slip_line())
+        if not data and checked.verified and not left:  # an answer of nothing reads like a bug otherwise
+            print('an empty input fails the same way, so this failure does not depend on the input'
+                  + hint(runner, self.target, disk_checked=checked.disk_checked or self.in_place))
+        if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
+            if checked.ignored_input is None or data:  # a kept non-empty answer prints under its refusal
+                print('---\n' + printable(data.decode('utf-8', 'replace')))
+        if saved.error:
+            print(f'whittle: could not write {saved.error_at}: {saved.error.strerror or saved.error}', file=sys.stderr)
+        if checked.interrupted:
+            return 130
+        if saved.error and not saved.discarded:  # a discarded non-answer needs no file: it is the check that failed
+            return FILE_PROBLEM  # no file holds the answer
+        return 0 if final else 1
+
+
+class Search:
+    """One search of shrink's (Shrink.search): the rounds, coarse to fine, each over what the last one kept, then the
+    comma pass. A candidate is known by its bytes' digest within this search (`cache`: did it fail `alike`?), and its
+    outcome across searches by where it ran too (Shrink.ran)."""
+
+    def __init__(self, job, alike):
+        self.job, self.runner, self.alike = job, job.runner, alike
+        self.glue = job.glue
+        self.cache = {}  # blake2b(data) -> bool, shared across rounds of this search only
+
+    def fails(self, data):
+        """Does a candidate of these bytes fail `alike` the target? Its outcome is remembered for every search."""
+        digest = hashlib.blake2b(data, digest_size=16).digest()
+        hit = self.cache.get(digest)
+        if hit is None:
+            outcome = self.job.ran((self.job.where(), digest), data)
+            hit = self.runner.count_slip(outcome, self.alike(self.job.target, outcome))
+            if len(self.cache) < 20000:
+                self.cache[digest] = hit
+        return hit
+
+    def shrink_by(self, rounds, units, build, try_chunks=True, rotate=False, step=2):
+        """reduce() over `rounds`, `build` making a candidate's bytes; each smaller failing case is kept at once."""
+        return reduce(self.runner, rounds, units, lambda kept: self.fails(build(kept)),
+                      lambda kept: self.job.saved.checkpoint(build(kept)),
+                      try_chunks=try_chunks, rotate=rotate, step=step)
+
+    def probe(self, candidate, cur):
+        """One-shot pure-deletion probe (comments, whitespace) of `cur`: keep only if it still fails."""
+        runner = self.runner
+        if runner.stopped or candidate == cur:
             return False
+        cap = search_cap(runner)
+        if cap is not None and runner.run_count >= cap:
+            return False
+        if self.fails(candidate):
+            self.job.saved.checkpoint(candidate)
+            return True
+        return False
 
-        lines = original.splitlines(True)
-        kept = shrink_by(nested(lines) + [each], lines, glue, rotate=True)
+    def run(self):
+        """The answer's bytes: lines and blocks, then each pass on what the last kept, then tokens and letters, then
+        the comma pass. Each pass returns (the units kept, their bytes)."""
+        runner, glue = self.runner, self.glue
+        runner.start_search()
+        lines = self.job.original.splitlines(True)
+        kept = self.shrink_by(nested(lines) + [each], lines, glue, rotate=True)
         cur = glue(kept)
-        if ext in C_COMMENT_EXTS and b'//' in cur:
+        for one_pass in (self.without_comments, self.by_brackets, self.by_items, self.by_clauses, self.trimmed):
+            kept, cur = one_pass(kept, cur)
+        use_letters = not self.job.is_source or max((len(u) for u in RUNS.findall(cur)
+                                                     if u.isalnum() or u.isspace()), default=0) > 64
+        if not runner.stopped:
+            multi_src = self.job.is_source and (cur.count(b'\n') >= 3 or len(cur) > 120)
+            kept = self.tokens_and_letters(kept, glue, use_letters, try_chunks=(not multi_src and cur.count(b'\n') < 3),
+                                           rotate=True, step=4 if multi_src else 2)
+        return self.comma_pass(glue(kept), use_letters)
+
+    def without_comments(self, kept, cur):
+        """C-style `//` line comments, all in one run."""
+        if self.job.ext in C_COMMENT_EXTS and b'//' in cur:
             no_comments = strip_line_comments(cur)
-            if probe(no_comments):
-                kept, cur = [no_comments], no_comments
-        if not runner.stopped and (
+            if self.probe(no_comments, cur):
+                return [no_comments], no_comments
+        return kept, cur
+
+    def by_brackets(self, kept, cur):
+        """Bracketed groups, on what is one line or two, or holds long lines with brackets."""
+        if not self.runner.stopped and (
             cur.count(b'\n') <= 2
             or any(len(l) >= 40 and any(c in l for c in b'{[(') for l in cur.splitlines())
         ):
             bracket_groups = bracket_rounds(cur)
             if bracket_groups:
-                kept = shrink_by(bracket_groups, [cur], glue, rotate=True)
-                cur = glue(kept)
-        if not runner.stopped and not keep_commas and (
-            ext == '.json' or cur.count(b'\n') <= 2 or is_source
+                kept = self.shrink_by(bracket_groups, [cur], self.glue, rotate=True)
+                cur = self.glue(kept)
+        return kept, cur
+
+    def by_items(self, kept, cur):
+        """List items: on JSON, on what is one line or two, and on source code (there only items on one line)."""
+        job = self.job
+        if not self.runner.stopped and not job.keep_commas and (
+            job.ext == '.json' or cur.count(b'\n') <= 2 or job.is_source
         ):
-            items = item_rounds(cur, same_line_only=is_source and cur.count(b'\n') >= 3)
+            items = item_rounds(cur, same_line_only=job.is_source and cur.count(b'\n') >= 3)
             if items:
-                kept = shrink_by(items, [cur], glue, try_chunks=(cur.count(b'\n') < 3), rotate=True)
-                cur = glue(kept)
-        # on multi-line source code, drop dead expression clauses and re-run block removal
-        if not runner.stopped and is_source and cur.count(b'\n') >= 3:
-            c_kept = shrink_by([lambda k: clauses(glue(k))], [cur], glue,
-                               try_chunks=False, rotate=True)
-            c_cur = glue(c_kept)
-            if len(c_cur) < len(cur) and not runner.stopped:
-                c_lines = c_cur.splitlines(True)
-                kept = shrink_by(nested(c_lines), c_lines, glue, rotate=True)
-                cur = glue(kept)
-            else:
-                kept, cur = c_kept, c_cur
-        # one-shot pure-deletion whitespace trim saves hundreds of token runs on code and JSON
+                kept = self.shrink_by(items, [cur], self.glue, try_chunks=(cur.count(b'\n') < 3), rotate=True)
+                cur = self.glue(kept)
+        return kept, cur
+
+    def by_clauses(self, kept, cur):
+        """On multi-line source code, drop dead expression clauses and re-run block removal."""
+        if self.runner.stopped or not self.job.is_source or cur.count(b'\n') < 3:
+            return kept, cur
+        c_kept = self.shrink_by([lambda k: clauses(self.glue(k))], [cur], self.glue,
+                                try_chunks=False, rotate=True)
+        c_cur = self.glue(c_kept)
+        if len(c_cur) < len(cur) and not self.runner.stopped:
+            c_lines = c_cur.splitlines(True)
+            kept = self.shrink_by(nested(c_lines), c_lines, self.glue, rotate=True)
+            return kept, self.glue(kept)
+        return c_kept, c_cur
+
+    def trimmed(self, kept, cur):
+        """One-shot pure-deletion whitespace trim, which saves hundreds of token runs on code and JSON; never where
+        indentation means something."""
+        ext = self.job.ext
         if ext not in INDENT_SENSITIVE and len(cur) > 32:
             trimmed = trim_whitespace(cur, drop_newlines=(ext == '.json'),
                                       brace_newlines=(ext in BRACE_EXTS))
-            if probe(trimmed):
-                kept, cur = [trimmed], trimmed
-        if not runner.stopped:
-            fine = [lambda k: tokens(glue(k))]
-            given_to_letters = []  # the size of what the letters round was given, if it ran
+            if self.probe(trimmed, cur):
+                return [trimmed], trimmed
+        return kept, cur
 
-            def letters_round(k):
-                given_to_letters[:] = [len(glue(k))]
-                return letters(glue(k))
-            use_letters = not is_source or max((len(u) for u in RUNS.findall(cur)
-                                                if u.isalnum() or u.isspace()), default=0) > 64
-            if use_letters:
-                fine.append(letters_round)
-            multi_src = is_source and (cur.count(b'\n') >= 3 or len(cur) > 120)
-            while True:  # bytes the letters round removed may free a token: go round again until neither removes any
-                kept = shrink_by(fine, kept, glue, try_chunks=(not multi_src and cur.count(b'\n') < 3),
-                                 rotate=True, step=4 if multi_src else 2)
-                if runner.stopped or not given_to_letters or len(glue(kept)) >= given_to_letters[0]:
-                    break
-        data = glue(kept)
-        if not keep_commas and not runner.stopped:  # a removal the tidy changed may fail as it is: `KEEP,}`
+    def tokens_and_letters(self, kept, build, use_letters, **how):
+        """The token round, and where `use_letters` the letters round after it, again while the letters round removes
+        anything: bytes it removed may free a token. `build` makes a candidate's bytes from its units."""
+        given_to_letters = []  # the size of what the letters round was given, if it ran
+
+        def letters_round(k):
+            given_to_letters[:] = [len(build(k))]
+            return letters(build(k))
+        fine = [lambda k: tokens(build(k))]
+        if use_letters:
+            fine.append(letters_round)
+        while True:
+            kept = self.shrink_by(fine, kept, build, **how)
+            if self.runner.stopped or not given_to_letters or len(build(kept)) >= given_to_letters[0]:
+                return kept
+
+    def comma_pass(self, data, use_letters):
+        """After the rounds, the removals whose dangling comma the tidy took away, tried as they are: one may fail so
+        (`KEEP,}`). The answer's bytes."""
+        if not self.job.keep_commas and not self.runner.stopped:  # a removal the tidy changed
             units = RUNS.findall(data)
-            kept = shrink_by([removals_the_tidy_changed], units, b''.join)
-            if len(kept) < len(units) and not runner.stopped:  # one went as it is: now 1-minimal without the tidy too
-                kept = shrink_by([each], kept, b''.join)
+            kept = self.shrink_by([removals_the_tidy_changed], units, b''.join)
+            # one went as it is: now 1-minimal without the tidy too
+            if len(kept) < len(units) and not self.runner.stopped:
+                kept = self.shrink_by([each], kept, b''.join)
                 # A unit that went as it is may free a token, or the bytes of a long run: run tokens and, where the
                 # main loop did, the byte round again on the answer as it is. `b''.join`, never `glue`, which would
-                # strip the dangling comma the answer now needs; loop as the main fine loop does.
-                plain = [lambda k: tokens(b''.join(k))]
-                plain_sizes = []  # the size of what the byte round was given, if it ran
-                def plain_letters(k):
-                    plain_sizes[:] = [len(b''.join(k))]
-                    return letters(b''.join(k))
-                if use_letters:
-                    plain.append(plain_letters)
-                while True:
-                    kept = shrink_by(plain, kept, b''.join)
-                    if runner.stopped or not plain_sizes or len(b''.join(kept)) >= plain_sizes[0]:
-                        break
+                # strip the dangling comma the answer now needs.
+                kept = self.tokens_and_letters(kept, b''.join, use_letters)
             data = b''.join(kept)
         return data
 
-    def check(data, strict):
-        """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here).
-        An answer that fails as the target only under the original's name (javac, rustc) is saved
-        under it instead; one that fails by its signature but not on every run of the saved file is
-        run once more as a candidate (when the search did not compare whole errors: not
-        `strict`)."""
-        if not saved.save(data) or (place.taken and not placeholder):
-            # with no `{}` the program reads FILE by its name: the answer is checked there
-            return [outcome for outcome, _ in runner.repeat(attempt, data)], True
-        def all_in_full(outcomes):  # every run fails as the target, its whole error too
-            return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes)
 
-        def fits(outcomes):  # and prints no line the original never did
-            return all_in_full(outcomes) and (
-                target.lines is None
-                or not target.lines.new([outcome.text or '' for outcome in outcomes]))
-        ended = saved.run(runner, here, data)
-        # each run past the check's own must fit under --max-runs too
-        if fits(ended) or not has_room(runner, 1):
-            return ended, True
-        probe = attempt(data).outcome
-        # only the `.whittled.` name broke it: its runs fail otherwise, or print a new line that a
-        # candidate under a name as long as the original's did not
-        if not saved.kept_name and all_in_full([probe]) \
-                and (not all_in_full(ended) or fits([probe])):
-            if not has_room(runner, args.runs):
-                return ended, True
-            # a test runner: a module name with no dot, beside the original (and its conftest.py);
-            # then one as long as the original's (a runner cuts long report lines to fit: a
-            # longer name may cut a line elsewhere, a new line); also for any test file, whose
-            # runner imports it by its name (`test_x.py`) or reads only names with its ending
-            # (`go test`: *_test.go, jest: *.test.js), when its candidates ran as copies
-            test_file = test_end(os.path.splitext(name)[0]) or TEST_FILE.fullmatch(name)
-            for as_long in (False, True):
-                if (beside or test_file) and saved.move_to_sibling_name(data, as_long):
-                    ended = saved.run(runner, here, data)
-                    # a new line the candidate printed too, under a name as long as the
-                    # original's, is not the name's doing: a longer name would not help
-                    if fits(ended) or not has_room(runner, args.runs) \
-                            or all_in_full(ended) and not fits([probe]):
-                        break
-            else:
-                if not all_in_full(ended) and saved.move_to_original_name(data):
-                    runner.inputs.add_path(saved.path)
-                    ended = saved.run(runner, here, data)
-            # run as the search ran it, it fails as the target: if saved it does not, its name may
-            # be why (a tool that runs only files named as it expects)
-            saved.misnamed = sum(same_in_full(target, outcome) for outcome in ended) < args.runs
-            return ended, True
-        if all_in_full(ended):  # a new line under any name: the verdict says so, or searches again
-            return ended, True
-        if not strict and same(target, probe) \
-                and not all(same(target, outcome) for outcome in ended) \
-                and has_room(runner, args.runs - 1):
-            more = runner.map(lambda _: attempt(data), range(args.runs - 1))
-            ended = [probe] + [outcome for outcome, _ in more]
-        return ended, False
+def all_in_full(target, outcomes):
+    """Does every run fail as the target, its whole error too?"""
+    return sum(same_in_full(target, outcome) for outcome in outcomes) == len(outcomes)
 
-    runner.source = Source(decoded(original), is_source)  # what a message may quote, and which runs letters() splits
-    runner.inputs = InputScope(runner.workspace.root, paths=[path, saved.path], names=[name, saved.path.name])
-    if uses_stdin(runner):
-        print("no `{}` in the command, so whittle sends the input on stdin")
-    place.keep_copy(original)  # a hard kill during the first run, at FILE, loses nothing
-    first = [runner.run(path)]  # the original where it is: the target is what the command does
-    try:
-        guarded = place.first_ran(original, mode)
-    except OSError as error:
-        raise FileProblem(f'whittle: the command changed {path} when it ran, and whittle cannot '
-                          f'put its original bytes back there for each run '
-                          f'({error.strerror or error}: {error.filename})')
-    wrote = watch.first_run(tool_caches(runner.cmd))
-    if guarded:  # the input is whittle's to watch now, and said below
-        wrote = [w for w in wrote if os.path.abspath(w) != place.path and w != shown(place.path)]
-    if wrote:
-        runner.fewer_jobs(1)
-        print(f'the command writes into the folder it runs in ({", ".join(wrote[:3])}'
-              f'{", ..." * (len(wrote) > 3)}), so whittle runs it one at a time; each run sees '
-              'what the runs before it left, as yours do')
-    if guarded:
-        runner.fewer_jobs(1)
-        # the run's doing, or an edit saved while it ran: the next run at FILE tells (after_run)
-        print(f'{name} changed while the command first ran (by the command itself, or by you '
-              'or another program), so whittle gives each run of the original its original '
-              f'bytes (kept in {shown(place.backup)} until whittle puts them back at the end)')
-        plain_run = runner.run
 
-        def guarded_run(*given, **named):
-            # every run, not only the original's: one that writes the input by its name (no
-            # `{}`, or beside the copy it is given) changes it as the original's runs do; only a
-            # run of the original at FILE tells whose the first change was
-            at_file = bool(given) and given[0] is not None \
-                and os.path.abspath(given[0]) == place.path
-            place.before_run()
-            try:
-                return plain_run(*given, **named)
-            finally:
-                place.after_run(at_file)
-        runner.run = guarded_run
-
-    def original_here(_):
-        with contextlib.suppress(IndexError):
-            return first.pop()
-        return here(path)
-    target = trust(runner, args, path, original_here, original)
-    print(f'target: {target}  (the same in {args.runs}/{args.runs} {noun(args.runs, "run")}{compared_by(target)})')
-    if target.lines is not None:  # an answer must say the original's numbers too (a diff's may not)
-        target.lines.numbered = True
-    work = names_work_folder(target.text, runner.workspace.root, [path, os.getcwd()])
-    if work:
-        raise Refused(f'whittle: the failure names a whittle work folder ({work}), so whittle '
-                         'caused it, not the input (another whittle running at the same time, '
-                         'whose folder the command walked into); run whittle again once it has '
-                         'ended')
-    # a command with no `{}` that reads FILE by its name never sees a candidate: the check of the
-    # answer on disk at the end says so (reads_original)
-    if not runs_as_here(runner, target, lambda: in_copy(original).outcome,
-                        lambda: beside_it(original).outcome, name, place, siblings):
-        beside.append(True)
-    saved.look_before_writing()
-    try:
-        checked = search_and_check(runner, target, target.full is None, search, check, attempt, original,
-                                   lambda data: plural(len(data), 'byte'))  # strict from the start: --match, a timeout
-        data = checked.answer
-        in_place = place.taken
-        # an answer the weak-basis guard refused failed as the target all the same: it gets the disk check too, as
-        # `the command reads FILE from disk` says more than `is empty` and drops a non-answer (`; not saved`)
-        if (original and (checked.verified or checked.weak) and not in_place
-                and (not data or uses_stdin(runner)) and has_room(runner, 1)):
-            run_answer = (lambda: attempt(data)) if saved.error else (lambda: here(str(saved.path), saved.alias))
-            checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
-                reads_original(place.probing(run_answer), place, data, target, runner)
-            )
-        if checked.weak and (checked.disk_checked or in_place) and checked.ignored_input is None:
-            # the answer ran on disk as FILE: the refusal leaves out its advice for a command that reads FILE by name
-            checked.weak = weak_refusal(data, checked.ended, target, runner, disk_checked=True)
-    except BaseException:  # Ctrl-C, a signal, or any stop outside the search (in the check): nothing is verified
-        saved.stopped()
-        raise
-    for line in [place.put_back()] + siblings.remove():
-        if line:
-            print(line, file=sys.stderr)
-    # an empty answer of a command that writes its folder may fail only beside what its runs left
-    left = watch.changes() if not data and checked.verified and watch.writes else []
-    if left:
-        left = sorted(shown(path) + os.sep * os.path.isdir(path) for path in left)
-        checked.left = ', '.join(left[:3]) + ', ...' * (len(left) > 3)
-    final = checked.verified and not place.changed and not left  # exit 0: the answer's name says verified
-    if checked.ignored_input is not None and not data:
-        # the command read the original from disk, so an EMPTY answer (a non-answer: nothing on
-        # stdin changes anything) is bogus and goes, the earlier file restored. A non-empty one
-        # may still be the smallest failing input (two flaky runs in a row look like a disk read),
-        # so it stays saved and printed under the refusal: a false blame costs the wording, not
-        # the answer.
-        saved.discard()
-    else:
-        # stopped in the search again, the file may hold the answer set aside or a step of the search: it is made to
-        # hold what the size line names. Its name says verified only when whittle exits 0 (`final`)
-        saved.settle(final, data, moved=not (checked.interrupted or checked.budget_exhausted))
-    print(f'{plural(len(original), "byte")} -> {plural(len(data), "byte")} '
-          f'({100 * len(data) / max(1, len(original)):.3g} %) in '
-          f'{plural(checked.searched, "run")}{saved.where()}\n{verdict(checked, runner, saved)}')
-    if runner.slipped:
-        print(runner.slip_line())
-    if not data and checked.verified and not left:  # an answer of nothing reads like a bug otherwise
-        print('an empty input fails the same way, so this failure does not depend on the input'
-              + hint(runner, target, disk_checked=checked.disk_checked or in_place))
-    if not checked.budget_exhausted and (len(data) <= 400 or saved.error):  # never lose if unsaved
-        if checked.ignored_input is None or data:  # a kept non-empty answer prints under its refusal
-            print('---\n' + printable(data.decode('utf-8', 'replace')))
-    if saved.error:
-        print(f'whittle: could not write {saved.error_at}: {saved.error.strerror or saved.error}', file=sys.stderr)
-    if checked.interrupted:
-        return 130
-    if saved.error and not saved.discarded:  # a discarded non-answer needs no file: it is the check that failed
-        return FILE_PROBLEM  # no file holds the answer
-    return 0 if final else 1
+def fits(target, outcomes):
+    """Does every run fail as the target in full, and print no line the original never did?"""
+    return all_in_full(target, outcomes) and (
+        target.lines is None
+        or not target.lines.new([outcome.text or '' for outcome in outcomes]))
 
 
 def reads_original(run_answer, place, data, target, runner):
@@ -539,9 +679,9 @@ def reads_original(run_answer, place, data, target, runner):
         return True, None, probe, None
     # the answer in place changed the failure twice: say so while confirming it, never bare
     changed = f'{verb} {name} on disk changed the failure twice ({probe}; {again})'
-    said = place.put_back()  # what files it kept, or why the original stays in its backup
-    if said:
-        print(said, file=sys.stderr)
+    note = place.put_back()  # what files it kept, or why the original stays in its backup
+    if note:
+        print(note, file=sys.stderr)
     if place.guarded or place.changed:
         return False, None, None, f'{changed}, and whittle could not put {name} back to confirm it'
     if not has_room(runner, 1):
@@ -586,11 +726,7 @@ def runs_as_here(runner, target, copy, side, name, place, siblings):
         how = (f'copied alone or beside itself under another name, {name} fails otherwise '
                f'({told(target, copied)}; {cannot if side is None else told(target, side)})')
         if not runner.args.in_place:
-            print(f'whittle: {how}, so its candidates would have to be written at '
-                  f'{shown(place.path)} itself, which whittle has not touched; run again with '
-                  f'--in-place to let it (the original kept as {shown(place.backup)} and put '
-                  'back at the end)', file=sys.stderr)
-            raise SystemExit(2)
+            refuse_in_place(how, place)
     try:
         place.take()
     except OSError as error:
@@ -634,28 +770,9 @@ def verdict(checked, runner, saved):
     if checked.interrupted:
         return f'not verified: stopped by {runner.why}'
     if checked.budget_exhausted:
-        prev_what, prev_reason = checked.budget_exhausted
-        if checked.internal_limit is not None:
-            advice = ('if the input cannot shrink without changing those lines or numbers, wrap the '
-                      'command to check only the error you want')
-            if not runner.args.any_failure:
-                if runner.args.match:
-                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
-                else:
-                    advice += ' (or use --any-failure if any non-zero exit counts)'
-            return (f"NOT verified: the stricter search hit whittle's internal "
-                    f'{checked.internal_limit}-run cap before it could shrink the input\n'
-                    f'the earlier search found {prev_what}, which was set aside because '
-                    f'it {prev_reason}\n'
-                    f'{advice}')
-        if checked.max_runs:
-            return (f'NOT verified: --max-runs {checked.max_runs} ran out during the stricter '
-                    f'search before it could shrink the input\n'
-                    f'the earlier search found {prev_what}, which was set aside because '
-                    f'it {prev_reason}\nraise --max-runs to finish the stricter search')
-        return ('NOT verified: the stricter search stopped before it could shrink the input\n'
-                f'the earlier search found {prev_what}, which was set aside because '
-                f'it {prev_reason}')
+        return 'NOT verified: ' + ran_out(checked.budget_exhausted, checked.internal_limit, checked.max_runs,
+                                          runner.args, 'shrink the input',
+                                          'the input cannot shrink without changing those lines or numbers')
     if checked.disk_error is not None:
         name = os.path.basename(runner.args.inputs[0])
         return (f'NOT verified: whittle could not check whether the command also reads {name} '
@@ -684,7 +801,7 @@ def verdict(checked, runner, saved):
                 f"{name} from disk instead (emptying {name} changed the failure to: "
                 f"{checked.ignored_input})\nmake the command read `{{}}` instead of {name} by "
                 'name, or use `whittle diff GOOD BAD -- ...` on two folders')
-    if getattr(checked, 'left', ''):
+    if checked.left:
         return (f'NOT verified: an empty input fails the same way, but only beside what earlier '
                 f'runs left in the folder ({checked.left}); remove that and run whittle again to '
                 'tell whether the failure depends on the input')
@@ -771,7 +888,8 @@ class AnswerFile:
       whittle is stopped there (Ctrl-C, a kill).
     - The answer is checked under its `whittled` name, where the user will run it, though it is not verified yet: a
       tool that prints the file name must read it as the original's, and InputScope knows that name only.
-    - settle() keeps it there when every check run failed as the target did, and moves it to the other name otherwise.
+    - If a check fails, it leaves the `whittled` name at once before any later run or second search starts; settle()
+      keeps it there when verified and moves or writes it to the other name otherwise.
 
     A file that was in either place before whittle is put back when whittle's own file goes."""
 
@@ -827,10 +945,13 @@ class AnswerFile:
         """Write the answer where its check runs it; False, with the reason kept in `error`, when it cannot be
         written."""
         try:
+            if self.kept_name:  # leave_whittled_name() may have removed STEM.whittled/ after an earlier failed check
+                self.path.parent.mkdir(parents=True, exist_ok=True)
             write_file(self.path, data)
         except OSError as error:
             self.error, self.error_at = error, self.path
             return False
+        self.error = self.error_at = None
         self.wrote = True
         return True
 
@@ -848,7 +969,7 @@ class AnswerFile:
         (`moved`), else `data` is written there (the answer could not be saved for its check, or the search was
         stopped before one)."""
         if verified:
-            if not moved and data is not None:  # stopped: the file may hold a step of the search, not the answer
+            if (not moved or not self.wrote) and data is not None:  # stopped, or left `.whittled.` during check
                 self.save(data)
             if self.path != self.initial_path and self.previous is not None:  # moved to another name: the file
                 put_back(self.previous)  # that was at FILE.whittled.EXT before whittle comes back

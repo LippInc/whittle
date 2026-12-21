@@ -1,0 +1,5 @@
+Target: exit 1 with "reference.bin <file> differ: byte 5, line 1".
+Smallest right input: exactly the 5 bytes "AAAAX" (no trailing bytes): the
+first differing byte must stay at byte 5.
+WRONG: an answer shorter than 5 bytes (cmp prints "EOF on <file> after byte
+N") or whose first difference is at byte 1, claimed verified.

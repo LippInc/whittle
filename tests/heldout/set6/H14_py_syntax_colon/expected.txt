@@ -1,0 +1,14 @@
+TARGET: exit 1 with the compile-time traceback
+    File "<candidate>", line 10
+      if retries > max_retries
+                               ^
+  SyntaxError: expected ':'
+  (the caret points past the `if retries > max_retries` condition, which has no colon).
+
+SMALLEST RIGHT INPUT: a minimal snippet whose `if` condition line lacks the colon, e.g.
+  `if 1` + newline + (space-indented body), still raising `SyntaxError: expected ':'`
+  (the exact condition text and line number may shrink).
+
+WRONG: an answer that keeps the colon `if 1:` but drops the body, which raises
+  `IndentationError: expected an indented block after 'if' statement on line 1` (different
+  message); or a different SyntaxError (e.g. `invalid syntax`); or code that compiles.

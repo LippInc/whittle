@@ -21,19 +21,24 @@ NOT_IN_NAMES = re.compile(r'[<>:"|?*\x00-\x1f]')  # characters Windows does not 
 ENV_LINE = re.compile(r'^\s*(?:export\s+)?([^#\s=][^=\n]*)=(.*)$', re.M)  # `KEY=value` in a dump, `export ` or not
 
 
-def load(spec, name=None, skipped=None):
+def load(spec, name=None, skipped=None, modes=None):
     """One side of a diff as {path: bytes}: a file (stored under `name` if given), a directory, or a git revision.
     What a tree holds that is not copied (a link to a folder or to nowhere, a pipe, a device; in a revision a link or
     a submodule) is added to `skipped`, by its path, so whittle can say so: a GOOD and a BAD that differed only there
-    read "BAD passes", with no word why.
+    read "BAD passes", with no word why. When `modes` is a dict on Linux or macOS, each file's rwx permission bits
+    (never setuid, setgid or sticky) are stored there by relative path.
 
     A revision is read by revision(), from git's own objects.
     """
     if not spec:
         raise FileProblem('whittle: the file name is empty')
     skipped = [] if skipped is None else skipped
+    keep_modes = modes is not None and os.name != 'nt'
     if os.path.isfile(spec):
-        return {name or os.path.basename(spec): pathlib.Path(spec).read_bytes()}
+        key = name or os.path.basename(spec)
+        if keep_modes:
+            modes[key] = os.stat(spec).st_mode & 0o777
+        return {key: pathlib.Path(spec).read_bytes()}
     if os.path.isdir(spec):
         paths = []
         for top, _, entries in walk(spec, skipped):
@@ -42,10 +47,21 @@ def load(spec, name=None, skipped=None):
                     (paths if os.path.isfile(os.path.join(top, entry)) else skipped).append(pathlib.Path(top, entry))
         paths.sort()
         skipped[:] = [pathlib.Path(path).relative_to(spec).as_posix() for path in skipped]
+
+        def read_one(path):
+            data = path.read_bytes()
+            return data, (os.stat(path).st_mode & 0o777) if keep_modes else None
+
         with concurrent.futures.ThreadPoolExecutor(READERS) as readers:
-            contents = readers.map(pathlib.Path.read_bytes, paths)
-            return {p.relative_to(spec).as_posix(): data for p, data in zip(paths, contents)}
-    return revision(spec, skipped)
+            loaded = list(readers.map(read_one, paths))
+        files = {}
+        for path, (data, mode) in zip(paths, loaded):
+            rel = path.relative_to(spec).as_posix()
+            files[rel] = data
+            if mode is not None:
+                modes[rel] = mode
+        return files
+    return revision(spec, skipped, modes)
 
 
 def same_kind(good, bad):
@@ -75,13 +91,13 @@ def git(spec, *args, data=None):
         raise FileProblem(f'whittle: {spec} is not a file or a directory, and git is not installed to read it as '
                          'a revision') from None
     if done.returncode:
-        said = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
+        git_says = (done.stderr.decode('utf-8', 'replace').strip().splitlines() or [''])[-1]
         raise FileProblem(f'whittle: {spec} is not a file, a directory or a git revision of the repository here'
-                         + (f'\ngit says: {said}' if said else ''))
+                         + (f'\ngit says: {git_says}' if git_says else ''))
     return done.stdout
 
 
-def revision(spec, skipped=None):
+def revision(spec, skipped=None, modes=None):
     """A git revision as {path: bytes}: the folder whittle runs in, as the revision holds it, read from git's objects
     byte for byte (`git ls-tree`, then `git cat-file --batch`), so no checkout is touched. `git archive` would leave
     out files marked export-ignore and rewrite export-subst ones. Links and submodules are skipped. Names that would
@@ -89,13 +105,18 @@ def revision(spec, skipped=None):
     if spec.startswith('-'):  # git would read it as an option
         raise FileProblem(f'whittle: {spec} is not a file, a directory or a git revision of the repository here')
     skipped = [] if skipped is None else skipped
+    keep_modes = modes is not None and os.name != 'nt'
     blobs = []  # (object id, name)
+    blob_modes = {}
     for entry in git(spec, 'ls-tree', '-r', '-z', spec).split(b'\0'):
         if entry:
             info, name = entry.split(b'\t', 1)
             mode, kind, oid = info.split()
             if kind == b'blob' and mode != b'120000':  # 120000 is a link; a submodule is a commit, not a blob
-                blobs.append((oid, name.decode('utf-8', 'surrogateescape')))
+                decoded_name = name.decode('utf-8', 'surrogateescape')
+                blobs.append((oid, decoded_name))
+                if keep_modes:
+                    blob_modes[decoded_name] = int(mode, 8) & 0o777
             elif kind != b'tree':
                 skipped.append(name.decode('utf-8', 'surrogateescape'))
     if any(escapes(name) for _, name in blobs):
@@ -109,11 +130,13 @@ def revision(spec, skipped=None):
         start = out.index(b'\n', at) + 1
         head = out[at:start].split()
         if head[1:2] != [b'blob']:  # "<id> missing": a partial clone that is offline does not hold it
-            said = b' '.join(head).decode('utf-8', 'replace')
-            raise FileProblem(f'whittle: git could not read {name} in {spec}: {said}')
+            git_says = b' '.join(head).decode('utf-8', 'replace')
+            raise FileProblem(f'whittle: git could not read {name} in {spec}: {git_says}')
         size = int(head[2])
         files[name] = out[start:start + size]
         at = start + size + 1
+    if keep_modes:
+        modes.update(blob_modes)
     return files
 
 

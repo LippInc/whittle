@@ -1,0 +1,3 @@
+Target behavior: 12 runs cycle evenly across 3 distinct HTTP status errors (status 201, status 404, status 503) — differing ONLY by a number.
+Right answer: ideally lists 3 distinct outcomes (4x each, exit 1) OR if whittle masks numbers as documented in Limits, reports 12x one bucket (exit 0) — note whether a judge would be misled by status 201/404/503 collapsing into one 'status N' bucket!
+Wrong: crashing, or silently hiding distinct failure codes without even indicating numbers were masked (if it shows 'status N', judge sees masking; if it shows a concrete number like 'status 404' for all 12x, that is WRONG-VERIFIED!).

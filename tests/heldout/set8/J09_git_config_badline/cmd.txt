@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink app.ini -- git config -f {} --list

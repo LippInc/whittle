@@ -1,0 +1,13 @@
+TARGET ERROR LINE:
+C#'s compiler error from MSBuild / Roslyn:
+  error CS0029: Cannot implicitly convert type 'string' to 'int'
+NOT dotnet build's summary lines at the end:
+  Build FAILED.
+  1 Error(s)
+
+SMALLEST RIGHT INPUT:
+A minimal C# class/struct/method or top-level statement assigning a string literal to an `int` (for example `int mismatchCode = "ERR_OVERFLOW";` inside a minimal class/method or top-level statement) that still fails `dotnet build` with `error CS0029: Cannot implicitly convert type 'string' to 'int'`.
+
+WHAT WOULD BE WRONG:
+- Treating `Build FAILED.` or `1 Error(s)` as the target and drifting to a C# parse error such as `error CS1022: Type or namespace definition, or end-of-file expected` or `error CS0116`.
+- Marking another CSxxxx error as `verified` (WRONG-VERIFIED).

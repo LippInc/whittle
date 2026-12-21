@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink data.txt -- powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1 -InputFile {}

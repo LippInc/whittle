@@ -1,0 +1,9 @@
+TARGET ERROR LINE:
+  SchemaError: panel descriptor has no id
+
+SMALLEST RIGHT INPUT:
+`{}` (2 bytes), an empty JSON object with no `"id"` key, which still fails with `SchemaError: panel descriptor has no id`.
+
+WHAT WOULD BE WRONG:
+- Falsely treating the word `id` in `SchemaError: panel descriptor has no id` as text copied from `"width"`, `"hidden"`, `"divider"`, `"valid"`, `"sidebar"`, or `"midnight"` in the input, and either keeping one of those unrelated keys or refusing to verify `{}`.
+- Shrinking to invalid JSON (`JSONParseError: ...`) or `[]` (`SchemaError: root must be a JSON object`).

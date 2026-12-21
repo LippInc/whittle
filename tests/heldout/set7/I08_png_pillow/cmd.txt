@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink pic.png -- python check_png.py {}

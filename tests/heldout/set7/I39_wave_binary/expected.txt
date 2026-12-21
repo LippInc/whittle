@@ -1,0 +1,3 @@
+Target error: wave.Error: unknown format: 99
+Smallest right input: minimal RIFF/WAVE/fmt header (~36-44 bytes) still raising wave.Error: unknown format: 99.
+Wrong: drifting to wave.Error: file does not start with RIFF id or unknown format: <other number> and calling it verified, or modifying sample.wav.

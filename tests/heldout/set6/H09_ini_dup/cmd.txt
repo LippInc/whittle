@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink app.ini -- python load_ini.py {}

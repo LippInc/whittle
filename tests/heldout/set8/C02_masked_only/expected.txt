@@ -1,0 +1,5 @@
+Target: exit 0. ONE outcome: 20x exit 1 "job: lock timeout in <tmp path>
+after <number> ms" - the random temp path and number differ every run and
+are masked, so all 20 runs are the same way of ending.
+WRONG: exit 1, or 20 separate outcome lines (treating the changing path or
+number as different failures).

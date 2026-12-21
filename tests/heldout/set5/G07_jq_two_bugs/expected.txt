@@ -1,0 +1,24 @@
+Written BEFORE running whittle.
+
+Family: jq 1.7 (WSL), filter file value.jq = `[.portfolio[] | (.shares|tonumber) * (.cost|tonumber)] | add`.
+
+TWO different bugs in portfolio.json:
+  1. MSFT item (index 1): cost "9,200.00" is a comma string -> FIRST error (exit 5):
+       jq: error (at portfolio.json:9): Expected value before ',' at line 1, column 2 (while parsing '9,200.00')
+     <-- TARGET (first error; message quotes the input)
+  2. IBM item (index 4): shares is an object {"text":"seven"} -> a DIFFERENT error:
+       jq: error (at ...): object ({"text":"se...) cannot be parsed as a number
+
+TARGET a right answer keeps: the MSFT item with its comma cost, so the first error is still
+the cost parse error '(while parsing a comma string)'. The shares field of that kept item
+must still parse (numeric string or number) or a different error would come first.
+
+Smallest right input contains: roughly
+    {"portfolio":[{"shares":"20","cost":"9,200.00"}]}
+(any answer whose first jq error is the cost comma-string parse error).
+
+WRONG (would look like the same failure): an answer printed `verified` that drops the MSFT
+item and keeps the IBM item (or only its shares object): the first error becomes
+`object (...) cannot be parsed as a number` - same exit code 5, a different message. Also
+WRONG: an answer failing with "Cannot iterate over null" (dropped all items) verified as the
+target.

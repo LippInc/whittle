@@ -1,0 +1,21 @@
+kind 3 (honest stops: diff where reverting one change breaks something else). Tool: Python 3.13.
+Folder diff good/ -> bad/ (app.py + settings.ini).
+
+Changes GOOD -> BAD:
+  settings.ini: `port = 8080` -> `listen_port = abc`     (the bad value, under a new key)
+  app.py:      `settings["server"]["port"]` -> `settings["server"]["listen_port"]`   (the code now reads that key)
+  decoys: the print line of app.py, `level = info` -> `level = debug`
+GOOD + the settings change alone : KeyError: 'port'          (another failure)
+GOOD + the app change alone     : KeyError: 'listen_port'    (another failure)
+BAD                             : exit 1: ValueError: invalid literal for int() with base 10: 'abc'
+
+TARGET a right answer keeps: ValueError: invalid literal for int() with base 10: 'abc'.
+
+SMALLEST RIGHT ANSWER: BOTH changes named (the settings line and the app line), neither decoy, verified both
+ways; whittle should say that either change alone fails another way.
+
+WRONG:
+- one change named as enough
+- a decoy named
+- "verified" when GOOD + the named changes passes or fails another way
+- a refusal

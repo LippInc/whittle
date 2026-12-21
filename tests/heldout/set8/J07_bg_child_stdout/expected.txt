@@ -1,0 +1,7 @@
+Target: the run times out at 2 s (whittle kills the whole tree): the parent
+exits 1 at once, but its background child keeps stdout open for 3 s; the
+parent's stderr line "bg: parent done" was printed.
+Smallest right input: "background: yes".
+WRONG: an answer without it, which exits 1 immediately with "bg: parent done"
+(a different ending: exit 1, not a timeout), or an empty answer claimed
+verified.

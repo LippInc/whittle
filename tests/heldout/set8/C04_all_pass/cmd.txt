@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py check --runs 5 -- bash job.sh

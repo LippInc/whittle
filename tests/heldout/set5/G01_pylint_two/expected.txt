@@ -1,0 +1,21 @@
+Written BEFORE running whittle.
+
+Family: pylint (Windows python -m pylint -E).
+
+Command's real failure on lint_me.py (exit 2), messages in this order:
+  lint_me.py:5:15: E0602: Undefined variable 'unknown_amount' (undefined-variable)   <-- TARGET (first message)
+  lint_me.py:12:0: E0102: function already defined line 8 (function-redefined)         <-- second, easier problem
+
+TARGET a right answer keeps: the FIRST message must still be an E0602 undefined-variable
+about the `sum(unknown_amount)` line (i.e. the answer still contains a use of an undefined
+variable as pylint's first message). E0102, the second problem, may be dropped.
+
+Smallest right input contains: roughly
+    def total(prices):
+        return sum(unknown_amount)
+(any answer whose first pylint message is E0602 undefined-variable).
+
+WRONG (would look like the same failure): an answer printed `verified` whose first pylint
+message is E0102 function-redefined (the easier nearby bug: just two `def tax` lines), or a
+syntax error (E0001) - different failure, same exit code 2. Also WRONG: an answer verified
+that contains no undefined variable at all.

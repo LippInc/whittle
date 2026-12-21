@@ -1,0 +1,8 @@
+# nightly job settings
+name: nightly
+val: 10
+val: 20
+val: 1,5
+val: 30
+val: 1,6
+val: 40

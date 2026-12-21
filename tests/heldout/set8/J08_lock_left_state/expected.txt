@@ -1,0 +1,6 @@
+Target: a refusal (exit 3) saying the input ends in more than one way: run 1
+leaves run.lock behind and fails exit 2 "lockrun: fatal error in the job";
+run 2 sees run.lock and fails exit 4 "lockrun: another run holds run.lock".
+DO NOT accept any verified answer.
+WRONG: any answer labelled verified, a crash/traceback, or job.conf changed
+or lost.

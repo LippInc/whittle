@@ -1,0 +1,6 @@
+Target: exit 1 with "config: file is too large (120 bytes, max 100)".
+Smallest right input: the original file unchanged, 120 bytes: any deletion
+changes the size printed in the error, and the original's numbers (120, 100)
+must still be said.
+WRONG: any smaller file (e.g. 101 bytes printing "101 bytes") or a passing
+file, claimed verified; or the input file changed.

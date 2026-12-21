@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+C#'s compiler diagnostic:
+  error CS0029: Cannot implicitly convert type 'string' to 'int'
+NOT `dotnet build`'s trailing summary (`Build FAILED.`, `1 Error(s)`, `Time Elapsed ...`).
+
+SMALLEST RIGHT ANSWER:
+Isolates ONLY the 1 changed line replacing `int bonus = 0;` with `int bonus = "INVALID_BONUS";` (out of 4 changed hunks/lines between `Good.cs` and `Bad.cs`), verifies `GOOD + these` fails with `error CS0029` 3/3 and `BAD - these` passes (`0/3`), and finishes under 5 minutes.
+
+WHAT WOULD BE WRONG:
+- Keying on `Build FAILED.` or `1 Error(s)` instead of `error CS0029`, failing to verify because `Time Elapsed 00:00:...` changes between runs, including unrelated edits (`bps` 25->30, `<= 0`, comment), or timing out over 5 minutes (NO-ANSWER).

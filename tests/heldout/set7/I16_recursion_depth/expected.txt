@@ -1,0 +1,3 @@
+Target error: RecursionError: maximum recursion depth exceeded in _convert (ast.py) during ast.literal_eval
+Smallest right input: a deeply nested list of ~115-130 brackets (e.g. '[[...]]') still hitting RecursionError in ast.literal_eval (NOT SyntaxError or ValueError).
+Wrong: drifting to SyntaxError / ValueError, or modifying tree.pylit.

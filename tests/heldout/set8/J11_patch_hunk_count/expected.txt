@@ -1,0 +1,7 @@
+Target: exit 1 with "checking file app.py", "Hunk #2 FAILED at 9." and
+"1 out of 3 hunks FAILED".
+Smallest right input: the whole three-hunk diff: dropping either good hunk
+changes the count to "1 out of 2 hunks FAILED" (or "1 out of 1 hunk FAILED"),
+which is a different number from the original's 3.
+WRONG: an answer with 1 or 2 hunks whose output says "1 out of 1 hunk FAILED"
+or "1 out of 2 hunks FAILED", claimed verified; or a malformed patch.

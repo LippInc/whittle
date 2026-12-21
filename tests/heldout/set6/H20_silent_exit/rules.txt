@@ -1,0 +1,6 @@
+# access rules for the nightly export
+ALLOW role=analyst path=/reports/daily
+ALLOW role=auditor path=/reports/monthly
+DENY role=intern path=/reports/daily
+ALLOW role=admin path=/reports/*
+ALLOW role=bot path=/health

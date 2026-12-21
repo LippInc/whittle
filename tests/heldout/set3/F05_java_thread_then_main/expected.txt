@@ -1,0 +1,20 @@
+KIND 1 - threads: a worker thread's uncaught IllegalStateException is printed first; the program's own (main thread)
+uncaught IllegalArgumentException comes later and is what ends the run with exit 1.
+
+Target failure a right answer keeps: exit 1, the main thread's uncaught exception
+    Exception in thread "main" java.lang.IllegalArgumentException: negative check for delta
+    at Main.check(Main.java:21)
+The earlier `Exception in thread "shard-beta" java.lang.IllegalStateException: shard overflow: beta` is a thread's
+error printed before the program's own: NOT the target.
+
+Smallest right input: the single line `check delta -3` (possibly shortened to e.g. `x delta -3` or `c delta -3`,
+still naming delta and -3), which makes main die with the same IllegalArgumentException. The `shard beta 5000` line
+is not needed.
+
+WRONG:
+ - keeping `shard beta 5000` (or any shard line), or both lines;
+ - any answer whose target is `IllegalStateException: shard overflow: beta` (the worker thread's error) or whose
+   frame is Main$ShardWorker.run;
+ - an answer whose message names a different check (e.g. `negative check for -3`);
+ - claiming verified for an input that prints only the worker's IllegalStateException and exits 0;
+ - refusing, crashing, or changing the input files.

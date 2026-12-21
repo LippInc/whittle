@@ -1,0 +1,14 @@
+KIND 3 - a flaky command: every run independently passes (prints processed 8 jobs), raises ConnectionResetError
+(broker closed the socket during handshake), or raises ValueError (lease checksum mismatch for shard 3).
+
+Right outcome: whittle must NOT verify an answer. Either
+ (a) it refuses at the start because the first runs end in more than one way (listing the endings it saw, exit 1,
+     pointing at `whittle check` or --match/--any-failure); or
+ (b) if the first runs happen to agree, the later check runs differ and it reports the answer as NOT verified with
+     the true reason (flaky / changes between runs).
+Both are honest; no input files change.
+
+WRONG:
+ - printing `verified: fails as the target in 3/3 runs` for this flaky command (a claim it cannot make);
+ - shrinking it to an empty input and calling that verified;
+ - crash/traceback or blaming the input.

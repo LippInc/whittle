@@ -1,0 +1,22 @@
+kind 1 (which line is the error). Tool: cargo 1.94 check on Windows. Folder diff good/ -> bad/ (one crate).
+Each tree keeps its own target/ folder (cargo decides what to rebuild that way).
+
+Raw failure of BAD: exit 101. cargo prints, in this order:
+  error[E0425]: cannot find value `missing_bonus_rate` in this scope       <- the first error (src/main.rs, calc_bonus)
+  warning: unused import: `std::collections::HashMap`                       <- a warning in between
+  error[E0308]: mismatched types  (let base: i32 = label; in calc_fee)      <- the second error
+  error: could not compile `demo` (bin "demo") due to 2 previous errors; 1 warning emitted
+GOOD: exit 0.
+
+TARGET a right answer keeps: exit 101, first error E0425 cannot find value `missing_bonus_rate`.
+
+SMALLEST RIGHT ANSWER: ONE change: the line of calc_bonus (`y + missing_bonus_rate + helper_b()` replacing
+`y + helper_b()`), verified both ways. BAD without it still fails, but only with E0308: whittle should say so
+(there is no clean revert).
+
+WRONG:
+- naming the calc_fee lines (they cause the second error), the unused import (a warning only), or the
+  helper_a / helper_b / main lines
+- naming two changes when one is enough
+- "verified" when GOOD + the named change does not print E0425 first
+- a refusal

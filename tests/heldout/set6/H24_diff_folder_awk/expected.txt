@@ -1,0 +1,12 @@
+TARGET: in the BAD folder, awk -f validate.awk settings.ini exits 2 printing to stderr
+  ERROR: port out of range: 70000
+  validation failed in settings.ini: 1
+  In GOOD it exits 0 printing `settings ok`.
+  The BAD folder differs from GOOD in: settings.ini `port = 8080` -> `port = 70000` (the cause),
+  settings.ini `retries = 3` -> `retries = 5` (benign: 5 <= 10), and an added benign line in
+  README.txt.
+
+RIGHT ANSWER (diff): the single change `port = 8080` -> `port = 70000` in settings.ini
+  (GOOD + it fails as the target; BAD without it passes).
+
+WRONG: blaming the `retries` line, the README.txt line, or the whole settings.ini file.

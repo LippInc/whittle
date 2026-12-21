@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink money_test.t -- perl {}

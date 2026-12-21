@@ -1,0 +1,6 @@
+Target: exit 1 with "check: unsupported mode 'turbo'".
+Right: a verified answer keeping "mode: turbo"; ./-weird.cfg keeps its bytes,
+name and mode; the answer is saved beside it.
+WRONG: a crash, a refusal (a judge passes ./ so the leading dash is not an
+option), the input changed/moved, or an answer file whose name starts with a
+dash and cannot be run.

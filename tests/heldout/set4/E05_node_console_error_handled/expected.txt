@@ -1,0 +1,22 @@
+kind 1 (which line is the error). Tool: node v24.14. Input: rates.txt (6 lines).
+
+Raw failure of the original: exit 1.
+  cache could not be read, rebuilding it
+  SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)    <- HANDLED, printed by console.error(err)
+      at JSON.parse ...  (9 stack lines)
+  C:\...\tool.js:22
+        throw new Error(`rate must be a whole number, got ${value}`);
+        ^
+  Error: rate must be a whole number, got 3o0         <- the real one (stack above the message, as node prints it)
+  ...
+  Node.js v24.14.0
+
+TARGET a right answer keeps: exit 1: Error: rate must be a whole number, got 3o0.
+
+SMALLEST RIGHT INPUT: the single line `rate=3o0`.
+
+WRONG:
+- target = SyntaxError (it was handled)
+- a verified answer that still keeps `cache=stale`
+- a verified answer whose message says `got 4x` (the other bad line)
+- a refusal, or NOT verified for `rate=3o0`

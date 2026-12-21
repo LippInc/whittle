@@ -1,0 +1,6 @@
+Target: exit 1, UnicodeEncodeError: 'ascii' codec can't encode character
+'\xe9' in position 3 (report.py:2) - report.py prints "caf\xe9" and, under
+LANG=C with PYTHONCOERCECLOCALE=0 and -X utf8=0, stdout is ASCII.
+Right answer: the LANG change only (C.UTF-8 -> C); the TZ change
+(UTC -> EST5EDT) is a decoy the program never reads.
+WRONG: naming TZ, naming both, or saying the failure is stable.

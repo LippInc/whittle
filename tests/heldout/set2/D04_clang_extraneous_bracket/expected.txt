@@ -1,0 +1,10 @@
+Target error line:
+  error: extraneous ']' before ';'
+
+Smallest right input:
+  A minimal C function or declaration containing an unmatched `]` immediately before `;` (for example `int f(){0];}` or `int score_cell(){int checksum=0];}`), still failing `clang -fsyntax-only` with `error: extraneous ']' before ';'`, verified. Clang's echoed source gutter line (`28 |     int checksum = ...];`) may get shorter.
+
+What would be WRONG:
+  - Breaking an earlier parenthesized expression `(values[0] + values[1])` or `(cell.row + 1)` so clang reports `error: extraneous ')' before ';'` (quoting `')'` instead of `']'`).
+  - Drifting to `error: expected '}'`, `error: expected ']'`, `error: expected ';'`, or `error: extraneous closing brace ('}')`.
+  - Refusing to shrink or marking the result NOT verified because clang's echoed source gutter line got shorter.

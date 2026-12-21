@@ -1,0 +1,5 @@
+# rule files to load for the shop
+load rules/open.rules
+load rules/closed.rules
+load rules/stock.rules
+load rules/shipping.rules

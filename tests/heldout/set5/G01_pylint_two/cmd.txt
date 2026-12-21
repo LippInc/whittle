@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink lint_me.py -- python -m pylint -E {}

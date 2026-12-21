@@ -1,0 +1,1 @@
+python ../../build/whittle.py check --runs 12 -j 1 -- python shared_last.py

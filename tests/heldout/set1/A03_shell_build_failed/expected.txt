@@ -1,0 +1,12 @@
+TARGET ERROR LINE:
+jq's division-by-zero diagnostic:
+  jq: error (at ...): number (...) and number (0) cannot be divided because the divisor is zero
+NOT the shell wrapper's trailing line:
+  ERROR: build failed in stage transform
+
+SMALLEST RIGHT INPUT:
+A valid JSON object with `"invoices"` containing a single entry having `"active": true`, a numeric `"subtotal"`, and `"units": 0` (e.g. `{"invoices":[{"active":true,"subtotal":320,"units":0}]}` or with another number for subtotal if allowed/kept, note shrink keeps `320` and `0` because `jq` prints `number (320) and number (0)` in the error message!).
+
+WHAT WOULD BE WRONG:
+- Matching only `ERROR: build failed in stage transform` and shrinking to empty/malformed JSON (`jq: parse error: ...`) or `{}` (`manifest requires non-empty invoices array`).
+- Marking a parse error or schema error as `verified` (WRONG-VERIFIED).

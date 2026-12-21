@@ -1,0 +1,14 @@
+Written BEFORE running whittle.
+
+Family: whittle check mode (Windows python), a time-flaky script.
+
+flaky_time.py ends three different ways, depending on the wall clock:
+  - pass: prints "seed N" and "ok", exit 0                                   (~42% of seeds)
+  - exit 1: prints "seed N" then "boom: cache evicted" on stderr, exit 1     (~40%)
+  - exit 1: TimeoutError traceback "upstream took too long", exit 1         (~18%)
+
+TARGET / right answer for `check --runs 12`: exit 1 (the runs ended in more than one way),
+listing each way it ended and how often (the flakiness IS the answer).
+
+WRONG: exit 0 claiming every run ended the same way (P(all 12 alike) < 0.5%), or a listing
+that misses one of the ways it ended, or wrong counts.

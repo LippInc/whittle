@@ -1,0 +1,30 @@
+Written BEFORE running whittle.
+
+Family: make 4.3 wrapping gcc 13 (WSL); Makefile rule `check: gcc -fsyntax-only $(FILE)`.
+
+Command's real failure: `make check FILE=prog.c` (exit 2): make echoes
+  gcc -fsyntax-only prog.c
+then gcc prints, in this order:
+  prog.c:4:17: error: 'undeclared_count' undeclared (first use in this function)   <-- TARGET (FIRST error)
+      4 |     int total = undeclared_count;
+        |                 ^~~~~~~~~~~~~~~~
+      (note: each undeclared identifier is reported only once ...)
+  prog.c:5:9: error: redefinition of 'total'                                     <-- second error
+      (notes follow)
+and make ends with its own driver line:
+  make: *** [Makefile:2: check] Error 1
+That driver line is NOT the error, and neither is any error count.
+
+TARGET a right answer keeps: gcc's FIRST error, the 'undeclared_count' undeclared one
+(the `int total = undeclared_count;` line). The second error (redefinition) may be dropped.
+Names in single quotes and file:line:col positions are masked, so those may differ.
+
+Smallest right input contains: roughly
+    int main(void) {
+        int total = undeclared_count;
+(anything whose first gcc error is an undeclared identifier).
+
+WRONG (would look like the same failure): an answer printed `verified` whose first gcc
+error is the redefinition of 'total' (kept only `int total = 3;` plus a first definition) -
+make still ends with "Error 1" and exit 2, so a last-line or driver-line fingerprint would
+look identical, but the first error is a different one. That is a different failure.

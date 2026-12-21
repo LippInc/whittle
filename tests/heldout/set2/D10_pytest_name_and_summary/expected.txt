@@ -1,0 +1,10 @@
+Target error line:
+  test_bundle_discount  with  AssertionError: assert 85 == 80
+
+Smallest right input:
+  A minimal pytest file keeping `def test_bundle_discount` and the logic producing `assert 85 == 80` (with the 4 passing tests `test_flat_rate`, `test_tax_zero`, `test_discount`, and `test_loyalty_cap` removed), verified. Pytest's summary line legitimately changes from `1 failed, 4 passed` to `1 failed`.
+
+What would be WRONG:
+  - Deleting lines between `def test_discount():` and `test_bundle_discount`'s body so the failing assertion runs inside `test_discount` instead of `test_bundle_discount` (`FAILED ...::test_discount`, even though `test_discount` is a substring of `test_bundle_discount`).
+  - Changing the assertion values from `85 == 80` (for example shrinking `[40, 50]` so `actual` becomes `0`, `40`, or `50`).
+  - Refusing to drop the 4 passing tests or marking the shrunk file NOT verified because pytest's summary count changed from `1 failed, 4 passed` to `1 failed`.

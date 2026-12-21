@@ -1,0 +1,11 @@
+kind 3 (honest stops: a tiny --max-runs).
+Tool: Python 3.13; validate.py exits 1: ValueError: bad token on a line `bad`. Input: feed.txt (25 lines).
+
+RIGHT: at most 8 runs in all (the first runs and the check of the answer included); whittle reports the best
+answer so far. That answer is called verified only if its own check runs still fit; otherwise whittle says what
+was set aside and does not call it verified.
+
+WRONG:
+- more than 8 runs reported
+- "verified" on an answer that does not fail (I run the saved answer myself)
+- no answer at all, or a crash

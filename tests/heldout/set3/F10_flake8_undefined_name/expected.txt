@@ -1,0 +1,17 @@
+KIND 2 - a linter's error quotes a name taken from the input (`undefined name 'rounding_adjustment'`); other
+undefined names in the same file would be different failures.
+
+Target failure a right answer keeps: exit 1, flake8's first error
+    F821 undefined name 'rounding_adjustment'
+(the file:line:col prefix may move or go).
+
+Smallest right input: a minimal Python source whose first (ideally only) F821 is `undefined name 'rounding_adjustment'` -
+e.g. the single line `rounding_adjustment`, or `base = rounding_adjustment` - with the FULL name kept and the
+`legacy_rate` / `vat_bonus` / def lines gone. The name names WHICH thing failed: turning it into another name
+(e.g. `legacy_rate`) or truncating it (e.g. `rounding_adjustmen`) would be another failure.
+
+WRONG:
+ - a verified answer whose error names `legacy_rate`, `vat_bonus`, or a shortened form of `rounding_adjustment`;
+ - an answer that keeps the legacy_rate/vat_bonus lines or the whole def blocks;
+ - an answer whose target is a different flake8 code (E..., F401, ...) or a summary;
+ - refusing, crashing, or changing settings.py.

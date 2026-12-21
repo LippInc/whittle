@@ -1,0 +1,24 @@
+Written BEFORE running whittle.
+
+Family: perl 5.38 (Windows), parse.pl totals a CSV of name,score rows.
+
+Command's real failure on scores.csv (exit 255): prints progress
+  item 1: alice=90
+  item 2: bob=85
+then dies on STDERR:
+  bad score 'abc' for carol at line 4
+The message QUOTES the bad value 'abc' and names the input LINE number (4) - a number that
+changes as the input shrinks, because it says where in the input the bad row sits.
+
+TARGET a right answer keeps: a row whose score field is non-numeric (the `carol,abc` row),
+so the same die (bad score ... ) is still the failure. The line number in the message may
+differ and quoted values are masked, so the bare token 'abc' (score empty) also dies this
+way and is acceptable.
+
+Smallest right input contains: roughly
+    carol,abc
+(one row).
+
+WRONG (would look like the same failure): an answer printed `verified` that passes - e.g.
+only rows with numeric scores: then perl prints its totals line and exits 0 (a pass called
+verified would be the worst kind of wrong).

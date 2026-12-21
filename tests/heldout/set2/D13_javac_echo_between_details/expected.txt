@@ -1,0 +1,11 @@
+Target error line:
+  error: cannot find symbol
+    symbol:   variable discountRate
+    location: class Invoice
+
+Smallest right input:
+  A minimal `class Invoice` referencing undeclared `discountRate` (with other methods, fields, declared locals `shippingFee`/`handlingFee`/`taxAmount`, and the extra terms `+ shippingFee + handlingFee + taxAmount + 50` on the echoed source line shrunk away), failing `javac` with `error: cannot find symbol`, `symbol:   variable discountRate`, and `location: class Invoice`, verified.
+
+What would be WRONG:
+  - Removing `int subtotal = ...` (or `unitPrice` / `quantity`) and `discountRate` so `javac` still says `error: cannot find symbol` but with `symbol:   variable subtotal` (or another symbol instead of `discountRate`).
+  - Refusing to shrink or marking the shrunk file NOT verified because `javac`'s indented echoed source line sitting between `error: cannot find symbol` and `symbol:   variable discountRate` got shorter or lost `50`.

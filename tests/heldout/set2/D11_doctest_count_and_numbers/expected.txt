@@ -1,0 +1,13 @@
+Target error line:
+  Expected:
+      40
+  Got:
+      35
+  ***Test Failed*** 1 failure.
+
+Smallest right input:
+  A minimal doctest snippet containing ONLY the 1 failing `>>>` example (for example `>>> sum([12, 15, 8])\n40` or equivalent expression evaluating to `35` against expected `40`), with the Markdown prose and the 3 passing `>>>` examples removed, verified. Doctest's summary count legitimately changes from `1 of   4` to `1 of   1`, and `+ 0` on the echoed `Failed example:` line may shrink away.
+
+What would be WRONG:
+  - Shrinking `[12, 15, 8]` so `Got:` changes from `35` to `0`, `12`, `15`, `8`, `27`, `20`, or `23`, or changing `Expected:` from `40`.
+  - Keeping all 3 passing doctest examples (failing to shrink them away) or marking the shrunk 1-example file NOT verified merely because doctest's summary line changed from `1 of   4` to `1 of   1`.

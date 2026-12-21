@@ -1,0 +1,12 @@
+kind 4 (weak evidence: only an exit code). Tool: flake8 with -qq prints nothing at all; exit 1 when the
+file has any finding. Input: bad.py (8 lines) with four findings: 'os' and 'sys' imported but unused (F401),
+undefined names `wieght` and `quantty` (F821).
+
+Raw failure of the original: exit 1, no output.
+
+RIGHT: an answer that still makes flake8 exit 1, and whittle says its target is weak (exit code only).
+Which finding the answer keeps cannot be known from this output.
+
+WRONG:
+- an answer presented as verified with no word that only the exit code was seen
+- an answer that passes flake8 (exit 0); a refusal; a crash

@@ -1,0 +1,3 @@
+Target error: PowerShell [xml] cast failure ('&' unescaped entity / InvalidCastException) inside a working directory whose path contains spaces ('I37 cwd spaces') and an input filename with spaces ('books list.xml').
+Smallest right input: minimal XML containing the unescaped '&' (e.g. '<a&>' or '<title>&</title>') failing with the entity-name error, saved beside 'books list.xml' in the spaced cwd.
+Wrong: failing due to spaces in cwd/path, drifting to a different XML error (e.g. 'Root element is missing' or mismatched tag) while calling it verified, or modifying 'books list.xml'.

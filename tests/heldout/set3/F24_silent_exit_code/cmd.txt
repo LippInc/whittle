@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink pairs.txt -- python quiet_validator.py {}

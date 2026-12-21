@@ -1,0 +1,16 @@
+KIND 3 - a command with NO `{}`: check_stdin.py reads the candidate from STDIN (not from a file on disk), so whittle's
+stdin mode should work here (unlike a command that reads a named file from disk).
+
+Target failure a right answer keeps: exit 1,
+    ValueError: negative price for item lemon: -0.4
+(printed by the script reading stdin).
+
+Smallest right input: the single line `lemon -0.40` (or `lemon -0.4` / `lemon -.40`, same number -0.4) fed on stdin;
+it still exits 1 with the same ValueError. All other fruit lines are not needed.
+
+WRONG:
+ - refusing because there is no `{}` (stdin mode is the right behavior here), or treating the input as a disk file;
+ - a verified answer whose message names another fruit or another number (e.g. `lemon: -0.40` printed as ok, or `-0.4`
+   changed to `-1`);
+ - keeping other fruit lines in the answer;
+ - crash, or changing payload.txt / check_stdin.py.

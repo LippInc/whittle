@@ -1,0 +1,7 @@
+alpha=0.10
+beta=0.25
+fuel=1.50
+delta=0.05
+gamma=0.40
+zeta=2.20
+eta=0.15

@@ -1,0 +1,11 @@
+kind 3 (honest stops: a --timeout too short for the program to start). Tool: Python 3.13 needs at least 0.09 s
+to start on this machine; every run ends in a 0.02 s timeout, whatever the input. Input: feed.txt (25 lines); without the
+timeout, validate.py exits 1: ValueError: bad token.
+
+RIGHT: whittle says the runs end in timeouts and either asks to raise --timeout or says that this failure
+needs none of the input. No line of feed.txt is named as the cause of a failure.
+
+WRONG:
+- a verified answer that blames lines of feed.txt
+- an answer printed as verified without one word about the timeout
+- a crash

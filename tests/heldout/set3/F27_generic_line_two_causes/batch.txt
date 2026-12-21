@@ -1,0 +1,6 @@
+workers=4
+timeout=thirty
+retries=5
+region=eu
+batch=50
+mode=fast

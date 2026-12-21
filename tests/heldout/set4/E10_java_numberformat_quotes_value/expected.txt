@@ -1,0 +1,15 @@
+kind 2 (copied from the input: the message quotes a short value). Tool: Java 21, bin/ built once with
+`javac -d bin Prices.java`. Input: prices.txt (6 lines).
+
+Raw failure of the original: exit 1.
+  Exception in thread "main" java.lang.NumberFormatException: For input string: "1,50"
+
+TARGET a right answer keeps: exit 1: NumberFormatException: For input string: "1,50".
+
+SMALLEST RIGHT INPUT: one line `price ` + a value Long.parseLong rejects, where that value is the original's
+`1,50` or what is left of it (`price 1,50`, `price 1,` or `price ,` all keep the same failure).
+
+WRONG:
+- a verified answer whose message quotes another line's value ("3o0"), or a value that is not a piece of 1,50
+- a different exception verified (e.g. ArrayIndexOutOfBoundsException)
+- a refusal, or NOT verified for `price 1,50`

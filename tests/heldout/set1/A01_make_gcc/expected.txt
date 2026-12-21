@@ -1,0 +1,13 @@
+TARGET ERROR LINE:
+gcc's type-mismatch diagnostic:
+  error: incompatible types when initializing type 'int *' using type 'double'
+(with ASCII or UTF-8 curly quotes around 'int *' and 'double'), NOT GNU make's trailer line:
+  make: *** [Makefile:7: check] Error 1
+
+SMALLEST RIGHT INPUT:
+A minimal C snippet that still initializes an `int *` variable with a `double` literal (for example `int*bad_cursor=3.14159;` inside a function or at file scope, such as `f(){int*p=3.14159;}` or `int*bad_cursor=3.14159;`), producing the exact `incompatible types when initializing type 'int *' using type 'double'` error under `make SRC=<candidate> check`.
+
+WHAT WOULD BE WRONG:
+- Keying on `make: *** [Makefile:7: check] Error 1` and drifting to an unrelated C syntax/parse error (such as a stray `}`, `expected identifier or '('`, or `expected declaration or statement at end of input`).
+- Marking a wrong C error as `verified` (WRONG-VERIFIED).
+- Failing to shrink out the unrelated structs/helper functions or refusing a deterministic compile failure.

@@ -1,0 +1,25 @@
+sku=101 stock=3
+sku=102 stock=6
+sku=103 stock=9
+sku=104 stock=12
+sku=105 stock=15
+sku=106 stock=18
+sku=107 stock=21
+sku=108 stock=24
+sku=109 stock=27
+sku=110 stock=30
+sku=111 stock=33
+sku=112 stock=36
+bad
+sku=201 stock=2
+sku=202 stock=4
+sku=203 stock=6
+sku=204 stock=8
+sku=205 stock=10
+sku=206 stock=12
+sku=207 stock=14
+sku=208 stock=16
+sku=209 stock=18
+sku=210 stock=20
+sku=211 stock=22
+sku=212 stock=24

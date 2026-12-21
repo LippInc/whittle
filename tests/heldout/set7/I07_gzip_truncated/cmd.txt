@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink dump.gz -- python check_gz.py {}

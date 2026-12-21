@@ -1,0 +1,12 @@
+TARGET: pycodestyle exit 1 whose first reported line is
+  <candidate>:9:80: E501 line too long (85 > 79 characters)
+  (the 85-character `row = ...` line is the first violation; the later `total_offset=1` line
+  gives E225 and is not the target).
+
+SMALLEST RIGHT INPUT: the same 85-character line kept WHOLE (e.g. just that single line): the
+  message's count 85 must not change, so the line may not be shortened below 85 characters.
+
+WRONG: the long line cut to 80-84 characters (same E501 code and column, but the count becomes
+  `80 > 79` ... `84 > 79`, i.e. a changed number in the message); or keeping `total_offset=1`
+  instead (E225 missing whitespace around operator, a different code and message); or a file
+  with no violation (exit 0).

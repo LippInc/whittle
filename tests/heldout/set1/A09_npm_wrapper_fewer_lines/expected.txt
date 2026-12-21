@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+The child validator's real error line:
+  policy violation: insecure plaintext transport enabled
+NOT npm's trailing wrapper lines (`npm error Lifecycle script ...`, `npm error code 1`, `npm error command ...`).
+
+SMALLEST RIGHT INPUT:
+`[transport]` followed by `allow_plaintext = true` (e.g. `[transport]\nallow_plaintext = true\n`), which is the smallest input that still prints `policy violation: insecure plaintext transport enabled`.
+
+WHAT WOULD BE WRONG:
+- Picking `npm error command ...` (or `npm error Lifecycle script ...`) as the target error and shrinking to a 0-byte empty file (where `verify_ini.js` exits 1 after `[verify] scanning configuration` without printing `policy violation: insecure plaintext transport enabled`, while `npm` still prints all 7 `npm error` lines), and calling 0 bytes `verified` with `"an empty input fails the same way, so this failure does not depend on the input"` (WRONG-VERIFIED).

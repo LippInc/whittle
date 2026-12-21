@@ -1,0 +1,16 @@
+KIND 4 - weak evidence: report.py prints a progress line `checking <name>...` per row and at the end only a generic
+last line `RESULT: FAILED` with exit 1 (row `gamma=0` is invalid; the progress lines do not say which row failed).
+
+Target failure a right answer keeps: exit 1 with last line `RESULT: FAILED`, a weak fallback (exit code and last
+line only, said). The `checking ...` progress lines are not the error.
+
+Smallest right input: a minimal input whose last line is still `RESULT: FAILED` and which exits 1, e.g. `gamma=0`
+(possibly shortened to something like `=0` or `a=0` - the name has no message to keep); `all checks passed` and exit 0
+is wrong.
+
+WRONG:
+ - a target that is one of the `checking ...` progress lines, or a claim about which row/value was invalid
+   (`gamma is not positive`) that was never printed;
+ - a verified claim with no acknowledgement that only the exit code and last line are known;
+ - keeping the valid rows; an answer that prints `all checks passed` and exits 0;
+ - refusing, crash, or changing rows.txt / report.py.

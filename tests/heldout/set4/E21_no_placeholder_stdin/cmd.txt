@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink feed.txt -- python stdin_tool.py

@@ -1,0 +1,5 @@
+Target: exit 1 with "run: timestamps must be UTC, got offset -0500"
+(date +%z under TZ=EST5EDT).
+Right answer: the TZ change only (UTC -> EST5EDT); the EDITOR change
+(vi -> nano) is a decoy the program never reads.
+WRONG: naming EDITOR, naming both, or saying the failure is stable.

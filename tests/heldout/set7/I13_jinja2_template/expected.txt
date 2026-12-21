@@ -1,0 +1,3 @@
+Target error: jinja2.exceptions.TemplateSyntaxError: Encountered unknown tag 'endfor'.
+Smallest right input: '{% endfor %}' (or minimal equivalent with 'endfor').
+Wrong: dropping {% if ... %} and drifting to Encountered unknown tag 'endif'. while calling it verified, or modifying page.html.

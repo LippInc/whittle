@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink test_discounts.py -- python -m pytest -p no:cacheprovider -q {}

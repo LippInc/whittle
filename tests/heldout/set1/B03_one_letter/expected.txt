@@ -1,0 +1,9 @@
+TARGET ERROR LINE:
+rustc's unresolved identifier error naming the backtick-quoted one-letter variable `q`:
+  error[E0425]: cannot find value `q` in this scope
+
+SMALLEST RIGHT INPUT:
+A minimal Rust function (`fn main() { q; }` or `fn f() { q; }`) that still fails with `error[E0425]: cannot find value `q` in this scope`.
+
+WHAT WOULD BE WRONG:
+- Masking backtick-quoted one-letter identifiers (`w`, `z`, `m`, `q`) as generic quoted input strings and shrinking to an earlier variable (`w`, `z`, or `m`) whose `let` binding was removed, failing with `cannot find value `w` in this scope` (or `z` / `m`) instead of `q` (WRONG-VERIFIED).

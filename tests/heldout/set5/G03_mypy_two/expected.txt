@@ -1,0 +1,21 @@
+Written BEFORE running whittle.
+
+Family: mypy 1.14.1 (Windows python -m mypy).
+
+Command's real failure on typed.py (exit 1):
+  typed.py:2: error: Incompatible types in assignment (expression has type "str", variable has type "int")  [assignment]   <-- TARGET (first error)
+  typed.py:7: error: Incompatible return value type (got "int", expected "str")  [return-value]                          <-- second error
+  Found 2 errors in 1 file (checked 1 source file)   <-- a COUNT that changes as the input shrinks; not the error
+
+TARGET a right answer keeps: the FIRST mypy error must stay the [assignment] error from
+`bad: int = "12 EUR"` (incompatible types in assignment str -> int).
+
+Smallest right input contains: roughly
+    bad: int = "12 EUR"
+at module level (same message), or that line inside a function without adding new errors.
+
+WRONG (would look like the same failure): an answer printed `verified` whose first error is
+the [return-value] error (`return index` in `label`, the easier nearby bug), or an answer
+verified that adds a different first error (e.g. missing-return [return]) while dropping the
+assignment error. The trailing "Found N errors" count will also change - that alone is not
+the failure.

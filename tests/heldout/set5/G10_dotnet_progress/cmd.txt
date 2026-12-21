@@ -1,0 +1,1 @@
+python ../../build/whittle.py -j 1 shrink items.txt -- dotnet run --project App -- {}

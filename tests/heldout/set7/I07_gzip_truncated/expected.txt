@@ -1,0 +1,3 @@
+Target error: EOFError: Compressed file ended before the end-of-stream marker was reached
+Smallest right input: a gzip-headed binary (starting with 0x1f 0x8b) that still raises EOFError: Compressed file ended before the end-of-stream marker was reached.
+Wrong: corrupting the gzip header to BadGzipFile or deflate stream to zlib.error and calling it verified, or modifying dump.gz.

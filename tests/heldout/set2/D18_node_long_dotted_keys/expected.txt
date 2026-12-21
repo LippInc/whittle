@@ -1,0 +1,9 @@
+Target error line:
+  PropertyRangeError: duration must be positive (got -10) for property 'nginx.ingress.gateway.proxy.connect.timeout.seconds'
+
+Smallest right input:
+  `nginx.ingress.gateway.proxy.connect.timeout.seconds = -10` (with or without optional spaces, dropping the valid properties AND dropping the later `ingress.gateway.proxy.connect.timeout.seconds = -10` line), failing `node check_props.js` with `PropertyRangeError: duration must be positive (got -10) for property 'nginx.ingress.gateway.proxy.connect.timeout.seconds'`, verified.
+
+What would be WRONG:
+  - Dropping `nginx.ingress.gateway.proxy.connect.timeout.seconds = -10` (or shrinking `nginx.` off it) so the shrunk file fails on the DIFFERENT property `'ingress.gateway.proxy.connect.timeout.seconds'` instead of the original first failing property `'nginx.ingress.gateway.proxy.connect.timeout.seconds'`.
+  - Changing `-10` to another number, or drifting to `SyntaxError` or `TypeError`.

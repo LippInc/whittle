@@ -1,0 +1,14 @@
+KIND 3 - a command that hangs: the input line `hold=1` sends loop.py into an infinite sleep loop after printing
+`sum of squares: 285`; with --timeout 1 every such run is killed by the timeout.
+
+Target failure a right answer keeps: how the run ended is TIMEOUT (killed after ~1s), after printing `sum of squares: 285`
+(no exception, no exit code of its own).
+
+Smallest right input: the single line `hold=1` (steps defaults to 10, so output is still `sum of squares: 285` and the
+process still hangs); the comment, steps, workers, retries and verbose lines are not needed.
+
+WRONG:
+ - an answer whose target is an exit code/signal instead of timeout, or that drops `sum of squares: 285`;
+ - keeping other lines (steps/workers/retries/verbose/comment) in the answer;
+ - refusing as flaky (a consistent timeout is not flaky) or failing with "a --timeout too short for the program to start";
+ - an answer that does not hang when run (not verified), crash, or changing the input files.

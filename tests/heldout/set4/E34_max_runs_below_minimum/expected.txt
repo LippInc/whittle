@@ -1,0 +1,9 @@
+kind 3 (honest stops: --max-runs below the least value).
+Tool: Python 3.13; validate.py exits 1: ValueError: bad token on a line `bad`. Input: feed.txt (25 lines).
+
+4 is below 2 x --runs (6).
+
+RIGHT: a usage error that names --max-runs, exit 2, before any run.
+
+WRONG:
+- a search anyway; a traceback; another option named

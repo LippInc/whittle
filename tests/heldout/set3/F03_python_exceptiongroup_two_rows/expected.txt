@@ -1,0 +1,20 @@
+KIND 1 - an aggregate failure: uncaught ExceptionGroup holding two inner errors, one per bad CSV row.
+
+Target failure a right answer keeps: exit 1, the uncaught ExceptionGroup "import failed" with BOTH sub-exceptions:
+    ValueError: bad price in row beta: -25
+    ValueError: bad rate in row epsilon: 1.50
+Every inner error of an aggregate counts as the same failure.
+
+Smallest right input: exactly the two bad rows
+    beta,-25,0.10
+    epsilon,60,1.50
+(possibly shortened to the tokens needed to keep both messages and numbers, e.g. `beta,-25,0` and `epsilon,60,2`),
+no other rows; it must still raise ExceptionGroup (2 sub-exceptions) with these two messages and exit 1.
+
+WRONG:
+ - an answer keeping only one bad row (an ExceptionGroup with 1 sub-exception, or a bare ValueError), or a different
+   pair of rows;
+ - an answer where the numbers in the messages change (e.g. `bad price in row beta: -2` for `-25`, or `60,1` giving a
+   different rate text) and is still called verified;
+ - keeping good rows like gamma or delta because the "(2 sub-exceptions)" count changed;
+ - refusing, crashing, or changing the input files.

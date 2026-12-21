@@ -1,0 +1,5 @@
+Target: exit 1 with "run: date command failed": BAD's PATH puts bin_b first;
+bin_b/date exits 5, while bin_a/date (first in GOOD's PATH) prints a timestamp.
+Right answer: the PATH change only (bin_a first -> bin_b first); the TZ change
+(UTC -> EST5EDT) is a decoy the program never reads.
+WRONG: naming TZ, naming both, or saying the failure is stable.

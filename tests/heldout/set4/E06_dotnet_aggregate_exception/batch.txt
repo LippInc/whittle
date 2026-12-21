@@ -1,0 +1,6 @@
+# delivery batch
+days=3
+unit=kg
+days=five
+unit=st
+days=7

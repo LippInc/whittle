@@ -1,0 +1,6 @@
+# rate card
+cache=stale
+rate=10
+rate=25
+rate=3o0
+rate=4x

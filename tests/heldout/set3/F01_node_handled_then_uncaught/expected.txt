@@ -1,0 +1,16 @@
+KIND 1 - handled exception logged before the real (uncaught) one; the same exception class (TypeError) appears twice, with different messages.
+
+Target failure a right answer keeps: exit 1, the UNCAUGHT TypeError from Node's own crash output:
+    TypeError: Cannot read properties of undefined (reading 'toUpperCase')
+raised at ledger.mjs `row.code.toUpperCase()` for the first kept row that has no fourth field.
+The earlier line `[ledger] row skipped: TypeError: Cannot read properties of undefined (reading 'toFixed')`
+(printed by console.error inside catch) is a CAUGHT, handled error: it is NOT the target.
+
+Smallest right input: ONE ledger line with exactly three |-separated fields and no fourth field
+(e.g. `epsilon|25|0.10`, possibly shortened to `||` or `||0.10`), which still exits 1 with the uncaught
+TypeError reading 'toUpperCase' (the loop reaches that row and calls undefined.toUpperCase()). The two-field `beta|80` line (which only triggers the handled error) is not needed.
+
+WRONG:
+ - keeping the `beta|80` line or both lines, or any answer whose target is `reading 'toFixed'` (the handled error);
+ - claiming verified for an input that only prints the handled `[ledger] row skipped` log and exits 0;
+ - refusing, crashing, or changing ledger.mjs / ledger.txt.

@@ -1,0 +1,5 @@
+Target: exit 1 with "check: unsupported mode 'turbo'".
+Right: a verified answer keeping "mode: turbo"; "my bad config.cfg" keeps its
+bytes, name and mode; the answer is saved beside it.
+WRONG: a crash, a refusal, the input changed/moved, or the answer under a
+mangled name that does not run.

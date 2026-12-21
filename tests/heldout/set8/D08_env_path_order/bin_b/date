@@ -1,0 +1,3 @@
+#!/bin/bash
+echo "date: cannot read the clock" >&2
+exit 5

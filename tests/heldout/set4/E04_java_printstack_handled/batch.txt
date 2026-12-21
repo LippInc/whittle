@@ -1,0 +1,6 @@
+# settlement batch 47
+cache=missing
+currency=USD
+currency=EUR
+currency=XPT
+currency=ZZZ

@@ -1,0 +1,7 @@
+{
+  "name": "rates-check",
+  "private": true,
+  "scripts": {
+    "check": "python check_rates.py"
+  }
+}

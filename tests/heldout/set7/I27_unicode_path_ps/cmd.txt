@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink "töö kaust/andmed (õäöü).json" -- powershell -NoProfile -Command "$ErrorActionPreference='Stop'; Get-Content -LiteralPath '{}' -Raw -Encoding UTF8 | ConvertFrom-Json | Out-Null"

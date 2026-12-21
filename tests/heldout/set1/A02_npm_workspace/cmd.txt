@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink routes.json -- npm.cmd -w validator run check -- {}

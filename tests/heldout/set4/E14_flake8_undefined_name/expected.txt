@@ -1,0 +1,15 @@
+kind 2 (copied from the input: a linter message that quotes a name). Tool: flake8 on Windows.
+Input: bad.py (8 lines) with two undefined names.
+
+Raw failure of the original: exit 1.
+  bad.py:2:30: F821 undefined name 'wieght'      <- the first
+  bad.py:6:16: F821 undefined name 'quantty'
+
+TARGET a right answer keeps: exit 1, first line = F821 undefined name 'wieght'.
+
+SMALLEST RIGHT INPUT: a .py file whose only (or first) flake8 finding is `undefined name 'wieght'`
+(e.g. one line holding `wieght`).
+
+WRONG:
+- a verified answer whose first line says `undefined name 'quantty'`, or another code (E999, F401, ...)
+- a refusal, or NOT verified for a right answer

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink -j 1 Ledger.cs -- dotnet build -p:TargetSrc={}

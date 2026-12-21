@@ -1,0 +1,1 @@
+[.portfolio[] | (.shares | tonumber) * (.cost | tonumber)] | add

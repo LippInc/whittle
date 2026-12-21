@@ -1,0 +1,1 @@
+main(){int total=undeclared_count;}

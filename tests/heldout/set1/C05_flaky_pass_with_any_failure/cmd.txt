@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --any-failure jobs.json -- python queue_sim.py {}

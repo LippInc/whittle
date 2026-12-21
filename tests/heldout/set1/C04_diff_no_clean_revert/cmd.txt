@@ -1,0 +1,1 @@
+python ../../build/whittle.py diff good.js bad.js -- node test_billing.js {}

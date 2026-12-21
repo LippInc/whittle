@@ -1,0 +1,13 @@
+Summary tool examples
+=====================
+
+The summarize() helper joins words with commas and
+reports how many words there were.
+
+    >>> from summary import summarize
+    >>> summarize("alpha beta gamma delta")
+    'alpha, beta, gamma, delta (4 words)'
+    >>> summarize("one two")
+    'one, two (2 words)'
+    >>> print("sanity check")
+    sanity check

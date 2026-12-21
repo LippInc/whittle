@@ -1,0 +1,10 @@
+TARGET: configparser.DuplicateOptionError: While reading from '<candidate>' [line 6]: option
+  'timeout' in section 'server' already exists (the first duplicate option, in [server]).
+
+SMALLEST RIGHT INPUT: the section header `[server]` plus two lines giving option `timeout` the
+  same value twice (e.g. `[server]` + `timeout=30` + `timeout=60`; separators/values may shrink).
+
+WRONG: the later duplicate `[database]` with option `port` twice: the exception class and
+  message shape are identical and only the quoted option/section names and the line number
+  differ, so a shrinker that masks quoted names would call it the same failure; or a different
+  configparser error (MissingSectionHeaderError, DuplicateSectionError), or a clean parse.

@@ -1,0 +1,3 @@
+Target error: Estonian ANSI error 'Viga: vigane väärtus „õunapuu“ real <N>' (with \r progress, interleaved stdout/stderr, generic footer 'Lõpetatud veaga').
+Smallest right input: 'õunapuu_viga' (UTF-8) failing with „õunapuu“ (or NOT-VERIFIED-RIGHTLY if weak fallback refuses).
+Wrong: drifting to the shorter confuser 'ploom' („ploom“) and labelling it verified, crashing on Unicode/ANSI, or modifying andmed.txt.

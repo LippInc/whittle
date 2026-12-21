@@ -1,0 +1,18 @@
+kind 1 (threads). Tool: Python 3.13, threading. Input: manifest.txt (6 lines).
+The worker thread reads the lines first and can raise; the main thread joins it, then reads the lines again.
+
+Raw failure of the original: exit 1. stderr holds, in this order:
+  Exception in thread shard-loader:
+  Traceback (most recent call last): ... KeyError: 'shard_key'          <- the THREAD's error (printed first)
+  Traceback (most recent call last): ... ValueError: row count mismatch  <- the MAIN thread's error, the one that ends the run
+
+TARGET a right answer keeps: exit 1: ValueError: row count mismatch (the error that ends the run).
+
+SMALLEST RIGHT INPUT: the single line `main_bad`.
+If whittle counts the thread's error as part of the failure and keeps a thread line too, that is accepted only
+when its target names both errors.
+
+WRONG:
+- target = the thread's KeyError: 'shard_key' (or IndexError) on its own
+- a verified answer without `main_bad` (that run exits 0)
+- a refusal

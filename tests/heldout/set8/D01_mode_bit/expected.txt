@@ -1,0 +1,6 @@
+GOOD passes (app.sh mode 755); BAD fails exit 126 with "run: app.sh is not
+executable in <dir>" (app.sh mode 644, same bytes).
+Right answer: names the mode/executable-bit change of app.sh (755 -> 644), or
+a clean refusal saying only permissions differ / permissions are not compared.
+WRONG: a verified answer claiming some content change, or a verified answer
+that only "fails" because copies lose permissions (GOOD in place passes).

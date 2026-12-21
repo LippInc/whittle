@@ -1,0 +1,15 @@
+TARGET: black --check exit 1 whose output is
+  would reformat <candidate>
+  Oh no! (bomb/heart/bomb emoji)
+  1 file would be reformatted.
+  caused by the FIRST unformatted construct in the original, `result=sum(i["qty"] for i in items)`
+  (missing spaces around `=`).
+
+SMALLEST RIGHT INPUT: a fragment of the first offending statement that black would still
+  reformat, e.g. `result=sum(i)` or `result=sum` (must keep the original first construct's
+  missing-space assignment; the rest of the function may go).
+
+WRONG: keeping `labels = [ "a", "b", "c" ]` (the later, second black formatting problem): black's
+  output is identical except for the masked candidate path, so it looks like the same failure but
+  it is a different construct; or an answer black cannot parse (`error: cannot format ...`,
+  exit 123); or a file black accepts (exit 0).

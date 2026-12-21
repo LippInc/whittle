@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink duration.test.js -- node --test {}

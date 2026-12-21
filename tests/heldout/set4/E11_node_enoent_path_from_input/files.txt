@@ -1,0 +1,6 @@
+# files to import this morning
+read data/alpha.csv
+read data/beta.csv
+read data/gamma.csv
+read data/delta.csv
+read data/epsilon.csv

@@ -1,0 +1,9 @@
+Target error line:
+  java.lang.IllegalArgumentException: uppercase or invalid characters in label 'app.kubernetes.io/managedByController'
+
+Smallest right input:
+  A single label entry keeping the exact key `app.kubernetes.io/managedByController` with an uppercase/invalid value (for example `app.kubernetes.io/managedByController: H` or `app.kubernetes.io/managedByController: Helm_Release`), failing `java LabelCheck` with `java.lang.IllegalArgumentException: uppercase or invalid characters in label 'app.kubernetes.io/managedByController'`, verified.
+
+What would be WRONG:
+  - Token- or byte-shrinking the label key `app.kubernetes.io/managedByController` (37 characters, under 40 chars, containing `/` and a 19-letter name) into a DIFFERENT valid label key such as `'io/m'`, `'app/managedByController'`, or `'app.kubernetes.io/m'` because text from `/` onward was masked as a filesystem path.
+  - Drifting to `IllegalStateException` (`missing ':'`, `label key must have 'prefix/name' form`, or `malformed label key`).

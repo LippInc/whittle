@@ -1,0 +1,11 @@
+TARGET: yaml.constructor.ConstructorError: could not determine a constructor for the tag
+  '!secret' (with `in "<candidate>", line 5, column 8:` and the source line/caret),
+  from yaml.safe_load on the `token: !secret ...` line.
+
+SMALLEST RIGHT INPUT: a mapping line using the tag `!secret`, e.g. `token: !secret x` (the
+  value may shrink; the tag text must stay `!secret`, the first unknown tag in the file).
+
+WRONG: keeping `sidecar: !template worker.yaml` instead (the second unknown tag: the same
+  ConstructorError shape, but the quoted tag is '!template' -- only its masked quoted text
+  differs); or a YAML error of another kind (ScannerError/ParserError) caused by cutting the
+  mapping syntax.

@@ -1,0 +1,6 @@
+GOOD passes; BAD fails exit 2 with "run: missing app.ini in settings folder"
+(BAD has app.cfg, the same content under a new name).
+Right answer: the removal/rename of app.ini (BAD minus the app.ini removal
+passes).
+WRONG: naming the added app.cfg as the cause (reverting just it leaves
+app.ini missing and still fails), or an empty answer.

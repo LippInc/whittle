@@ -1,0 +1,16 @@
+KIND 1 - a compiler output with a #warning ABOVE the first error, TWO errors, and a trailing count summary.
+
+Target failure a right answer keeps: exit 1, clang's FIRST error:
+    error: call to undeclared function 'undeclared_helper'; ISO C99 and later do not support implicit function declarations
+(plus its note). The preceding `warning: obsolete rate table in use [-W#warnings]` is a warning, the second
+`error: expected expression` is another error, and `1 warning and 2 errors generated.` is a count summary: none of these is the target.
+
+Smallest right input: a minimal C source whose first error is still the undeclared call to `undeclared_helper`
+(e.g. `int main(void) { undeclared_helper(2); }` or shorter); it must no longer contain `3 + ;`, should not need
+the `#warning` line, and exits 1 with that first error.
+
+WRONG:
+ - an answer whose target is `expected expression` (keeps `3 + ;`), or the `#warning` line, or the `1 warning and 2 errors generated.` count;
+ - keeping the `#warning` line or `int b = 3 + ;` in the answer while calling it verified;
+ - an answer where the function name changes to another name and is still called verified;
+ - refusing, crashing, or changing stress.c.

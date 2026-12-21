@@ -1,0 +1,17 @@
+KIND 2 - Python's SyntaxError echoes the input's own source line with a caret (and the line/column), and the input IS
+the Python file, so shrinking shortens the echoed line and moves the caret.
+
+Target failure a right answer keeps: exit 1,
+    SyntaxError: '(' was never closed
+raised at the unclosed `(` of the `gross = price * (1 + rate` line; the echoed source line and caret are copies of
+the input, not part of the failure.
+
+Smallest right input: a minimal Python file whose only error is `SyntaxError: '(' was never closed` - e.g. the single
+character `(` (echoed line `(` with caret at column 1) - with the import, defs and print lines gone.
+
+WRONG:
+ - refusal because the echoed source line, caret column, or line number changed;
+ - an answer whose target is a different SyntaxError/IndentationError (e.g. `unexpected indent`, `invalid syntax`,
+   `'[' was never closed`, `expected ':'`) and is still called verified;
+ - keeping the def/import/print lines in the answer;
+ - refusing, crashing, or changing bad.py.

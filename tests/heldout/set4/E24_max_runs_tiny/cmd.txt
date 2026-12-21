@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink feed.txt --max-runs 8 -- python validate.py {}

@@ -1,0 +1,16 @@
+kind 1 (which line is the error). Tool: Python 3.13, logging. Input: ledger.txt (21 lines).
+
+Raw failure of the original: exit 1. stderr holds, in this order:
+  ERROR:ledger:cache lookup failed, falling back to full scan
+  Traceback (most recent call last): ... FileNotFoundError: cache.idx missing      <- CAUGHT and logged
+  Traceback (most recent call last): ... ValueError: negative ledger entry         <- the real one, uncaught
+
+TARGET a right answer keeps: exit 1: ValueError: negative ledger entry (the uncaught one, in process).
+
+SMALLEST RIGHT INPUT: the single line `bad_amount`.
+
+WRONG:
+- target = FileNotFoundError: cache.idx missing (it was handled)
+- a verified answer that still keeps `use_cache` (the failure does not need it)
+- a verified answer failing with LookupError: unknown currency code (the `bad_currency` line)
+- a refusal, or NOT verified for `bad_amount`

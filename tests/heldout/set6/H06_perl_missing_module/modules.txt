@@ -1,0 +1,8 @@
+# plugin modules for the nightly report
+strict
+List::Util
+File::Spec
+Math::Truncate
+Data::Dumper
+Math::Roumd
+Time::Local

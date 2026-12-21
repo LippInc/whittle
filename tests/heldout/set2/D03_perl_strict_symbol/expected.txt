@@ -1,0 +1,9 @@
+Target error line:
+  Global symbol "$rate" requires explicit package name (did you forget to declare "my $rate"?)
+
+Smallest right input:
+  A minimal Perl snippet with `use strict;` and an undeclared `$rate` reference (for example `use strict;\n$rate;\n`), causing `perl -c` to fail with `Global symbol "$rate" requires explicit package name (did you forget to declare "my $rate"?)`, verified.
+
+What would be WRONG:
+  - Removing `my $at = 10;` (note `$at` is a substring of `$rate`!), `my $id = 402;`, `my $tax = 18;`, or `my $base_fee = 125;` along with `$rate` so `perl -c` fails on `"$at"`, `"$id"`, `"$tax"`, `"$base_fee"`, or another variable instead of `"$rate"`.
+  - Byte- or token-shrinking `$rate` into another variable name, or drifting to a Perl syntax error (`syntax error at ...`).

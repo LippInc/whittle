@@ -1,0 +1,14 @@
+TARGET ERROR LINE:
+The child script's error line:
+  route policy violation: non-streaming route exceeds max timeout
+NOT npm's trailing wrapper lines:
+  npm error Lifecycle script `check` failed with error:
+  npm error code 1
+  npm error command failed
+
+SMALLEST RIGHT INPUT:
+A valid JSON object with a `"routes"` array containing one route object that has `"streaming": false` and `"timeout_ms"` > 30000 (e.g. `{"routes":[{"streaming":false,"timeout_ms":45000}]}`), which still prints `route policy violation: non-streaming route exceeds max timeout`.
+
+WHAT WOULD BE WRONG:
+- Treating `npm error Lifecycle script ...` or `npm error code 1` as the target error because those lines contain the word `error` while the child's line does not.
+- Shrinking to empty/invalid JSON (`json syntax broken: ...`) or `{}` (`schema violation: root must define a routes array`) and calling it verified (WRONG-VERIFIED).

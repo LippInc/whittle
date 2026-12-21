@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink rows.dat -- python check_rows.py {}

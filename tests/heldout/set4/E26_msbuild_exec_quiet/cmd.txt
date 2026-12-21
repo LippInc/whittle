@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink data.txt -- dotnet msbuild check.proj -nologo -nr:false -v:q -clp:ErrorsOnly -p:InputFile={}

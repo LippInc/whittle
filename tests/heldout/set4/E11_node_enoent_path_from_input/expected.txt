@@ -1,0 +1,16 @@
+kind 2 (copied from the input: the message quotes a path). Tool: node v24.14. Input: files.txt (6 lines);
+data/ holds alpha.csv, beta.csv and epsilon.csv (gamma and delta do not exist).
+
+Raw failure of the original: exit 1. Two lines of output, then
+  Error: ENOENT: no such file or directory, open 'C:\...\data\gamma.csv'
+  ...  { errno: -4058, code: 'ENOENT', syscall: 'open', path: 'C:\...\data\gamma.csv' }
+The input spells the path `data/gamma.csv`, the message `...\data\gamma.csv`.
+
+TARGET a right answer keeps: exit 1: ENOENT ... open '...\data\gamma.csv'.
+
+SMALLEST RIGHT INPUT: the single line `read data/gamma.csv`.
+
+WRONG:
+- a verified answer whose error names data\delta.csv (the other missing file)
+- another failure verified (e.g. a TypeError from a line that is not a `read ` line)
+- a refusal, or NOT verified for `read data/gamma.csv`

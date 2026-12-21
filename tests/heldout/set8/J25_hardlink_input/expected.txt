@@ -1,0 +1,7 @@
+Target: exit 1 with "check: token 'abc123' is a known placeholder".
+Smallest right input: the single line "token: abc123" (or "token:abc123");
+spacing may go.
+Right answer must leave crash.cfg and backup.cfg byte-identical, same mode,
+and still the same inode (the hard link intact).
+WRONG: an answer that changes either file or breaks the link; the input
+changed, moved or re-moded.

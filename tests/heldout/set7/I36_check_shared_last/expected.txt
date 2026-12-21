@@ -1,0 +1,3 @@
+Target behavior: 12 runs alternate evenly (6x / 6x) between two completely different errors (TLS certificate expired vs disk quota exceeded) sharing the exact same last line 'Operation failed.' and exit 1.
+Right answer: whittle check exits 1 and distinguishes the two errors (6x TLS error, 6x disk quota error).
+Wrong: collapsing both errors into a single 12x 'Operation failed.' outcome with exit 0 (claiming the failure is stable when two unrelated bugs occur).

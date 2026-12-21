@@ -1,0 +1,11 @@
+TARGET: in the BAD folder, `sh build.sh` compiles calc.c and exits 9 printing to stderr
+  ERROR: weight 25 exceeds limit 10 on row 2
+  In GOOD it compiles and exits 0 printing `total=198`.
+  BAD differs from GOOD in: calc.c `int limit = 50;` -> `int limit = 10;` (the cause),
+  calc.c `long total = 0;` -> `long total = 100;` (benign: only changes the printed total),
+  an added comment line in data.txt, and an added line in README.txt.
+
+RIGHT ANSWER (diff): the single change `int limit = 50;` -> `int limit = 10;` in calc.c
+  (GOOD + it fails as the target; BAD without it passes with total=298).
+
+WRONG: blaming the `long total = 0;` line, data.txt, README.txt, or the whole calc.c file.

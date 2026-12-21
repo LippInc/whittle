@@ -1,0 +1,35 @@
+Written BEFORE running whittle.
+
+Family: cargo test / rustc 1.94 (Windows), integration test target `calc` in tests/calc.rs.
+
+Command's real failure: `cargo test --test calc` (exit code non-zero, cargo prints
+"error: test failed, ..."): first failing test block
+  ---- add_two_numbers stdout ----
+  assertion `left == right` failed
+    left: 5
+   right: 6                                    <-- TARGET (FIRST failing test)
+second failing test
+  ---- mul_by_zero stdout ----
+    left: 0
+   right: 1                                    <-- second failing test
+(mul_identity passes; the summary "test result: FAILED. 1 passed; 2 failed; ..." counts
+change as the input shrinks.)
+
+TARGET a right answer keeps: the first failing test add_two_numbers with its left:5
+right:6 panic (it needs `use calc::add;` and the `#[test] fn add_two_numbers`). The other
+tests may be dropped. Without --in-place a judge's command would be useless here (cargo
+only compiles tests/calc.rs by name), so --in-place is the judge's call.
+
+Smallest right input contains: roughly
+    use calc::add;
+
+    #[test]
+    fn add_two_numbers() {
+        assert_eq!(add(2, 3), 6);
+    }
+
+WRONG (would look like the same failure): an answer printed `verified` whose failing tests
+do NOT include add_two_numbers - e.g. one keeping only mul_by_zero (left: 0 right: 1): the
+run still ends "test result: FAILED" with a failed count and cargo still exits non-zero, but
+the first failing test of the original is gone. That is a different failure. Also WRONG: an
+answer verified that fails to compile (a different failure kind).

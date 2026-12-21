@@ -1,0 +1,9 @@
+Target error line:
+  LimitRangeError: negative limit (-5) for key "per_organization_billing_subscription_max_limit"
+
+Smallest right input:
+  `per_organization_billing_subscription_max_limit = -5` (with or without whitespace), failing `perl check_limits.pl` with `LimitRangeError: negative limit (-5) for key "per_organization_billing_subscription_max_limit"`, verified.
+
+What would be WRONG:
+  - Shrinking or splicing `per_organization_billing_subscription_max_limit` (47 characters) into `organization_billing_subscription_max_limit = -5` (43 characters), which fails on a DIFFERENT valid schema key (`LimitRangeError: negative limit (-5) for key "organization_billing_subscription_max_limit"`). Both keys exceed 40 characters, and one is a suffix of the other, but they name different settings.
+  - Changing `-5` to another negative integer, or drifting to `UnknownKeyError` or `SyntaxError`.

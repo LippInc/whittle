@@ -1,0 +1,20 @@
+kind 2 (copied from the input: a message that quotes a short value). Tool: Python 3.13 + jsonschema.
+Input: entries.json: an array of 6 entries; entry 3 has unit "kgs", entry 4 qty 0, entry 5 no qty.
+
+Raw failure of the original: exit 1.
+  jsonschema.exceptions.ValidationError: 'kgs' is not one of ['kg', 'lb']
+
+  Failed validating 'enum' in schema['items']['properties']['unit']:
+      {'enum': ['kg', 'lb']}
+
+  On instance[3]['unit']:
+      'kgs'
+
+TARGET a right answer keeps: exit 1: ValidationError: 'kgs' is not one of ['kg', 'lb'].
+
+SMALLEST RIGHT INPUT: an array with one object whose unit is `kgs` (e.g. [{"unit":"kgs"}]).
+
+WRONG:
+- a verified answer failing with `0 is less than the minimum of 1`, or `'qty' is a required property`,
+  or a JSON syntax error
+- a refusal, or NOT verified for a right answer

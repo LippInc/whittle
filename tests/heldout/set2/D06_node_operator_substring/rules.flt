@@ -1,0 +1,15 @@
+# Product catalog visibility and notification filter rules
+display_name != "draft"
+is_published = true
+visibility in ("public", "unlisted")
+list_price >= 100
+discount_tier <= 3
+category_list contains "hardware"
+wishlist_count >= 0
+notify_owner = true
+notes_summary != "deprecated"
+annotation_count < 50
+revision_history >= 1
+history_count is-not 0
+existing_stock > 5
+distribution_zone = "us-east"

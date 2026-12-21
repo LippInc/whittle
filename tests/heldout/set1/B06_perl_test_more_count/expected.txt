@@ -1,0 +1,14 @@
+TARGET ERROR LINE:
+The first Test::More assertion failure:
+  not ok ... - one oh five
+  #   Failed test 'one oh five'
+  #          got: '$1.50'
+  #     expected: '$1.05'
+(with summary changing from `# Looks like you failed 3 tests of 9.` on the original to `# Looks like you failed 1 test of 1.` when shrunk to one test).
+
+SMALLEST RIGHT INPUT:
+A minimal Perl Test::More script importing `Money` (with `use lib '.';` if run outside `.`) and running the single failing assertion on `Money::fmt_cents(105)` vs `'$1.05'` (`'one oh five'`) plus `done_testing();` (or `plan tests => 1`), removing the 6 passing assertions and the 2 later failing assertions (`two oh four`, `three oh nine`).
+
+WHAT WOULD BE WRONG:
+- Drifting to one of the later failing tests (`two oh four` or `three oh nine`) instead of keeping the first failure (`one oh five`).
+- Refusing to shrink away the 2 later failing tests or marking the 1-test answer NOT verified merely because Perl Test::More's summary footer changed from plural `3 tests` (`# Looks like you failed 3 tests of 9.`) to singular `1 test` (`# Looks like you failed 1 test of 1.`).

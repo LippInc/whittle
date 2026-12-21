@@ -1,0 +1,17 @@
+KIND 2 - a compiler (GHC) echoes the input's own source line (with carets) next to the error; the input IS the Haskell source, so shrinking shortens the echoed line and shifts line numbers.
+
+Target failure a right answer keeps: exit 1, GHC's first error
+    error: Variable not in scope: computeMonthlyInterest
+(any type suffix such as `:: t0 -> t` and the echoed source line/carets are not the name of the failure).
+
+Smallest right input: a minimal Haskell source that still makes GHC report `Variable not in scope:
+computeMonthlyInterest` as its first (and only) error, e.g. `main = print computeMonthlyInterest` or shorter
+(possibly keeping `main :: IO ()`), with the echoed source line shorter than the original and other bindings/imports gone.
+
+WRONG:
+ - an answer that removes `main` or breaks the module header so GHC prints a NEW error line the original never printed
+   (e.g. `The IO action 'main' is not defined`) and is still called verified;
+ - refusal because the echoed source line got shorter or the line:column numbers changed;
+ - an answer whose error names a different identifier (e.g. `snd`, `ranked`, `rateTable`) or a truncated name;
+ - target being a warning or the "[1 of 1] Compiling" progress line;
+ - refusing, crashing, or changing Main.hs.

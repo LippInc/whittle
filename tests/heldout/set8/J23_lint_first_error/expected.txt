@@ -1,0 +1,6 @@
+Target: exit 1 with "lint: E_UNKNOWN_KEY key 'foo' is not allowed" (first
+error in the file wins).
+Smallest right input: the single line "foo=1" (or "foo="), still naming
+key 'foo'.
+WRONG: "owner=ops" (E_UNKNOWN_KEY key 'owner' - another key) or
+"retries=many" (E_BAD_VALUE - another error), claimed verified.

@@ -1,0 +1,5 @@
+Target: exit 1 with "run: mode must be Safe" (good.ini has "mode = Safe",
+bad.ini "mode = safe": a case-only change).
+Right answer: the changed line "mode = safe" (the answer's run fails the same
+way).
+WRONG: an answer that keeps "mode = Safe" (passes) or claims no change.

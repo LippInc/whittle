@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink doc.rst -- python -m docutils --halt=error {} out.html

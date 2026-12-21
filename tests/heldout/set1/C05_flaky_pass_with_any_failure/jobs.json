@@ -1,0 +1,14 @@
+{
+  "cluster": "eu-west-workers",
+  "concurrency": 8,
+  "jobs": [
+    { "id": "job-101", "kind": "resize", "weight": 2 },
+    { "id": "job-102", "kind": "transcode", "weight": 5 },
+    { "id": "job-103", "kind": "thumbnail", "weight": 1 },
+    { "id": "job-104", "kind": "index", "weight": 3 },
+    { "id": "job-105", "kind": "notify", "weight": 1 },
+    { "id": "job-106", "kind": "archive", "weight": 4 },
+    { "id": "job-107", "kind": "cleanup", "weight": 1 },
+    { "id": "job-108", "kind": "audit", "weight": 2 }
+  ]
+}

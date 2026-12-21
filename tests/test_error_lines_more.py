@@ -602,6 +602,28 @@ class LauncherExceptionTest(unittest.TestCase):
         self.assertIn('checkCurrency', signature(child_js))
         self.assertNotIn('readCache', signature(child_js))
 
+    def test_the_same_statement_logged_then_raised_ends_the_run_at_the_raise(self):
+        # A loader prints a bad row's exception and goes on (`traceback.print_exc()`), then the same statement is
+        # raised for good on a later row. The run's failure begins at the raise, the LAST line that reads like the
+        # statement: the logged trace and the line printed under it are no part of the first error, so the right
+        # smallest answer, which drops the logged row, is verified (blind planted bug: the first such line taken).
+        statement = "ValueError: invalid literal for int() with base 10: ''"
+        logged = ('Traceback (most recent call last):\n'
+                  '  File "/app/load.py", line 7, in <module>\n'
+                  '    qty = int(qty)\n'
+                  f'{statement}\n'
+                  'skipped row 3\n')
+        raised = ('Traceback (most recent call last):\n'
+                  '  File "/app/load.py", line 11, in <module>\n'
+                  '    total = int(last)\n'
+                  f'{statement}\n')
+        scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-a3test06'), names=['rows.csv'])
+
+        def lines():
+            return Lines([logged + raised], Source('name,qty\napples,5\npears,\ntotal,\n'), scope)
+        self.assertEqual(lines().new([raised]), '')
+        self.assertIn("first error", lines().new(['skipped row 3\n']))  # control: losing the raise is still lost
+
     def test_application_status_exception_is_not_a_launcher(self):
         # `Command failed with status FAILED: ...` — a business status in those words — is the application's
         # own exception, not a launcher: the launcher heads are `Command failed with exit code <n>` (execa,

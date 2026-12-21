@@ -45,11 +45,11 @@ NAMED = [
 ]
 
 
-def test_names(suite):
+def method_names(suite):
     """Every test method name in a loaded suite."""
     for item in suite:
         if isinstance(item, unittest.TestSuite):
-            yield from test_names(item)
+            yield from method_names(item)
         else:
             yield item.id().rsplit('.', 1)[-1]
 
@@ -107,7 +107,7 @@ class ReadmeTest(unittest.TestCase):
     def test_every_test_the_readme_names_exists(self):
         named = set(re.findall(r'`(test_\w+)`', self.text))
         self.assertGreater(len(named), 20, 'the README edge-case table names too few tests: was it cut?')
-        existing = set(test_names(unittest.defaultTestLoader.discover(HERE, top_level_dir=HERE)))
+        existing = set(method_names(unittest.defaultTestLoader.discover(HERE, top_level_dir=HERE)))
         self.assertEqual(sorted(named - existing), [], 'the README names tests that do not exist')
 
     def test_every_edge_case_row_names_a_test(self):

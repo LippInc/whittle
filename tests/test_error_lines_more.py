@@ -28,7 +28,7 @@ from whittlelib.fingerprint import Lines, as_printed, failing_tests, failure, ke
 from whittlelib.masking import Source  # noqa: E402
 from whittlelib.scope import InputScope  # noqa: E402
 from whittlelib.errors import notes  # noqa: E402
-from whittlelib.suites import test_failures  # noqa: E402
+from whittlelib.suites import test_failures as failure_blocks  # noqa: E402
 
 
 # Real captured output from `npx esbuild bad.ts --bundle --outfile=out.js` (T02_esbuild_syntax)
@@ -1137,7 +1137,7 @@ class BunTestSuiteTest(unittest.TestCase):
         self.assertNotEqual(sig, signature(renamed, self.scope))
 
     def test_bun_test_multi_failures_durations_and_kept_tests(self):
-        blocks = test_failures(BUN_MULTI_FAIL.split('\n'))
+        blocks = failure_blocks(BUN_MULTI_FAIL.split('\n'))
         self.assertEqual([name for name, _ in blocks], [
             'top level fails',
             'outer > inner > throws error',

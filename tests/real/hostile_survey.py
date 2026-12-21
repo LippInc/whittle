@@ -1040,7 +1040,7 @@ def run_case(case, timeout):
 def main(argv=None):
     p = argparse.ArgumentParser(description='Hostile-input survey for whittle.py')
     p.add_argument('cases', nargs='*', help='optional case names to run (default: all)')
-    p.add_argument('--timeout', type=float, default=120.0, help='per-case hard timeout in seconds (default: 120)')
+    p.add_argument('--timeout', type=float, default=300.0, help='per-case hard timeout in seconds (default: 300; 50,000 files took 109 s on Windows)')
     p.add_argument('--details', help='optional JSON path to dump full per-case diagnostics (output, argv, peak RSS)')
     args = p.parse_args(argv)
 

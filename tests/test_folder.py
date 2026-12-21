@@ -687,23 +687,29 @@ class SelfChangingTest(Project):
 
     def test_run_inside_a_temp_folder_reached_through_a_link_whittles_own_sessions_are_not_the_commands(self):
         # macOS: the temp folder is /var/folders/..., and /var is a link to /private/var; the folder the command runs
-        # in reads back as the real path, so whittle named its own whittle.sessions as the command's (CI, 0d182e8)
-        real, link = os.path.join(self.temp, 'real'), os.path.join(self.temp, 'link')
-        os.mkdir(real)
-        try:
-            os.symlink(real, link, target_is_directory=True)
-        except (OSError, NotImplementedError):
-            self.skipTest('no folder links here')
-        for name, text in (('cmd.py', CHANGES), ('in.txt', self.lines(6, 4))):
-            with open(os.path.join(real, name), 'w') as f:
-                f.write(text)
-        env = dict(self.env, TEMP=link, TMP=link, TMPDIR=link)
-        done = subprocess.run([PY, WHITTLE, 'shrink', 'in.txt', '--', PY, 'cmd.py', '{}'], capture_output=True,
-                              cwd=link, timeout=600, env=env)
-        out = (done.stdout + done.stderr).decode('utf-8', 'replace')
-        self.assertIn('verified: fails as the target', out)
-        self.assertNotIn('whittle.sessions', out)
-        self.assertNotIn('writes into the folder it runs in', out)
+        # in reads back as the real path, so whittle named its own whittle.sessions as the command's (CI, 0d182e8).
+        # The input named by its path through the link, run there: the start folder (its real path) and the input's
+        # folder (the link) are one folder, and whittle named its own backup and candidate as the command's writes.
+        # Run from elsewhere: the folder is listed by the link's path, and its sessions folder is told by real path
+        for n, (through_link, start_there) in enumerate(((False, True), (True, True), (True, False))):
+            with self.subTest(input_named_through_the_link=through_link, run_in_that_folder=start_there):
+                real, link = os.path.join(self.temp, f'real{n}'), os.path.join(self.temp, f'link{n}')
+                os.mkdir(real)
+                try:
+                    os.symlink(real, link, target_is_directory=True)
+                except (OSError, NotImplementedError):
+                    self.skipTest('no folder links here')
+                for name, text in (('cmd.py', CHANGES), ('in.txt', self.lines(6, 4))):
+                    with open(os.path.join(real, name), 'w') as f:
+                        f.write(text)
+                env = dict(self.env, TEMP=link, TMP=link, TMPDIR=link)
+                given = os.path.join(link, 'in.txt') if through_link else 'in.txt'
+                done = subprocess.run([PY, WHITTLE, 'shrink', given, '--', PY, os.path.join(link, 'cmd.py'), '{}'],
+                                      capture_output=True, cwd=link if start_there else self.dir, timeout=600, env=env)
+                out = (done.stdout + done.stderr).decode('utf-8', 'replace')
+                self.assertIn('verified: fails as the target', out)
+                self.assertNotIn('whittle.sessions', out)
+                self.assertNotIn('writes into the folder it runs in', out)
 
     def test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original(self):
         # the first run deletes in.txt and makes a folder there: whittle stopped (exit 4), dropped its copy in temp,

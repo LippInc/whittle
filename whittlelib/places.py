@@ -1212,11 +1212,20 @@ class Watch:
     own files (`skip`) and its own output, redirected into a file there, are left out."""
 
     def __init__(self, roots, skip):
-        self.roots = []
+        # one folder named two ways is listed once, by its first name: the start folder reads back as its real path,
+        # while the input's folder can be named through a link (macOS: /tmp is /private/tmp). whittle's own files
+        # there carry the name the user gave, so mine() also tries each other name of the folder
+        self.roots, reals, aliases = [], [], {}
         for root in roots:
             root = os.path.abspath(root)
-            if not any(os.path.normcase(root) == os.path.normcase(r) for r in self.roots):
+            real = os.path.normcase(os.path.realpath(root))
+            if real not in reals:
                 self.roots.append(root)
+                reals.append(real)
+                continue
+            first = self.roots[reals.index(real)]
+            if os.path.normcase(root) != os.path.normcase(first):
+                aliases.setdefault(first, []).append(root)
         # whittle's own output, redirected into a file there (`> whittle.out`), is not the runs'
         streams = []
         for fd in (1, 2):
@@ -1233,6 +1242,9 @@ class Watch:
 
         def mine(path):
             if skip(path):
+                return True
+            if aliases and any(skip(os.path.join(other, os.path.basename(path)))
+                               for other in aliases.get(os.path.dirname(path), ())):
                 return True
             if os.path.normcase(os.path.basename(path)) == own_name and os.path.normcase(os.path.realpath(path)) == own:
                 return True

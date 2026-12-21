@@ -24,7 +24,8 @@ The grade itself is a reading of that answer against `expected.txt`.
 Left out of this folder: six cases whose files hold the machine paths of the computer they ran on (F20, G17, H22,
 I32 and I33 compare two environment dumps; J13's archive names its user), and J10, which holds a
 git repository that git cannot store inside this one. All seven are listed in `grades.tsv` with their grades. The
-compiled test programs are left out too: each case's `build.sh` rebuilds them. Build output and the runs' own logs
+compiled test programs are left out too: each case's `build.sh` rebuilds them. File modes and links, which git
+does not keep, are put back by a case's `setup.sh`; `rerun.py` runs both. Build output and the runs' own logs
 are left out as well. F26's `build.sh` was added here, with the line its set's report gives.
 
 These files are inputs for whittle, not part of its test suite: `python3 -m unittest discover -s tests` does not

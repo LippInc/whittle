@@ -6,7 +6,8 @@
 
 Each case runs in a fresh temporary copy laid out as it was first run (cases/<name> beside build/whittle.py), so
 nothing in this folder changes. A case is skipped, and listed, when it was graded on the other OS family (cmd.txt
-starting with WSL = Linux) or a tool it needs is not installed. Cases with a build.sh are built first (Linux).
+starting with WSL = Linux) or a tool it needs is not installed. Cases with a build.sh are built first, and a setup.sh
+is run first (Linux): it puts back the file modes and links git does not keep.
 
 The grade is a reading, not a string match: whittle's answer (the .whittled. or .unverified. file and its last lines)
 against the case's expected.txt, which was written before the case first ran. This script prints both to make that
@@ -123,6 +124,8 @@ def main():
             for folder, _, files in os.walk(case):
                 if 'build.sh' in files and not WINDOWS:
                     subprocess.run(['sh', 'build.sh'], cwd=folder, capture_output=True)
+            if os.path.isfile(os.path.join(case, 'setup.sh')) and not WINDOWS:  # what git does not keep: modes, links
+                subprocess.run(['bash', 'setup.sh'], cwd=case, capture_output=True)
             launcher = re.match(r'(python3?) ', command)
             if launcher:
                 command = (subprocess.list2cmdline([sys.executable]) if WINDOWS else shlex.quote(sys.executable)) \

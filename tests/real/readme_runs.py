@@ -46,8 +46,9 @@ FIRST = {'ablation': 7}  # README shows only the command and its first N lines: 
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
 FACTS = {'2002', '3.9', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0', '10', '20', '40', '64', '100',
          '130', '16', '11', '100,000', '256', '120', '2,000', '70', '128', '96', '6', '15', '106', '17', '30',
-         '28', '232', '32', '42', '39', '23', '5.5', '5.3'}
+         '28', '232', '32', '42', '39', '23', '5.5', '5.3', '211', '9'}
 # 5.5 and 5.3: the model versions in 'How AI tools were used' (Opus 5.5, GLM-5.3)
+# 211 / 12 / 9 of 232: the held-out re-run on this build, one line per case in tests/heldout/grades.tsv
 # 28 of 232 and each set's 'N of M' (32, 42, 39 tries): first contact of the eight held-out sets, judged outside this repo;
 # 23: the blind planted bugs that ran (docs/blind-sample.md lists them; their run is outside this repo too)
 # 30: the suite's minutes, measured on Windows with 22 threads (1,600 s quiet, 2,048 s beside five other heavy jobs)

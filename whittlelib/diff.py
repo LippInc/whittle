@@ -15,8 +15,8 @@ from .places import (Original, Watch, first_run_said, in_the_way, names_work_fol
 from .runner import Ran, decoded, printable
 from .rounds import each, nested
 from .search import has_room, hit_internal_cap, reduce, search_cap
-from .checking import (Checked, Outcomes, compared_by, hint, search_and_check, trust, uses_stdin,
-                       with_lines)
+from .checking import (Checked, Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check,
+                       trust, uses_stdin, with_lines)
 from .inputs import load, read_env, same_kind
 from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
 
@@ -42,173 +42,263 @@ class Changes:
 
 
 def diff(args, runner):
-    """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways."""
-    changes = environment_changes(args, runner) if args.env else file_changes(args, runner)
-    edits, attempt = changes.edits, changes.attempt
+    """Find which changes between GOOD and BAD cause BAD's failure, then check the answer both ways: GOOD with them
+    fails as BAD does, and BAD without them does not (or another way only, which a second search tries to avoid)."""
+    job = Diff(args, runner)
+    job.trust_bad()
+    clean, strict = job.run_good()
+    checked = search_and_check(runner, job.target, strict, job.search, job.check, job.attempt, job.edits, job.size)
+    if checked.interrupted:
+        return job.report_stopped(checked)
+    if checked.budget_exhausted:
+        return job.report_out_of_runs(checked)
+    checked, revert = job.prefer_clean_revert(checked, job.revert(checked.answer), clean)
+    job.good_still_passes(checked, revert)
+    return job.report(checked, revert)
 
-    def good_failed():
-        raise Refused(f'whittle: GOOD failed as the target during the search, after passing {args.runs}/'
-                         f'{args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
-                         'on something outside GOOD and BAD')
 
-    ran = Outcomes(attempt)  # each candidate's outcome, for every search: none runs twice
-    number = {id(edit): n for n, edit in enumerate(edits)}
+class Revert:
+    """BAD without the answer's changes, run --runs times: `runs`, their outcomes; `failed`, how many failed as the
+    target in full; `note`, what the search for an answer whose revert passes said when it found none ('')."""
 
-    def remembered(chosen):
+    def __init__(self, runs, failed):
+        self.runs, self.failed, self.note = runs, failed, ''
+
+
+class Diff:
+    """One diff, step by step (see diff()): the changes from GOOD to BAD, how a candidate runs and is remembered, and
+    the target, once BAD's first runs have set it (trust_bad)."""
+
+    def __init__(self, args, runner):
+        self.args, self.runner = args, runner
+        self.changes = environment_changes(args, runner) if args.env else file_changes(args, runner)
+        self.edits, self.attempt = self.changes.edits, self.changes.attempt
+        self.ran = Outcomes(self.attempt)  # each candidate's outcome, for every search: none runs twice
+        self.number = {id(edit): n for n, edit in enumerate(self.edits)}  # an edit's place in `edits`: its key
+        self.target = None  # how BAD fails (trust_bad)
+
+    def good_failed(self):
+        """GOOD failed as the target during the search: the failure is flaky, or depends on more than GOOD and BAD."""
+        raise Refused(f'whittle: GOOD failed as the target during the search, after passing {self.args.runs}/'
+                      f'{self.args.runs} before it: the failure is flaky (`whittle check` shows how often) or depends '
+                      'on something outside GOOD and BAD')
+
+    def remembered(self, chosen):
         """The key a candidate's outcome is remembered by, or None: GOOD itself (no change chosen) runs again each
         time, which is how a GOOD that starts to fail during the search is caught."""
-        key = tuple(number.get(id(edit), -1) for edit in chosen)
+        key = tuple(self.number.get(id(edit), -1) for edit in chosen)
         return None if not key or -1 in key else key
 
-    def outcome_of(chosen):
+    def outcome_of(self, chosen):
         """A candidate's outcome, remembered (see remembered)."""
-        key = remembered(chosen)
+        key = self.remembered(chosen)
         # keyed by where candidates run too: one from a copy never stands in for one in BAD's place
         if key is None:
-            return attempt(chosen).outcome
-        return ran((changes.where(), key), chosen)
+            return self.attempt(chosen).outcome
+        return self.ran((self.changes.where(), key), chosen)
 
-    def search(alike):
+    def size(self, answer):
+        """An answer's size, as the lines between the searches say it."""
+        return f'{len(answer)} of {plural(len(self.edits), "change")}'
+
+    def show(self, answer):
+        """The answer as a diff, each change shown after the one before it."""
+        return ''.join(self.changes.show(edit, before) for before, edit in zip([None] + answer, answer))
+
+    def trust_bad(self):
+        """BAD's runs before the search set the target (trust). A copy of the input in its error must be the target's
+        to the letter: diff never shrinks the input."""
+        runner, args, changes = self.runner, self.args, self.changes
+        runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
+        runner.inputs = changes.scope
+        if uses_stdin(runner):
+            print("no `{}` in the command, so whittle sends the input on stdin")
+        changes.first()
+        target = self.target = trust(runner, args, 'BAD', self.attempt, self.edits)
+        # a candidate's line is GOOD's or BAD's whole: a copy of it is the target's or another
+        target.exact_echoes = True
+        if target.lines is not None:
+            target.lines.exact = True
+        work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
+        if work:
+            raise Refused(f'whittle: the failure names a whittle work folder ({work}), so '
+                          'whittle caused it, not BAD (another whittle running at the same time, '
+                          'whose folder the command walked into); run whittle again once it has '
+                          'ended')
+
+    def run_good(self):
+        """GOOD, run --runs times where the search will run candidates, must not fail as the target. Returns its
+        outcomes, and whether the search compares whole errors from the start (`strict`)."""
+        runner, args, changes, target = self.runner, self.args, self.changes, self.target
+        where = changes.settle(target)  # first: GOOD's runs below are where the search runs them
+        clean = [outcome for outcome, _ in runner.repeat(self.attempt, [])]
+        print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
+              f'{compared_by(target)})')
+        if where:
+            print(where)
+        if target.lines is not None:  # what GOOD prints is no new failure either
+            target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
+                             original=False)
+        if any(same_in_full(target, outcome) for outcome in clean):
+            raise Refused('whittle: GOOD fails the same way too, so the difference is not what causes it'
+                          + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
+                             if changes.in_trees and target != 'timeout' else '') + hint(runner, target))
+        strict = target.full is None  # as in shrink
+        if not strict and any(same(target, outcome) for outcome in clean):  # only whole errors tell GOOD's from BAD's
+            print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
+                  'errors')
+            strict = True
+        return clean, strict
+
+    def search(self, alike):
         """The changes that make GOOD fail `alike` the target, 1-minimal."""
+        runner, target = self.runner, self.target
+
         def fails(chosen):
-            outcome = outcome_of(chosen)
-            return runner.count_slip(outcome, alike(target, outcome), remembered(chosen))
+            outcome = self.outcome_of(chosen)
+            return runner.count_slip(outcome, alike(target, outcome), self.remembered(chosen))
 
         runner.start_search()
-        answer = reduce(runner, changes.rounds, edits, fails, lambda chosen: None)
+        answer = reduce(runner, self.changes.rounds, self.edits, fails, lambda chosen: None)
         if not answer:  # only GOOD itself can make the answer empty, and it passed in every run before the search
-            good_failed()
-        if not runner.stopped and (search_cap(runner) is None or runner.run_count < search_cap(runner)):
-            if alike(target, attempt([]).outcome):
-                good_failed()
+            self.good_failed()
+        # GOOD once more, as the cap allows: each round ran it once (ddmin's cache), so one that began to fail later
+        # went unseen
+        cap = search_cap(runner)
+        if not runner.stopped and (cap is None or runner.run_count < cap) and alike(target, self.attempt([]).outcome):
+            self.good_failed()
         return answer
 
-    def check(answer, strict):
-        return [outcome for outcome, _ in runner.repeat(attempt, answer)], False
+    def check(self, answer, strict):
+        """The answer's check runs. Never done with it here (False): search_and_check decides on a second search."""
+        return [outcome for outcome, _ in self.runner.repeat(self.attempt, answer)], False
 
-    def show(answer):
-        return ''.join(changes.show(edit, before) for before, edit in zip([None] + answer, answer))
+    def revert(self, answer):
+        """BAD without the answer's changes, --runs times."""
+        rest = [edit for edit in self.edits if edit not in answer]
+        runs = [outcome for outcome, _ in self.runner.repeat(self.attempt, rest)]
+        return Revert(runs, sum(same_in_full(self.target, outcome) for outcome in runs))
 
-    runner.source = Source('\n'.join(changes.source))  # what a message may quote from the input
-    runner.inputs = changes.scope
-    if uses_stdin(runner):
-        print("no `{}` in the command, so whittle sends the input on stdin")
-    changes.first()
-    target = trust(runner, args, 'BAD', attempt, edits)
-    target.exact_echoes = True  # a candidate's line is GOOD's or BAD's whole: a copy of it is the target's or another
-    if target.lines is not None:
-        target.lines.exact = True
-    work = names_work_folder(target.text, runner.workspace.root, [*args.inputs[:2], os.getcwd()])
-    if work:
-        raise Refused(f'whittle: the failure names a whittle work folder ({work}), so '
-                         'whittle caused it, not BAD (another whittle running at the same time, '
-                         'whose folder the command walked into); run whittle again once it has '
-                         'ended')
-    where = changes.settle(target)  # first: GOOD's runs below are where the search runs them
-    clean = [outcome for outcome, _ in runner.repeat(attempt, [])]
-    print(f'target: {target}  (BAD fails this way {args.runs}/{args.runs}; GOOD: {", ".join(sorted(set(clean)))}'
-          f'{compared_by(target)})')
-    if where:
-        print(where)
-    if target.lines is not None:  # what GOOD prints is no new failure either
-        target.lines.add([outcome.text for outcome in clean if outcome.text is not None],
-                         original=False)
-    if any(same_in_full(target, outcome) for outcome in clean):
-        raise Refused('whittle: GOOD fails the same way too, so the difference is not what causes it'
-                         + ('\nthe command runs inside a copy of each folder: name a file outside it by its full path'
-                            if changes.in_trees and target != 'timeout' else '') + hint(runner, target))
-    strict = target.full is None  # as in shrink
-    if not strict and any(same(target, outcome) for outcome in clean):  # only whole errors tell GOOD's from BAD's
-        print('GOOD fails as the target by its fingerprint, but with another whole error: whittle compares whole '
-              'errors')
-        strict = True
-    checked = search_and_check(runner, target, strict, search, check, attempt, edits,
-                               lambda answer: f'{len(answer)} of {plural(len(edits), "change")}')
-    answer = checked.answer
-    if checked.interrupted:
-        changes.put_back()
-        print(f'{len(answer)} of {plural(len(edits), "change")} so far ({plural(checked.searched, "run")}):')
-        print(printable(show(answer)), end='')
-        print(f'not verified: stopped by {runner.why}')
-        return 130
-    if checked.budget_exhausted:
-        print(f'{len(answer)} of {plural(len(edits), "change")} ({plural(checked.searched, "run")}):')
-        print(f'NOT verified: {verdict(checked, 0, runner=runner)}')
-        return 1
-    rest = [edit for edit in edits if edit not in answer]
-    reverted_runs = [outcome for outcome, _ in runner.repeat(attempt, rest)]
-    reverted = sum(same_in_full(target, outcome) for outcome in reverted_runs)
-    revert_note = ''
-    # when BAD - these fails another way (e.g. broken syntax from a split edit), prefer an answer
-    # whose revert passes if one exists within the run budget — without pulling in an independent
-    # second bug (extra edits that alone reproduce the other failure)
-    if (checked.verified and not reverted and any(o != 'pass' for o in reverted_runs)
-            and all(o == 'pass' for o in clean) and not runner.stopped
-            and 0 < len(answer) < len(edits) and len(edits) <= 64):
+    def prefer_clean_revert(self, checked, revert, clean):
+        """When BAD without the answer fails another way (broken syntax from a split edit), an answer whose revert
+        passes, if one is found within the run budget, and without pulling in an independent second bug (extra
+        changes that alone reproduce the other failure). Returns the Checked and the Revert to report."""
+        runner, args, edits, answer = self.runner, self.args, self.edits, checked.answer
+        if not (checked.verified and not revert.failed and any(o != 'pass' for o in revert.runs)
+                and all(o == 'pass' for o in clean) and not runner.stopped
+                and 0 < len(answer) < len(edits) and len(edits) <= 64):
+            return checked, revert
         cap = search_cap(runner)
         room = (cap - runner.run_count) if cap is not None else 200
-        if room >= 2 * args.runs + 10:
-            bad_rev = next(o for o in reverted_runs if o != 'pass')
-            alike_fin = with_lines(same_in_full, target.lines)
-            before_revert = runner.run_count
-            runner.limit_search(min(max(2 * checked.searched, 60), 200))
-            was_stopped = runner.stopped
-            alt = reduce(
-                runner, changes.rounds, edits,
-                lambda chosen: alike_fin(target, outcome_of(chosen))
-                and outcome_of([e for e in edits if e not in chosen]) == 'pass',
-                lambda chosen: None,
-                quiet=True,
-            )
-            hit_max = cap is not None and runner.run_count >= cap
-            revert_stopped = runner.stopped and not runner.interrupted
-            revert_internal = hit_internal_cap(runner)
-            runner.limit_search(None)
-            if not hit_max and not runner.interrupted:
-                runner.stopped = was_stopped
-            accepted, no_room = False, False
-            if not runner.interrupted and alt and len(alt) < len(edits) and alt != answer:
-                accept = True
-                if set(answer) < set(alt) and has_room(runner, 1):
-                    extra = [e for e in alt if e not in answer]
-                    if same(bad_rev, attempt(extra).outcome):
-                        accept = False  # extra is an independent second bug, not a revert fix
-                if accept:
-                    if has_room(runner, 2 * args.runs):
-                        alt_ended = [o for o, _ in runner.repeat(attempt, alt)]
-                        alt_chk = Checked(alt, runner.run_count, alt_ended, target, runner)
-                        if alt_chk.verified:
-                            alt_rest = [e for e in edits if e not in alt]
-                            alt_rev_runs = [o for o, _ in runner.repeat(attempt, alt_rest)]
-                            if all(o == 'pass' for o in alt_rev_runs):
-                                answer, checked = alt, alt_chk
-                                rest, reverted_runs, reverted = alt_rest, alt_rev_runs, 0
-                                accepted = True
-                    else:
-                        no_room = True
-            if not accepted and not runner.interrupted and (revert_stopped or no_room):
-                spent = runner.run_count - before_revert
-                if (not revert_internal or no_room) and args.max_runs:
-                    revert_note = (f'\nwhittle looked for changes whose revert passes and stopped '
-                                   f'at --max-runs {args.max_runs} after {plural(spent, "run")} '
-                                   'without finding them')
-                else:
-                    revert_note = (f'\nwhittle looked for changes whose revert passes and stopped '
-                                   f'after {plural(spent, "run")} without finding them')
-    # GOOD once more when BAD - these still failed, or a stopped search did not try them all: it must still pass
-    if checked.verified and (reverted or (runner.stopped and len(answer) < len(edits))):
-        good_again = runner.repeat(attempt, []) if reverted else [attempt([])]
-        if any(same_in_full(target, outcome) for outcome, _ in good_again):
-            good_failed()
-    left = changes.put_back()  # True: BAD changed while whittle ran, and is left as it is
-    print(f'{len(answer)} of {len(edits)} changes cause it ({plural(checked.searched, "run")}):')
-    print(printable(show(answer)), end='')
-    print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
-          f'{checked.confirmed}/{args.runs}; BAD - these fails that way {reverted}/{args.runs}\n'
-          f'{verdict(checked, reverted, reverted_runs, runner=runner, revert_note=revert_note)}')
-    if runner.slipped:
-        print(runner.slip_line())
-    return 0 if checked.verified and not left else 1
+        if room < 2 * args.runs + 10:
+            return checked, revert
+        other_failure = next(o for o in revert.runs if o != 'pass')
+        before = runner.run_count
+        alt, stopped, internal = self.search_clean_revert(checked.searched, cap)
+        no_room = False
+        if not runner.interrupted and alt and len(alt) < len(edits) and alt != answer \
+                and not self.second_bug(answer, alt, other_failure):
+            if not has_room(runner, 2 * args.runs):
+                no_room = True
+            else:
+                cleaner = self.check_clean_revert(alt)
+                if cleaner is not None:
+                    return cleaner
+        if not runner.interrupted and (stopped or no_room):
+            revert.note = self.revert_not_found(runner.run_count - before, internal, no_room)
+        return checked, revert
+
+    def search_clean_revert(self, searched, cap):
+        """A search under a cap of its own (twice the first search's runs, 60 to 200) for changes that fail as the
+        target in full, printing no new line, while BAD without them passes. Returns (what it found, whether a cap
+        stopped it, whether whittle's own cap rather than --max-runs did). The first search's stop is as it was."""
+        runner, target, edits = self.runner, self.target, self.edits
+        alike_fin = with_lines(same_in_full, target.lines)
+        runner.limit_search(min(max(2 * searched, 60), 200))
+        was_stopped = runner.stopped
+        alt = reduce(
+            runner, self.changes.rounds, edits,
+            lambda chosen: alike_fin(target, self.outcome_of(chosen))
+            and self.outcome_of([e for e in edits if e not in chosen]) == 'pass',
+            lambda chosen: None,
+            quiet=True,
+        )
+        hit_max = cap is not None and runner.run_count >= cap
+        revert_stopped = runner.stopped and not runner.interrupted
+        revert_internal = hit_internal_cap(runner)
+        runner.limit_search(None)
+        if not hit_max and not runner.interrupted:
+            runner.stopped = was_stopped
+        return alt, revert_stopped, revert_internal
+
+    def second_bug(self, answer, alt, other_failure):
+        """Are the changes `alt` adds to `answer` an independent second bug, not a revert fix: do they alone fail as
+        BAD without the answer did? Not asked when --max-runs leaves no run for it."""
+        if not set(answer) < set(alt) or not has_room(self.runner, 1):
+            return False
+        extra = [e for e in alt if e not in answer]
+        return same(other_failure, self.attempt(extra).outcome)
+
+    def check_clean_revert(self, alt):
+        """The cleaner answer's check, and its revert's: (its Checked, its Revert) when it is verified and BAD without
+        it passes in every run, else None."""
+        runner = self.runner
+        alt_ended = [o for o, _ in runner.repeat(self.attempt, alt)]
+        alt_chk = Checked(alt, runner.run_count, alt_ended, self.target, runner)
+        if not alt_chk.verified:
+            return None
+        alt_rest = [e for e in self.edits if e not in alt]
+        alt_rev_runs = [o for o, _ in runner.repeat(self.attempt, alt_rest)]
+        if not all(o == 'pass' for o in alt_rev_runs):
+            return None
+        return alt_chk, Revert(alt_rev_runs, 0)
+
+    def revert_not_found(self, spent, internal, no_room):
+        """The line under the verdict when the search for a cleaner revert stopped without one."""
+        if (not internal or no_room) and self.args.max_runs:
+            return (f'\nwhittle looked for changes whose revert passes and stopped '
+                    f'at --max-runs {self.args.max_runs} after {plural(spent, "run")} '
+                    'without finding them')
+        return (f'\nwhittle looked for changes whose revert passes and stopped '
+                f'after {plural(spent, "run")} without finding them')
+
+    def good_still_passes(self, checked, revert):
+        """GOOD once more when BAD without the answer still failed, or a stopped search did not try every change: it
+        must still pass, else the failure is flaky (good_failed)."""
+        runner, target, answer = self.runner, self.target, checked.answer
+        if checked.verified and (revert.failed or (runner.stopped and len(answer) < len(self.edits))):
+            good_again = runner.repeat(self.attempt, []) if revert.failed else [self.attempt([])]
+            if any(same_in_full(target, outcome) for outcome, _ in good_again):
+                self.good_failed()
+
+    def report_stopped(self, checked):
+        """Ctrl-C: the answer so far, not verified, exit 130."""
+        self.changes.put_back()
+        print(f'{self.size(checked.answer)} so far ({plural(checked.searched, "run")}):')
+        print(printable(self.show(checked.answer)), end='')
+        print(f'not verified: stopped by {self.runner.why}')
+        return 130
+
+    def report_out_of_runs(self, checked):
+        """The second search ran out of runs before it found anything: what the first found and why it was set
+        aside, exit 1."""
+        print(f'{self.size(checked.answer)} ({plural(checked.searched, "run")}):')
+        print(f'NOT verified: {verdict(checked, 0, runner=self.runner)}')
+        return 1
+
+    def report(self, checked, revert):
+        """The answer, its check both ways and what that means; exit 0 when verified and GOOD and BAD hold their
+        own bytes again."""
+        runner, args, answer = self.runner, self.args, checked.answer
+        left = self.changes.put_back()  # True: BAD changed while whittle ran, and is left as it is
+        print(f'{len(answer)} of {len(self.edits)} changes cause it ({plural(checked.searched, "run")}):')
+        print(printable(self.show(answer)), end='')
+        print(f'{checked.label if checked.verified else "NOT verified"}: GOOD + these fails as the target '
+              f'{checked.confirmed}/{args.runs}; BAD - these fails that way {revert.failed}/{args.runs}\n'
+              f'{verdict(checked, revert.failed, revert.runs, runner=runner, revert_note=revert.note)}')
+        if runner.slipped:
+            print(runner.slip_line())
+        return 0 if checked.verified and not left else 1
 
 
 def told_from(target, outcome):
@@ -221,29 +311,8 @@ def told_from(target, outcome):
 def verdict(checked, reverted, reverted_runs=(), runner=None, revert_note=''):
     """What the check of a diff's answer means, under its numbers."""
     if checked.budget_exhausted:
-        prev_what, prev_reason = checked.budget_exhausted
-        if checked.internal_limit is not None:
-            args = getattr(runner, 'args', None)
-            advice = ('if the changes cannot be reduced without changing those lines, wrap the '
-                      'command to check only the error you want')
-            if not getattr(args, 'any_failure', False):
-                if getattr(args, 'match', None):
-                    advice += ' (or use --any-failure instead if any non-zero exit counts)'
-                else:
-                    advice += ' (or use --any-failure if any non-zero exit counts)'
-            return (f"the stricter search hit whittle's internal {checked.internal_limit}-run cap "
-                    'before it could reduce the changes\n'
-                    f'the earlier search found {prev_what}, which was set aside because it '
-                    f'{prev_reason}\n'
-                    f'{advice}')
-        if checked.max_runs:
-            return (f'--max-runs {checked.max_runs} ran out during the stricter search before '
-                    'it could reduce the changes\n'
-                    f'the earlier search found {prev_what}, which was set aside because it '
-                    f'{prev_reason}\nraise --max-runs to finish the stricter search')
-        return ('the stricter search stopped before it could reduce the changes\n'
-                f'the earlier search found {prev_what}, which was set aside because it '
-                f'{prev_reason}')
+        return ran_out(checked.budget_exhausted, checked.internal_limit, checked.max_runs, runner.args,
+                       'reduce the changes', 'the changes cannot be reduced without changing those lines')
     if checked.verified:
         if reverted:
             return 'other changes cause it too'
@@ -460,11 +529,7 @@ class InPlace:
         name = os.path.basename(self.bad_path)
         copied = told(target, copied)
         if not self.runner.args.in_place:
-            print(f'whittle: copied alone, {name} fails otherwise ({copied}), so its candidates '
-                  f'would have to be written at {shown(self.place.path)} itself, which whittle '
-                  'has not touched; run again with --in-place to let it (the original kept as '
-                  f'{shown(self.place.backup)} and put back at the end)', file=sys.stderr)
-            raise SystemExit(2)
+            refuse_in_place(f'copied alone, {name} fails otherwise ({copied})', self.place)
         try:
             self.place.take()
         except OSError as error:

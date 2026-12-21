@@ -485,27 +485,27 @@ def aggregate(lines):
     return inner[:1] + [each[key] for key in sorted(each)]
 
 
-def said_lines(text, lines, first, said):
-    """A `Name: message` found with no traceback (`said`, a SAID match in `text`; `first`: those at a line's start),
+def said_lines(text, lines, first, found):
+    """A `Name: message` found with no traceback (`found`, a SAID match in `text`; `first`: those at a line's start),
     with the lines of its message after it. In pytest's `E` lines, the block's first `Name: ` and every E line under
     it: a message over a blank line (`E` alone) or under a line of its own; before PHP's `Stack trace:`, the lines up
     to it (`Uncaught Exception: a`, a blank line, `b in /x.php:3`). With the first line alone, two errors that differ
     below it would be one."""
     starts = [0] + [m.end() for m in re.finditer('\n', text)]
-    at = bisect.bisect_right(starts, said.start()) - 1
+    at = bisect.bisect_right(starts, found.start()) - 1
     if PYTEST_E.match(lines[at]):
         top = bottom = at
         while top and PYTEST_E.match(lines[top - 1]):
             top -= 1
         while bottom + 1 < len(lines) and PYTEST_E.match(lines[bottom + 1]):
             bottom += 1
-        said = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), said)
-        at = bisect.bisect_right(starts, said.start()) - 1
+        found = next((m for m in first if top <= bisect.bisect_right(starts, m.start()) - 1 <= at), found)
+        at = bisect.bisect_right(starts, found.start()) - 1
         more = [line[1:] for line in lines[at + 1:bottom + 1]]
     else:
         end = next((n for n in range(at + 1, min(len(lines), at + 50)) if lines[n].strip() == 'Stack trace:'), at + 1)
         more = lines[at + 1:end]
-    return [f"{said['any'] or said['usual']}: {said['said']}"] + more
+    return [f"{found['any'] or found['usual']}: {found['said']}"] + more
 
 
 def python_chain(lines):
@@ -560,23 +560,14 @@ def python_chain(lines):
             waiting.append(hook)  # another thread's header came before this one's exception
             continue
         start = i
-        while i < len(lines):
-            if lines[i].strip():
-                if lines[i].rstrip() == TRACEBACK or i > start and (next_frames(i) or next_said(i)):
-                    break
-                if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
-                                      or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
-                    break
+        i = message_end(lines, start, lambda at: next_frames(at) or next_said(at))
+        # a blank line inside the message: the rest is the message's, up to what ends it
+        if i > start and i < len(lines) and not lines[i].strip():
+            size = 0
+            while i < len(lines) and size <= MESSAGE_TAIL and not (
+                    lines[i].strip() and (after_message(lines[i]) or next_frames(i))):
+                size += len(lines[i])
                 i += 1
-            elif i > start:  # a blank line inside the message: the rest is the message's, up to what ends it
-                size = 0
-                while i < len(lines) and size <= MESSAGE_TAIL and not (
-                        lines[i].strip() and (after_message(lines[i]) or next_frames(i))):
-                    size += len(lines[i])
-                    i += 1
-                break
-            else:
-                break
         ended = i
         block = lines[start:i][:1] + [l for l in lines[start + 1:i] if l[:1].isspace() or not is_log_noise(l)]
         if linked and chains:
@@ -602,6 +593,22 @@ def thread_order(chain):
     return mask('\n'.join(chain[0])), chain[0]
 
 
+def message_end(lines, start, ends=None):
+    """Where the first paragraph of a Python exception that begins at `start`, under its frames, ends: at a blank
+    line, at another traceback, or at a line at the margin that neither follows a line ending in a colon nor heads
+    indented lines (see python_chain). `ends(i)`: whether a line past the first ends it for a reason of the caller's
+    (python_chain's: another thread's frames or exception)."""
+    i = start
+    while i < len(lines) and lines[i].strip():
+        if lines[i].rstrip() == TRACEBACK or i > start and ends is not None and ends(i):
+            break
+        if i > start and not (lines[i][:1].isspace() or lines[i - 1].rstrip().endswith(':')
+                              or i + 1 < len(lines) and lines[i + 1][:1].isspace() and lines[i + 1].strip()):
+            break
+        i += 1
+    return i
+
+
 def after_message(line):
     """Does this line begin what comes after an exception's message, not more of it: a new traceback, Python's chain
     line, a test runner's rule, heading or FAILED/ERROR line (not a message's own `ERROR in field port`)?"""
@@ -618,31 +625,11 @@ def stacked_chain(lines):
     margin, it reads as the statement of the frames under it) is never a statement. Java's `Exception in thread
     "main"` is the failure wherever another thread's trace was printed around it: a thread's death does not end the
     run."""
-    stack = []  # is each line part of a stack: a frame, or a line between frames right under one
-    for i, line in enumerate(lines):
-        stack.append(bool(FRAME_LINE.match(line) or i and stack[i - 1] and BETWEEN_FRAMES.match(line)))
+    stack = stack_lines(lines)
     statements = []
     for i in range(1, len(lines)):
         if stack[i] and not stack[i - 1]:
-            start = i
-            while start and lines[start - 1].strip() and not stack[start - 1]:
-                start -= 1
-            for k in range(i - 1, start - 1, -1):
-                if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
-                    start = k + 1
-                    break
-            statement = [l for l in lines[start:i] if not is_log_noise(l)]
-            err_at = [n for n, line in enumerate(statement)
-                      if names_error(line) or DIAG_ERR.match(line)]
-            named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
-            first = err_at[0] if err_at else (named_at[0] if named_at else 0)
-            if not err_at:  # the message may begin above a blank line
-                above = head_above(lines, stack, start)
-                if above is not None:
-                    head, names_an_error = above
-                    if names_an_error or not named_at:
-                        statement = [l for l in lines[head:i] if not is_log_noise(l) and not code_frame(l)]
-                        first = 0
+            _, statement, first, _ = statement_over(lines, stack, i)
             # a separator between frames (.NET's) sits above the frames of the block it closes: never the statement
             statement = [l for l in statement[first:] if not STACK_END.match(l)]
             if statement:
@@ -656,6 +643,43 @@ def stacked_chain(lines):
     if main and main[-1] != errors[-1]:  # printed after main's own: another thread's trace, or one a shutdown hook logged
         return statements[main[-1]:next((n for n in errors if n > main[-1]), len(statements))]
     return statements[errors[-1]:] if errors else []
+
+
+def stack_lines(lines, frames=(FRAME_LINE,)):
+    """Is each line part of a stack: a frame (one of `frames` matches it), or a line between frames right under one?"""
+    stack = []
+    for i, line in enumerate(lines):
+        framed = any(frame.match(line) for frame in frames)
+        stack.append(bool(framed or i and stack[i - 1] and BETWEEN_FRAMES.match(line)))
+    return stack
+
+
+def statement_over(lines, stack, at):
+    """The statement over the block of frames that starts at line `at` (`stack`: stack_lines): the lines just above
+    the frames, back to a blank line, another frame or a copy of the source line, log lines left out; it begins at the
+    first that names an error, else at the first `Name: `. When none names an error, the message may begin above a
+    blank line (head_above), code frames left out. Returns (the line it was read from, its lines, which of them it
+    begins at, whether one names an error)."""
+    start = at
+    while start and lines[start - 1].strip() and not stack[start - 1]:
+        start -= 1
+    for k in range(at - 1, start - 1, -1):
+        if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
+            start = k + 1
+            break
+    statement = [l for l in lines[start:at] if not is_log_noise(l)]
+    err_at = [n for n, line in enumerate(statement)
+              if names_error(line) or DIAG_ERR.match(line)]
+    named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
+    first = err_at[0] if err_at else (named_at[0] if named_at else 0)
+    if not err_at:  # the message may begin above a blank line
+        above = head_above(lines, stack, start)
+        if above is not None:
+            head, names_an_error = above
+            if names_an_error or not named_at:
+                statement = [l for l in lines[head:at] if not is_log_noise(l) and not code_frame(l)]
+                return head, statement, 0, False
+    return start, statement, first, bool(err_at)
 
 
 def code_frame(line):

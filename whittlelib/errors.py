@@ -7,9 +7,7 @@ from .text import indent
 from .masking import mask
 from .scope import base_of
 from .traces import (
-    BETWEEN_FRAMES,
     CHAINED,
-    DIAG_ERR,
     ERRORISH,
     EXCEPTION,
     FAILED_TEST,
@@ -17,7 +15,6 @@ from .traces import (
     GUTTER,
     MAIN_THREAD,
     MARKER,
-    NAMED,
     NOTE_LINE,
     RUBY_FRAME_LOC,
     RUST_BACKTRACE,
@@ -28,20 +25,20 @@ from .traces import (
     Failure,
     aggregate,
     at_frames_with_loc,
-    code_frame,
     extract_frames,
     frame_only,
     go_panic,
-    head_above,
     is_log_noise,
     memcheck,
-    names_error,
+    message_end,
     panic_place,
     pytest_e_block,
     python_chain,
     said_lines,
     sanitizer_report,
+    stack_lines,
     stacked_chain,
+    statement_over,
 )
 
 
@@ -162,7 +159,6 @@ DRIVER_TRAILER = re.compile(
     re.I,
 )
 PAYLOAD_TRAILER = re.compile(r'^\s*(?:npm (?:ERR!|error)|(?:error:?\s+)?Command failed)', re.I)
-NODE_VERSION = re.compile(r'^\s*Node\.js v\d')
 NODE_THROW_LOC = re.compile(r'^\s*(?:node:[^\s:]+|[^\s:]+\.[cm]?js):\d+\s*$')
 # a runtime's stack header printed directly under its error message (GHC CallStack, Lua, Julia, generic Backtrace)
 STACK_HEADER = re.compile(
@@ -343,7 +339,19 @@ def strip_launcher_blocks(lines):
     """Return `lines` with any launcher-only exception blocks (Python tracebacks, stacked JS/Java/Ruby/C# stacks, or
     unframed lines whose exception matches `is_launcher_error`) removed, so the child's own failure can be read."""
     drop = [False] * len(lines)
-    cur = 0
+    for lo, hi in launcher_tracebacks(lines) + launcher_stacks(lines):
+        for k in range(lo, hi):
+            drop[k] = True
+    for k, line in enumerate(lines):
+        if not drop[k] and is_launcher_error([line]):
+            drop[k] = True
+    return [line for k, line in enumerate(lines) if not drop[k]]
+
+
+def launcher_tracebacks(lines):
+    """(first line, past the last) of each Python traceback whose exception is a launcher's: the traceback line, its
+    frames, and its message's first paragraph (message_end)."""
+    spans, cur = [], 0
     while cur < len(lines):
         if lines[cur].rstrip() != TRACEBACK:
             cur += 1
@@ -353,81 +361,55 @@ def strip_launcher_blocks(lines):
         while cur < len(lines) and lines[cur][:1].isspace():
             cur += 1
         msg_start = cur
-        while cur < len(lines):
-            if lines[cur].strip():
-                if lines[cur].rstrip() == TRACEBACK:
-                    break
-                if cur > msg_start and not (
-                        lines[cur][:1].isspace() or lines[cur - 1].rstrip().endswith(':')
-                        or cur + 1 < len(lines) and lines[cur + 1][:1].isspace() and lines[cur + 1].strip()):
-                    break
-                cur += 1
-            else:
-                break
+        cur = message_end(lines, msg_start)
         if is_launcher_error(lines[msg_start:cur]):
-            for k in range(tb, cur):
-                drop[k] = True
-    stack = []
-    for idx, line in enumerate(lines):
-        stack.append(bool(FRAME_LINE.match(line) or RUBY_FRAME_LOC.match(line)
-                          or idx and stack[idx - 1] and BETWEEN_FRAMES.match(line)))
-    idx = 1
+            spans.append((tb, cur))
+    return spans
+
+
+def launcher_stacks(lines):
+    """(first line, past the last) of each block of frames whose statement above it (statement_over, read as
+    stacked_chain reads it, Ruby's `from x.rb:2:in 'f'` frames too) is a launcher's exception, with what node prints
+    around one (node_launcher_span)."""
+    stack = stack_lines(lines, (FRAME_LINE, RUBY_FRAME_LOC))
+    spans, idx = [], 1
     while idx < len(lines):
-        if stack[idx] and not stack[idx - 1]:
-            end = idx
-            while end < len(lines) and stack[end]:
-                end += 1
-            start = idx
-            while start and lines[start - 1].strip() and not stack[start - 1]:
-                start -= 1
-            for k in range(idx - 1, start - 1, -1):
-                if SOURCE_LINE.match(lines[k]) or MARKER.fullmatch(lines[k]):
-                    start = k + 1
-                    break
-            statement = [ln for ln in lines[start:idx] if not is_log_noise(ln)]
-            err_at = [n for n, line in enumerate(statement) if names_error(line) or DIAG_ERR.match(line)]
-            named_at = [n for n, line in enumerate(statement) if NAMED.search(line)]
-            lead = err_at[0] if err_at else (named_at[0] if named_at else 0)
-            stmt_start = start
-            if not err_at:
-                over = head_above(lines, stack, start)
-                if over is not None and (over[1] or not named_at):
-                    stmt_start = over[0]
-                    statement = [ln for ln in lines[stmt_start:idx] if not (is_log_noise(ln) or code_frame(ln))]
-                    lead = 0
-            else:
-                target_line = statement[lead]
-                for k in range(start, idx):
-                    if lines[k] == target_line:
-                        stmt_start = k
-                        break
-            if statement and is_launcher_error(statement[lead:]):
-                lo, hi = stmt_start, end
-                top = lo - 1
-                while top >= 0 and not lines[top].strip():
-                    top -= 1
-                if top >= 2 and MARKER.fullmatch(lines[top]) and NODE_THROW_LOC.match(lines[top - 2]):
-                    lo = top - 2
-                if hi > idx and lines[hi - 1].rstrip().endswith('{'):
-                    close = hi
-                    while close < min(len(lines), hi + 40) and lines[close].strip() != '}':
-                        close += 1
-                    if close < len(lines) and lines[close].strip() == '}':
-                        hi = close + 1
-                tail = hi
-                while tail < len(lines) and not lines[tail].strip():
-                    tail += 1
-                if tail < len(lines) and NODE_VERSION.match(lines[tail]):
-                    hi = tail + 1
-                for k in range(lo, hi):
-                    drop[k] = True
-            idx = end
+        if not (stack[idx] and not stack[idx - 1]):
+            idx += 1
             continue
-        idx += 1
-    for k, line in enumerate(lines):
-        if not drop[k] and is_launcher_error([line]):
-            drop[k] = True
-    return [line for k, line in enumerate(lines) if not drop[k]]
+        end = idx
+        while end < len(lines) and stack[end]:
+            end += 1
+        start, statement, lead, names_an_error = statement_over(lines, stack, idx)
+        # from the line that names the error, or from where the statement was read
+        stmt_start = lines.index(statement[lead], start, idx) if names_an_error else start
+        if statement and is_launcher_error(statement[lead:]):
+            spans.append(node_launcher_span(lines, stmt_start, idx, end))
+        idx = end
+    return spans
+
+
+def node_launcher_span(lines, lo, at, hi):
+    """The lines a launcher's block takes, from its statement (`lo`) past its frames (`at` to `hi`), with what node
+    prints around one: the place line and caret above it, the `{ ... }` of the error's fields under its frames, and
+    `Node.js vN` after them."""
+    top = lo - 1
+    while top >= 0 and not lines[top].strip():
+        top -= 1
+    if top >= 2 and MARKER.fullmatch(lines[top]) and NODE_THROW_LOC.match(lines[top - 2]):
+        lo = top - 2
+    if hi > at and lines[hi - 1].rstrip().endswith('{'):
+        close = hi
+        while close < min(len(lines), hi + 40) and lines[close].strip() != '}':
+            close += 1
+        if close < len(lines) and lines[close].strip() == '}':
+            hi = close + 1
+    tail = hi
+    while tail < len(lines) and not lines[tail].strip():
+        tail += 1
+    if tail < len(lines) and NODE_VERSION.match(lines[tail]):
+        hi = tail + 1
+    return lo, hi
 
 
 # a panic while main already panicked: old and new runtimes' own words for it

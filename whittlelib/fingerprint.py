@@ -156,6 +156,15 @@ class Lines:
         self.keyed, self.other_keys, self.learning = {}, {}, threading.Lock()
         self.numbered = False  # shrink's: an answer's error must say the original's numbers too (other_numbers)
         self.exact = False  # diff's: the input does not shrink, so a copy of it is the original's, to the letter
+        # what learn() reads from the original's runs, once, before the first answer's lines are compared
+        self.echoes = {}  # a line's compact key -> what each `<in>` in it stood for in the original's runs (None: any)
+        self.in_keys = []  # (compact key, key) of each line of the original's that holds `<in>`
+        self.places = set()  # the places (`file:line`) the original named outside the input
+        self.wild = []  # patterns of the lines that differed between the original's runs (wildcards)
+        self.anagrams = set()  # token bags of those lines that came in more than one order
+        self.canon_seen = set()  # the same for a set printed in more than one order (canon_sets)
+        self.error_printed = ''  # when numbered: the original's error as printed (other_numbers)
+        self.numbers = []  # when numbered: the numbers each of the original's runs said (numbers_said)
 
     def add(self, texts, original=True):
         """More runs: of the original (their first errors count too), or of another case that does
@@ -377,7 +386,7 @@ class Lines:
             self.first = [key for key in (firsts[0] if runs else [])
                           if all(key in first for first in firsts)]
             if self.numbered:
-                self.said = as_printed(parsed[0]) if parsed else ''
+                self.error_printed = as_printed(parsed[0]) if parsed else ''
                 self.numbers = [numbers_said(one, self.source) for one in parsed if one is not None]
             self.seen = seen
 
@@ -480,7 +489,7 @@ class Lines:
             if any(number != runs[0][at] and all(run[at] == runs[0][at] for run in runs)
                    for at, number in enumerate(numbers)):
                 return (f'says other numbers than the original (whittle masks numbers when it compares errors):\n'
-                        f'  original: {cut(self.said, 300)}\n'
+                        f'  original: {cut(self.error_printed, 300)}\n'
                         f'  answer:   {as_printed(parsed)}')
         return ''
 
@@ -1025,8 +1034,7 @@ def remains_of(part, whole, split_long=True, literal_word=None):
     '1,2,3'; see is_list_remains), so '15' of '-15', '50' of '1,50', '5' of '0.5' and '1.3' of '1.2.3' are other
     values. A value with no word left may go: ',' of '1,50' (and '.' of '1.5', which no rule of this shape can tell
     from it)."""
-    rest = iter(whole)
-    if not all(char in rest for char in part):
+    if not in_order(part, whole):
         return False
     if literal_word is not None and part != whole and not literal_remains(part, whole, *literal_word):
         return False  # a literal value with a word: '15' of '-15', '50' of '1,50', '1.3' of '1.2.3' are other values

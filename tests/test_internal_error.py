@@ -90,7 +90,7 @@ class InternalError(unittest.TestCase):
 
         def close_then_break(runner):
             closes(runner)  # the work folders go, as they must even here
-            runner.workspace.said.append('whittle: a line the end says of the user folders')
+            runner.workspace.not_put_back.append('whittle: a line the end says of the user folders')
             raise RuntimeError('close broke')
         handlers = {name: signal.getsignal(getattr(signal, name)) for name in ('SIGTERM', 'SIGINT')}
         stdout, stderr = io.StringIO(), io.StringIO()

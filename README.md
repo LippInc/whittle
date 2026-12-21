@@ -6,7 +6,7 @@
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
 
 **Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
-standard library only, nothing to install). It takes many minutes, not seconds: its tests start real processes
+standard library only, nothing to install). It takes about 30 minutes, not seconds: its tests start real processes
 (kills, Ctrl-C, timeouts, a busy machine). Every edge case whittle handles names its test
 ([Edge cases](#edge-cases-and-the-test-behind-each)); what it does not handle is under [Limits](#limits).
 
@@ -57,7 +57,7 @@ environment or code version; `check` tells whether a failure is stable.
 
 ```
 git clone https://github.com/LippInc/whittle && cd whittle
-python3 -m unittest discover -s tests                            # the test suite (many minutes)
+python3 -m unittest discover -s tests                            # the test suite (about 30 minutes)
 ```
 
 A price list with one bad price (`"1,50 EUR"`) crashes a script that totals it; whittle shrinks the list to the

@@ -461,6 +461,10 @@ class FormatsTest(unittest.TestCase):
         self.assertNotEqual(java, signature(JAVA.format(said='Empty CSV input')))
         self.assertEqual(java, signature('loading rows 1..5\n' + JAVA.format(said='Negative inventory quantity '
                                                                                     'prohibited')))  # a log line above
+        # the same without `Exception in thread "main"` (whose line names the statement again): the error's own
+        # name is where the message begins, and a plain line above it is not part of it
+        worker = 'java.lang.IllegalStateException: load failed\n\tat App.main(App.java:9)\n'
+        self.assertEqual(signature('loading rows 1..5\n' + worker), 'IllegalStateException: load failed in App.main')
         node = signature(NODE_ASSERT.format(said='Amount must be non-negative'))
         self.assertEqual(node, 'AssertionError [ERR_ASSERTION]: Amount must be non-negative in Object.<anonymous>')
         self.assertNotEqual(node, signature(NODE_ASSERT.format(said='File must not be empty')))
@@ -517,6 +521,10 @@ class FormatsTest(unittest.TestCase):
         bounds = signature(panic.format('index out of bounds: the len is 3 but the index is 5'))
         self.assertIn('index out of bounds', bounds)
         self.assertNotEqual(bounds, signature(panic.format('attempt to divide by zero')))
+        # a plain error line (Rust's panic reads the message itself): the message under the colon is at the
+        # margin, so only the colon keeps it — without it the signature would say only `ERROR: deploy aborted`
+        deploy = 'ERROR: deploy aborted:\nfailed to apply migration 0042: relation "orders" does not exist\n'
+        self.assertIn('failed to apply migration', signature(deploy))
 
     def test_an_exit_status_in_a_message_is_kept(self):
         called = ("subprocess.CalledProcessError: Command '['C:\\\\py\\\\python.exe', 'tool.py', 'C:\\\\t\\\\1\\\\ice.txt']' "
@@ -567,6 +575,18 @@ class FormatsTest(unittest.TestCase):
             ('panic: runtime error: index out of range [5] with length 3\n\ngoroutine 1 [running]:\nmain.main()\n',
              'panic: open data.txt: no such file or directory\n\ngoroutine 1 [running]:\nmain.main()\n',
              'panic: runtime error: index out of range [7] with length 2\n\ngoroutine 1 [running]:\nmain.main()\n'),
+            # a `--- ... ---` line between a program's frames (a log banner between two `at` frames) is a line
+            # between frames, not the statement of the frames under it
+            ('System.InvalidOperationException: load failed\n   at P.Parse() in C:\\a\\P.cs:line 3\n'
+             '   --- checking 3 sections ---\n   at P.Main() in C:\\a\\P.cs:line 7\n',
+             'System.InvalidOperationException: save failed\n   at P.Parse() in C:\\a\\P.cs:line 3\n'
+             '   --- checking 3 sections ---\n   at P.Main() in C:\\a\\P.cs:line 7\n',
+             'System.InvalidOperationException: load failed\n   at P.Parse() in D:\\b\\P.cs:line 4\n'
+             '   --- checking 3 sections ---\n   at P.Main() in D:\\b\\P.cs:line 8\n'),
+            # an exception named mid-line (caught and printed with a word before it), no frames
+            ('Could not finish: KeyError: missing price at row 3\n',
+             'Could not finish: KeyError: missing count at row 3\n',
+             'Could not finish: KeyError: missing price at row 9\n'),
         ]
         for one, other, again in pairs:
             self.assertNotEqual(signature(one), signature(other), one)
@@ -2777,6 +2797,11 @@ class MixedOutputTest(unittest.TestCase):
             sigs = {signature(text, scope) for text in spellings}
             self.assertEqual(len(sigs), 1, sigs)
             self.assertNotIn(root, next(iter(sigs)))
+            # a stack frame in another file of a run folder (pytest's conftest.py), spelled relatively: the run
+            # folder is the input's place there too, so the frame keeps its file and line as if run beside it
+            in_run = f'File "..\\..\\..\\..\\{root}\\777\\conftest.py", line 3, in pytest_pytest\n'
+            self.assertEqual(signature(in_run, scope),
+                             signature('File "conftest.py", line 3, in pytest_pytest\n', scope))
             # dotted module path form
             dot1 = f'ERROR: {root}.16988.test_invoice (unittest.loader._FailedTest)\n' \
                    + '-' * 70 + '\nModuleNotFoundError: No module named \'pytest\'\n'

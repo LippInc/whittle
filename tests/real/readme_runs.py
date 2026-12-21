@@ -45,7 +45,8 @@ KEEP = {'tests': 3, 'pytest': '$ python whittle.py', 'survey': 1, 'mutate': 2}  
 FIRST = {'ablation': 7}  # README shows only the command and its first N lines: the table's header and the price list's six rows
 MADE = ['list.mbox', 'list.whittled.mbox', 'counter.txt', 'tests/fixtures/prices.whittled.json']  # removed after the runs
 FACTS = {'2002', '3.9', '3', '15412', '159621', '151857', '50', '1', '2', '8', '0', '10', '20', '40', '64', '100',
-         '130', '16', '11', '100,000', '256', '120', '2,000', '70', '128', '95', '7', '106', '17'}
+         '130', '16', '11', '100,000', '256', '120', '2,000', '70', '128', '95', '7', '106', '17', '30'}
+# 30: the suite's minutes, measured on Windows with 22 threads (1,600 s quiet, 2,048 s beside five other heavy jobs)
 # 70 and 128 + N: exit codes in the exit table (a bug in whittle; stopped by signal N); 95 / 7 / 4 of 106 and 16 / 1 / 0
 # of 17: the held-out tallies, judged outside this repo (the held-out cases are not in it, so no run here prints them)
 # not results: the paper's year (2002), the oldest Python (3.9), the default --runs (3), issue numbers, git's rename

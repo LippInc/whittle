@@ -366,7 +366,8 @@ MUTANTS = [
     ('the answer check sees what the last run left', "            as_saved()\n            return here(str(self.path), self.alias)", "            return here(str(self.path), self.alias)", 'test_a_command_that_rewrites_its_input_finds_the_bug_and_the_input_comes_back'),
     ('an edit made during the first run written over', "                if untouched:  # someone else's change", "                if False:  # someone else's change", 'test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept'),
     ('an odd leftover of a run written over', "                if held is not None:\n                    aside = free_name(", "                if False:\n                    aside = free_name(", 'test_your_edit_while_a_command_that_rewrites_its_input_runs_is_never_lost'),
-    ('a changed input left without its original', "        if held == self.whole:\n            return ''", "        if True:\n            return ''", 'test_your_edit_during_the_first_run_of_a_command_that_leaves_its_input_is_kept'),
+    ('a changed input left without its original', "        if held == self.whole:\n            return ''", "        if True:\n            return ''",
+     'test_ctrl_c_during_the_first_run_keeps_your_edit_and_the_original_beside_it'),  # re-pointed 2026-12-21: the named test's first run ends, so the guard runs and unguarded() is never reached; only a stop during the first run goes without its backup
     ("what the runs leave noted as someone's edit", "                [digest(self.left)] if self.left is not None else [])", "                [])", 'test_a_hard_kill_while_the_command_rewrites_its_input_leaves_it_to_the_next_start'),
     ("diff's BAD not given its bytes again", "        self.guard(self.place)\n", "        pass\n", 'test_a_diff_whose_command_deletes_what_it_reads_leaves_good_and_bad_as_they_were'),
     ("an edit during the second run written over", "                    self.changed = True\n                    self.note()\n                    raise SystemExit(", "                    self.changed = False\n                    self.note()\n                    print(", 'test_your_edit_during_the_second_run_of_a_command_that_rewrites_its_input_stays_in_it'),
@@ -574,7 +575,8 @@ MUTANTS = [
     ('an answer not verified named whittled', "self.unverified = pathlib.Path(f'{self.stem}.unverified{ext}')", "self.unverified = pathlib.Path(f'{self.stem}.whittled{ext}')", 'test_an_answer_that_is_not_verified_is_1_and_named_unverified'),
     ('a checkpoint under the verified name', "write_file(self.initial_unverified, data)", "write_file(self.path, data)", 'test_ctrl_c_puts_the_original_back'),
     # about input items the answer dropped is no lost line and no pin (tests/test_ws.py)
-    ('generic last line read as telling', '               and not (names_no_cause(lines[i]) and not detailed(lines, i))]', '               and True]', 'test_generic_last_lines_are_weak'),
+    ('generic last line read as telling', '               and not (names_no_cause(lines[i]) and not detailed(lines, i))]', '               and True]',
+     'test_a_task_failed_line_under_makes_error_line_stays_off_the_target'),  # re-pointed 2026-12-21: the form stays weak either way; only which line is the target changes (see the test)
     ('detail under a generic line ignored', 'and not (names_no_cause(lines[i]) and not detailed(lines, i))]', 'and not names_no_cause(lines[i])]', 'test_short_specific_lines_are_not_weak'),
     ('a line that goes on read as generic', "if CAUSE_MARK.search(line) or line.rstrip().endswith(':'):", 'if CAUSE_MARK.search(line):', 'test_short_specific_lines_are_not_weak'),
     ('every short line weak', '        and all(word in FAIL_WORDS or word in GENERIC_WORDS for word in words)', '        and True', 'test_short_specific_lines_are_not_weak'),

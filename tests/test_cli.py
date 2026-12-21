@@ -2113,7 +2113,9 @@ class HostileTest(CliTest):
 
     def test_a_timeout_too_short_for_a_diff_says_to_raise_it(self):
         good, bad = self.write('good.txt', 'ok\n'), self.write('bad.txt', 'BOOM\n')
-        code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'pass')  # too short to start
+        # a command that cannot end in time: 'pass' could end in the moment between the timeout and the poll after it
+        # on a busy machine (whittle then reads its exit code), and the test failed now and then under load
+        code, out = whittle('diff', good, bad, '--timeout', '0.001', '--', PY, '-c', 'import time; time.sleep(5)')
         self.assertEqual(code, 3)
         self.assertIn('GOOD fails the same way too', out)
         self.assertIn('raise --timeout', out)

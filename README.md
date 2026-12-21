@@ -1,13 +1,14 @@
 # whittle
 
-[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux and Windows.
+[![tests](https://github.com/LippInc/whittle/actions/workflows/tests.yml/badge.svg)](https://github.com/LippInc/whittle/actions/workflows/tests.yml) CI runs the tests on Linux, macOS and Windows.
 
 **Find the smallest thing that still breaks it.** Give whittle something that fails and the command that shows the
 failure. It hands back the smallest piece that still fails *the same way*, and checks that before it says so.
 
 **Discipline: Precision.** One command runs the tests: `python3 -m unittest discover -s tests` (Python 3.9+,
 standard library only, nothing to install). It takes about 30 minutes, not seconds: its tests start real processes
-(kills, Ctrl-C, timeouts, a busy machine). Every edge case whittle handles names its test
+(kills, Ctrl-C, timeouts, a busy machine). For a first look, `python3 tests/edge_cases.py` runs only the tests the
+edge-case table names, in about 5 minutes. Every edge case whittle handles names its test
 ([Edge cases](#edge-cases-and-the-test-behind-each)); what it does not handle is under [Limits](#limits).
 
 A real regression, pytest [#15412](https://github.com/pytest-dev/pytest/issues/15412): `pytest.approx` started

@@ -2943,6 +2943,14 @@ class MixedOutputTest(unittest.TestCase):
         non_long_removable = [u for u, rem in groups if rem and u != [b'a']]
         self.assertEqual(non_long_removable, [])
 
+    def test_the_letters_round_keeps_a_run_of_16_whole_and_splits_a_run_of_17(self):
+        # the cap the README names: only a run of MORE than 16 letters or digits goes to bytes. Blind sample #19
+        # planted `>= 16`; no behaviour test failed, only the README-number check, which reads the code's text
+        self.assertEqual(letters(b'x = aaaaaaaaaaaaBOOM;'),
+                         [([b'x', b' ', b'=', b' ', b'aaaaaaaaaaaaBOOM', b';'], False)])
+        split = [piece for units, removable in letters(b'x = aaaaaaaaaaaaaBOOM;') if removable for piece in units]
+        self.assertEqual(split, [bytes([c]) for c in b'aaaaaaaaaaaaaBOOM'])
+
     def test_asyncio_task_number_and_reordered_set_match_in_lines_and_mask(self):
         # asyncio's Task-N numbers, and a set or dict printed in another order
         scope = InputScope(os.path.join(tempfile.gettempdir(), 'whittle-ws'), names=['jobs.json'])

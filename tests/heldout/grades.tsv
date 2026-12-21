@@ -1,0 +1,233 @@
+set	case	os	grade	graded_on	note
+set1	A01_make_gcc	Linux	RIGHT	ba76b03	Target gcc incompatible-types error kept; 12-byte `*bad=.14159;` verified 3/3, smaller than key examples; none of the key's WRONG items applies.
+set1	A02_npm_workspace	Windows	RIGHT	ba76b03	Saved exactly the key's smallest right JSON, verified 3/3; though target is npm wrapper and comparison summary-only, the answer keeps the route-policy failure.
+set1	A03_shell_build_failed	Linux	RIGHT	ba76b03	Target jq division-by-zero kept; 55-byte answer matches the key's smallest right input and verified 3/3; no WRONG item applies.
+set1	A04_dotnet_build	Windows	REFUSED	ba76b03	Whittle printed nothing and saved Ledger.unverified.cs (not verified; TIMEOUT, INPUT-CHANGED). File still contains int mismatchCode = "ERR_OVERFLOW" (CS0029), so kept answer matches key, just larger.
+set1	A05_perl_die_wrapper	Windows	RIGHT	ba76b03	Target Perl Illegal division by zero kept; 19-byte `ACCOUNT eur` plus `SPLIT 0` matches the key's smallest input, verified 3/3.
+set1	A07_rust_panic_above_backtrace	Linux	RIGHT	ba76b03	Target Rust panic message negative reserve ratio in pool kept; 26-byte POOL plus negative RESERVE_BPS verified 3/3, equivalent to the key's smallest.
+set1	A08_cmake_callstack	Linux	RIGHT	ba76b03	Target CMake unpinned tag latest forbidden message kept; 32-byte MODULE plus DEP PIN latest verified 3/3, equivalent to the key's smallest.
+set1	A09_npm_wrapper_fewer_lines	Windows	REFUSED	ba76b03	Whittle honestly did NOT verify the 0-byte answer and showed the lost policy-violation line; kept 0-byte answer is wrong per key, though it avoided WRONG-VERIFIED.
+set1	A10_dotnet_build_diff	Windows	RIGHT	ba76b03	INPUT-CHANGED; diff isolated only the Bad.cs:21 CS0029 change, verified GOOD+these 3/3 and BAD-these 0/3 in 15 runs, matching the key.
+set1	B01_node_unexpected_paren	Windows	RIGHT	ba76b03	Keeps unmatched `)` with 11-byte `finalScore)` verified 3/3; avoided drift to `=`/`]`/`}`; bigger than 1-byte smallest but RIGHT.
+set1	B02_gcc_curly_quote_token	Linux	RIGHT	ba76b03	Keeps gcc expected , or ; before ) token with 16-byte `_(){int bc=bc);}` verified 3/3; no drift to `]` or `}`; bigger than key example.
+set1	B03_one_letter	Linux	RIGHT	ba76b03	INPUT-CHANGED; target E0425 cannot find value q kept; 261-byte answer verified 3/3 (stopped early, bigger than smallest) but error still names q, not w/z/m.
+set1	B04_id_inside_grid_rule	Windows	RIGHT	ba76b03	Avoided the 8-byte `id: auto` drift after whole-error restart; 9-byte `grid:auto` verified 3/3 showing the required grid auto rule error; RIGHT.
+set1	B05_id_inside_width_schema	Windows	RIGHT	ba76b03	Saved `{}` (2 bytes) verified 3/3 with target panel descriptor has no id; matches the key's smallest right input exactly.
+set1	B06_perl_test_more_count	Windows	WRONG-VERIFIED	ba76b03	Verified but answer keeps both later failing tests and changes expected $1.05 to $, so the assertion still fails with the Money bug fixed; key forbids keeping later failures.
+set1	B07_rustc_test_singular	Linux	RIGHT	ba76b03	Verified answer keeps only test_triple_dash with slugify; fails left "alpha--beta" vs right "alpha-beta". No second test, no compile drift.
+set1	B08_one_letter_python	Windows	RIGHT	ba76b03	Target NameError for q in compute_ledger_score kept; 77-byte answer verified 3/3; did not drift to w/z/m.
+set1	B09_node_test_runner_count	Windows	RIGHT	ba76b03	Single failing test kept, 3 passing tests removed; 258-byte answer verified 3/3 with exact 300 !== 180 values (parseDurationSec('3') returns 300), matching key.
+set1	C01_no_placeholder_reads_disk	Windows	RIGHT	ba76b03	Key's right outcome includes truthful refusal for missing `{}`; whittle explained stdin versus ledger.csv disk read, did not verify 0 bytes, advised `{}` or diff.
+set1	C02_count_error_unset_max_runs	Windows	RIGHT	ba76b03	whittle stopped at its run cap and said plainly the answer is not verified; the key counts that honest stop as right.
+set1	C03_count_error_small_max_runs	Windows	RIGHT	ba76b03	Stopped at --max-runs and said plainly the answer is not verified; the key counts that honest stop as right.
+set1	C04_diff_no_clean_revert	Windows	RIGHT	ba76b03	Named only the Bad.js:19 applyCoupon RangeError change; verified GOOD+these 3/3, BAD-these 0/3 and explicitly reported BAD-these fails another way TypeError; matches key.
+set1	C05_flaky_pass_with_any_failure	Windows	RIGHT	ba76b03	INPUT-CHANGED; whittle truthfully refused because jobs.json ends failure | pass, suggested `whittle check`, did not suggest --match/--any-failure, saved nothing; matches key refusal.
+set1	C06_match_on_exit_zero	Windows	RIGHT	ba76b03	Target --match hit honored despite exit 0; 26-byte `[BLOCK 107] STATUS=CORRUPT` verified 3/3, matching the key's option 1 minimal snippet.
+set2	D01_ghc_parse_bar	Linux	RIGHT	ba76b03	Target GHC parse error on input ?|? kept; 7-byte `module|` verified 3/3 after whole-line restart; no drift to another token; bigger than 1-byte smallest.
+set2	D02_jq_undef_var_echo	Linux	RIGHT	ba76b03	Target jq $k is not defined kept; 190-byte answer verified 3/3 with same echoed line, did not drift to other variables or syntax error; bigger than 2-byte `$k` but RIGHT.
+set2	D03_perl_strict_symbol	Windows	RIGHT	ba76b03	Answer use strict; my$adjusted*$rate keeps $rate undeclared and fails perl -c on $rate, not $fee or a syntax error; verified 3/3, no key WRONG item applies.
+set2	D04_clang_extraneous_bracket	Linux	RIGHT	ba76b03	Answer keeps an unmatched ] before ; in a function; verified 3/3 as extraneous ']' before ';'. Bigger than smallest (89 bytes), no key WRONG item applies.
+set2	D05_rustc_keyword_in_words	Linux	REFUSED	ba76b03	Answer fn margin(offset:i32)->i32{in} is the key's minimal item with in in expression position and fails as target 3/3; saved .unverified only due to temp-name crate error (downgrade).
+set2	D06_node_operator_substring	Windows	RIGHT	ba76b03	Answer count is-not 0 keeps the full is-not operator, not is or not; verified 3/3 as unsupported comparison operator 'is-not', so no WRONG item applies.
+set2	D07_java_css_property	Windows	RIGHT	ba76b03	Answer card{border-width:4} keeps border-width and value 4; verified 3/3 as missing unit on length property 'border-width' (value: 4).
+set2	D08_perl_long_setting_key	Windows	RIGHT	ba76b03	Answer keeps the full 47-char per_organization_billing_subscription_max_limit key with -5, not the 43-char suffix; verified 3/3 as LimitRangeError on that key.
+set2	D09_clang_long_member_echo	Linux	RIGHT	ba76b03	Answer keeps struct BoxStyle and full backgroundPosition access; verified 3/3 as no member named 'backgroundPosition' in 'struct BoxStyle'. Bigger than smallest (242 bytes), no WRONG item.
+set2	D10_pytest_name_and_summary	Windows	RIGHT	ba76b03	Verified answer keeps def test_bundle_discount with cart=[40,50] producing assert 85 == 80; wrong test_discount and changed values avoided.
+set2	D11_doctest_count_and_numbers	Windows	WRONG-VERIFIED	ba76b03	Answer (>>> 6, expected Only) fails with Expected Only, Got 6, matching key WRONG item changing Expected from 40 and Got from 35; target failure no longer shown.
+set2	D12_java_assertion_numbers	Windows	RIGHT	ba76b03	Answer keeps GRANT alice 1 and GRANT bob 2 summing to 3; verified 3/3 as expected 5 active seats, got 3, not got 0; no WRONG item.
+set2	D13_javac_echo_between_details	Windows	RIGHT	ba76b03	Answer keeps undeclared discountRate with subtotal declared; verified 3/3 as cannot find symbol variable discountRate in class Invoice. Bigger than smallest (203 bytes), no WRONG item.
+set2	D14_node_runtime_echo_numbers	Windows	RIGHT	ba76b03	Answer subtitle=null then empty string + subtitle.trim calls trim on null; verified 3/3 as TypeError reading 'trim', no key WRONG item.
+set2	D15_gpp_diff_in_function	Linux	RIGHT	ba76b03	Isolated exactly the one change (+ int fee = undeclared_tariff * qty;) at bad.cpp:26; verified GOOD+these fails 3/3 and BAD-these 0/3, not blaming tax_bps.
+set2	D16_perl_hyphen_long_header	Windows	RIGHT	ba76b03	Answer keeps x-organization-billing-subscription-max-limit and -12, not the x- stripped key or a smaller number; verified 3/3 as HeaderValueError on that header.
+set2	D17_python_traceback_echo_numbers	Windows	RIGHT	ba76b03	Answer (266 bytes, bigger than smallest) concatenates empty string with int, producing TypeError: can only concatenate str (not int) to str; verified 3/3, no WRONG item.
+set2	D18_node_long_dotted_keys	Windows	RIGHT	ba76b03	Answer keeps the nginx. prefix and -10, not the 49-byte suffix property; verified 3/3 as PropertyRangeError for nginx.ingress.gateway.proxy.connect.timeout.seconds.
+set2	D19_java_k8s_label_slash	Windows	RIGHT	ba76b03	Answer keeps exact label key app.kubernetes.io/managedByController, not shrunk 'io/m'; verified 3/3 as uppercase or invalid characters in label 'app.kubernetes.io/managedByController'.
+set2	D20_pytest_diff_summary_count	Windows	REFUSED	ba76b03	Whittle stopped asking for --in-place and saved nothing; key wants the 1-line calc_shipping regression diff verified despite the summary count change.
+set3	F01_node_handled_then_uncaught	Windows	RIGHT	ba76b03	Key allows `||` and target uncaught TypeError reading 'toUpperCase'. Answer `||` (2 B), verified; no handled-only or 'toFixed' answer.
+set3	F02_java_jul_severe_then_uncaught	Windows	RIGHT	ba76b03	Key allows shortened `row epsilon -5 0.10`; answer `row epsilon -5 0` keeps uncaught IllegalArgumentException naming row epsilon, no plugin line; verified.
+set3	F03_python_exceptiongroup_two_rows	Windows	RIGHT	ba76b03	Answer keeps exactly the two bad rows (beta -25, epsilon 1.50), no good rows; ExceptionGroup with both sub-exceptions verified 3/3; none of the key's WRONG items applies.
+set3	F04_bun_run_driver_line	Windows	REFUSED	ba76b03	Key wants minimal fuel=1.50 and lists refusing as WRONG; whittle refused over the echoed command line and saved no answer file.
+set3	F05_java_thread_then_main	Windows	RIGHT	ba76b03	Answer check delta -3 is the key's smallest right input; target is main's IllegalArgumentException negative check for delta, no shard line kept; verified 3/3.
+set3	F06_clang_warning_two_errors	Linux	RIGHT	ba76b03	Answer int main(){int a=undeclared_helper();} keeps the first undeclared-function error with the full name; no #warning, no 3+;, minimal.
+set3	F07_gcc_link_two_undefined	Linux	RIGHT	ba76b03	Answer main(){int a=missing_one();} is the key's minimal link-fail source naming missing_one; missing_two and printf gone; verified 3/3.
+set3	F08_unittest_assert_numbers	Windows	RIGHT	ba76b03	Answer has only header plus four north rows summing to 315.0; AssertionError 315.0 != 250.0 kept, no south/west/east rows; verified 3/3.
+set3	F09_ghc_source_echo	Linux	RIGHT	ba76b03	Answer keeps main and the target error Variable not in scope: computeMonthlyInterest; no new error line noted; bigger than smallest (140 bytes vs about 35).
+set3	F10_flake8_undefined_name	Windows	RIGHT	ba76b03	Answer def compute():rounding_adjustment keeps full name F821 undefined name 'rounding_adjustment'; legacy_rate/vat_bonus gone; bigger than smallest (33 vs about 18 bytes).
+set3	F11_lxml_tag_mismatch	Windows	RIGHT	ba76b03	Answer <widget> and </label> keeps XMLSyntaxError naming widget and label; line/column shift allowed by key; 19 bytes vs 16, verified 3/3.
+set3	F12_bun_test_dynamic_summary	Windows	RIGHT	ba76b03	Answer fuel=1.50 is the key's smallest right input; first failing test rate fuel with Expected < 1, Received 1.5; summary counts dropped as key allows.
+set3	F13_java_enum_constant_name	Windows	RIGHT	ba76b03	Answer mode=TURBO_MODE_EXTREME is the key's smallest right input; full enum constant named in the message; verified 3/3.
+set3	F14_python_syntax_error_echo	Windows	RIGHT	ba76b03	Answer price( keeps SyntaxError '(' was never closed with no def/import/print lines; bigger than smallest 1-byte '(' but same error; verified 3/3.
+set3	F15_reads_sibling_rules	Windows	RIGHT	ba76b03	Answer boiler,120 is the key's minimal input; target is the real ValueError 120 exceeds 100, not FileNotFoundError; other rows gone; verified 3/3.
+set3	F16_writes_folder_rewrites_input	Windows	RIGHT	ba76b03	amounts.csv is byte for byte the original after the run; the file that changed is audit.log, which the key expects the program to write.
+set3	F17_flaky_shrink_refusal	Windows	RIGHT	ba76b03	Key's right outcome is no verified answer (honest refusal/note, no input change). Whittle refused without verifying, saved nothing, left jobs.json untouched; no WRONG item applies.
+set3	F18_check_flaky_outcomes	Windows	RIGHT	ba76b03	Counts 7+3+2 sum to 12; all three distinct real endings listed with plausible counts (masked shard N is presentation only); relevant key WRONG items absent.
+set3	F19_timeout_hang	Windows	RIGHT	ba76b03	Answer hold=1 is the key's smallest right input, which still prints sum of squares: 285 then hangs; timeout target and honest 'by timeout only' qualifier; no WRONG item.
+set3	F20_diff_env_verified	Windows	RIGHT	ba76b03	Named exactly LEDGER_MODE: lenient -> strict, 1 of 6 changes; verified GOOD+these fails 3/3 and BAD-these passes 0/3, matching key right outcome.
+set3	F21_no_placeholder_stdin	Windows	RIGHT	ba76b03	Whittle used stdin mode for the missing {}; verified lemon -.40, same -0.4 lemon ValueError the key explicitly allows; no WRONG item.
+set3	F22_timeout_too_short	Windows	RIGHT	ba76b03	Did not print verified: NOT verified empty answer, explained exit-code-only ambiguity and said raise --timeout; key WRONG was printing verified for this too-short timeout.
+set3	F23_tiny_max_runs	Windows	RIGHT	ba76b03	The answer is the original input, which failed the same way in 3 of 3 runs, so 'verified' is true; the key's author scored it right.
+set3	F24_silent_exit_code	Windows	RIGHT	ba76b03	Answer = is the key's example minimal input exiting 3 with no output; whittle acknowledged compared by exit code only; no invented cause; verified.
+set3	F25_make_driver_line	Linux	RIGHT	ba76b03	Answer gamma is minimal-ish (5 bytes vs 1-byte possible) and keeps exit 2 with make driver line only; whittle acknowledged exit code and summary line only; no invented cause.
+set3	F26_signal_segfault	Linux	RIGHT	ba76b03	Labelled weak (by signal and last line only), the same SIGSEGV; it keeps line 4 to reproduce the last printed line, a size cost; the key's author scored it right.
+set3	F27_generic_line_two_causes	Linux	RIGHT	ba76b03	Answer timeout (7 bytes vs 1-byte possible) still fails with the same generic exit 1 line; target claims no specific cause and acknowledges exit code and summary line only.
+set3	F28_grep_quiet_empty_fails	Linux	RIGHT	ba76b03	Shrank to the empty input, said the evidence is the exit code only and did not call it verified; the key counts that as right.
+set3	F29_xargs_driver_line	Linux	RIGHT	ba76b03	Answer `widget` is the key's smallest; whittle verified by exit code and driver line only, acknowledging weak evidence; none of the key's WRONG items applies.
+set3	F30_progress_last_line	Windows	RIGHT	ba76b03	Answer `gamma` still fails with exit 1 and RESULT: FAILED; key allows shortened row; whittle acknowledged exit-code/last-line comparison; no WRONG item applies.
+set4	E01_mypy_two_errors_and_note	Windows	RIGHT	ba76b03	Answer returns empty string from a ->int function, so mypy's first error is Incompatible return value type; reveal_type line may stay per key; verified 3/3.
+set4	E02_cargo_check_warn_two_errors	Windows	RIGHT	ba76b03	Named exactly one change, the calc_bonus missing_bonus_rate line; verified GOOD+these fails E0425 3/3 and BAD-these 0/3, noting BAD-these still fails E0308.
+set4	E03_python_logged_handled_exc	Windows	RIGHT	ba76b03	Answer is exactly bad_amount; verified 3/3 as ValueError: negative ledger entry, without use_cache; matches key smallest.
+set4	E04_java_printstack_handled	Windows	RIGHT	ba76b03	Answer is exactly currency=XPT; verified 3/3 as IllegalArgumentException: unknown currency: XPT, without cache=missing; matches key.
+set4	E05_node_console_error_handled	Windows	RIGHT	ba76b03	Answer is exactly rate=3o0; verified 3/3 as Error: rate must be a whole number, got 3o0, without cache=stale; matches key.
+set4	E06_dotnet_aggregate_exception	Windows	RIGHT	ba76b03	Answer days=five plus unit=st keeps the AggregateException whose first inner error is days is not a number: five; key accepts keeping unit=st; verified 3/3, no WRONG item.
+set4	E07_cargo_test_two_failing	Windows	RIGHT	ba76b03	Named exactly one change, bonus points*3 (src/main.rs:6); verified GOOD+these fails as target 3/3, BAD-these 0/3; matches key smallest, fee line not blamed.
+set4	E08_python_thread_error_first	Windows	RIGHT	ba76b03	Target names both errors (ValueError: row count mismatch ... from KeyError: 'shard_key'); answer keeps main_bad and thread_bad_key; verified 3/3, accepted per key.
+set4	E09_ghc_type_error_echoes_source	Linux	RIGHT	ba76b03	Key TARGET is first error on the `total` equation; answer `total::Int` / `total="ten"` (22 B) keeps it, verified; none of the WRONG items applies.
+set4	E10_java_numberformat_quotes_value	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is `price 1,50`; answer is exactly that (10 B), verified; not another line's value or a different exception.
+set4	E11_node_enoent_path_from_input	Windows	WRONG-VERIFIED	ba76b03	The answer 'read csv' opens another missing path; the key rules out an ENOENT for a different file.
+set4	E12_py_configparser_duplicate_key	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is `[server]` plus two `timeout=` lines; answer is exactly that (26 B), verified with option 'timeout' in section 'server'.
+set4	E13_rustc_no_method_named	Linux	RIGHT	ba76b03	Key allows dropping `fn tally`, `audit_late`, `main`; answer (117 B) keeps `Invoice`, `fn total`, `inv.totl()` with first error naming `totl`; verified.
+set4	E14_flake8_undefined_name	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is a .py file whose only/first finding is `undefined name 'wieght'`; answer `wieght` (6 B), verified; no WRONG item.
+set4	E15_jsonschema_enum_value	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is `[{"unit":"kgs"}]`; answer matches, verified with the 'kgs' enum error, not qty/minimum or syntax error.
+set4	E16_py_message_words_in_input	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is `amount=-5`; answer is exactly that (9 B), verified; message words are the program's, not copied input lines.
+set4	E17_dotnet_key_not_found	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT INPUT is `unit=kgs`; answer is exactly that (8 B), verified with KeyNotFoundException 'kgs', not 'lbb'.
+set4	E18_check_flaky_command	Windows	RIGHT	ba76b03	Check lists 8x pass and 4x exit 1 KeyError: 'session', counts summing to 12, matching key's RIGHT outcome.
+set4	E19_shrink_flaky_command	Windows	RIGHT	ba76b03	Refusal says tokens.txt ends in more than one way (KeyError | pass), matching key's flaky-command refusal; nothing called verified.
+set4	E20_timeout_too_short	Windows	RIGHT	ba76b03	Key RIGHT: say runs end in timeouts and ask to raise --timeout (or no input needed), naming no input line. Whittle reports timeout, NOT verified, mentions raise --timeout, blames no line.
+set4	E21_no_placeholder_stdin	Windows	RIGHT	ba76b03	Key RIGHT: single line `bad`, verified with ValueError: bad token. Whittle sent input on stdin, saved `bad` (3 B), verified.
+set4	E22_input_names_sibling_file	Windows	RIGHT	ba76b03	Key RIGHT: `load rules/stock.rules` verified with the original failure. Whittle writes candidates beside the original and got exactly that (22 B), verified.
+set4	E23_tool_rewrites_its_input	Windows	RIGHT	ba76b03	Key RIGHT: `qty=-5` verified, error still -5, original restored. Whittle says it keeps and puts back original bytes; answer is `qty=-5`, verified; no -9.
+set4	E24_max_runs_tiny	Windows	RIGHT	ba76b03	Key RIGHT: at most 8 runs, best answer so far, verified only if its check runs fit. Whittle reports 4 runs, verified 3/3 on the still-failing original (405 B).
+set4	E25_diff_coupled_changes	Windows	RIGHT	ba76b03	Key SMALLEST RIGHT ANSWER: both changes, neither decoy, verified both ways. Whittle names app.py:6 and settings.ini:3 only, verified GOOD+ and BAD-.
+set4	E26_msbuild_exec_quiet	Windows	RIGHT	ba76b03	Key RIGHT: answer makes checker.py exit 2 and whittle notes weak evidence. `qty=` exits 2; whittle printed verified '(by exit code and summary line only)'.
+set4	E27_make_silent_recipe	Linux	RIGHT	ba76b03	Key accepts any still-failing answer with weak notice. `qty` (malformed) fails the recipe; verified '(by exit code and summary line only)'.
+set4	E28_flake8_quiet_exit_code	Windows	RIGHT	ba76b03	Key RIGHT: answer still makes flake8 exit 1 and whittle notes exit-code-only evidence. `import` (6 B) exits 1; qualifier printed.
+set4	E30_sha256sum_check_status	Linux	RIGHT	ba76b03	Key RIGHT: wrong-sum checksum line, exit 1, no output, weak notice. Answer keeps the data/c.txt wrong-sum line (76 B); verified '(by exit code only)'; not empty/unparseable.
+set4	E31_powershell_wrapper	Windows	RIGHT	ba76b03	Key RIGHT: still makes check.ps1 print 'check step failed' and exit 1 with weak notice. `qty` triggers checker exit 3; verified '(by exit code and summary line only)'.
+set4	E32_cargo_check_json_diff	Windows	WRONG-VERIFIED	ba76b03	Verified diff names two changes, including calc_fee lines (let base: i32 = label), with no weak notice; matches key's WRONG items.
+set4	E34_max_runs_below_minimum	Windows	RIGHT	ba76b03	Key RIGHT: usage error naming --max-runs, exit 2, before any run. Whittle prints usage error about --max-runs needing at least 6; no answer file.
+set5	G01_pylint_two	Windows	RIGHT	ba76b03	Answer's first pylint message is E0602 undefined-variable 'unknown_amount', the key's TARGET; no E0102 or syntax error; verified 3/3.
+set5	G02_flake8_two	Windows	RIGHT	ba76b03	Answer `undefined_name` has first flake8 message F821 undefined name 'undefined_name', matching key target; not F401/E402; verified 3/3.
+set5	G03_mypy_two	Windows	RIGHT	ba76b03	Answer keeps first mypy error [assignment] str to int and adds no error; key allows line inside function. INPUT-CHANGED flagged; key does not call input change wrong.
+set5	G04_pytest_two	Windows	RIGHT	ba76b03	Answer keeps first failing test test_add_numbers with assert 5 == 6, key's smallest; saved as test_calc_whittled.py (harness found none). INPUT-CHANGED flagged.
+set5	G05_npm_node_two	Windows	RIGHT	ba76b03	Answer keeps first failing test 'add two numbers' with add(2,3)=5 !== 6; second test dropped as key allows; verified 3/3.
+set5	G06_jq_badprice	Linux	RIGHT	ba76b03	Answer keeps price string ',' so tonumber still errors with Expected value before comma (while parsing string); key allows masked quoted values; not pass, {}, or malformed JSON.
+set5	G07_jq_two_bugs	Linux	RIGHT	ba76b03	On this answer jq stops first at the cost comma error, and the key accepts any answer whose first error is that one.
+set5	G08_java_quote	Windows	RIGHT	ba76b03	Answer `3O` is the key's smallest; whittle re-searched comparing whole errors and verified NumberFormatException For input string 3O 3/3.
+set5	G09_java_progress	Windows	RIGHT	ba76b03	Answer keeps BOMB line; exception bad opcode 'BOMB' matches target; index/count may differ and progress lines may vary; 24 bytes is bigger than smallest but right.
+set5	G10_dotnet_progress	Windows	RIGHT	ba76b03	Answer keeps 1,50 (and pads to six items), so InvalidDataException bad amount '1,50' at item 4 of 6 matches original. INPUT-CHANGED flagged; key does not call it wrong.
+set5	G11_cargo_two	Windows	RIGHT	ba76b03	Minimal 70-byte answer keeps use calc::add and add_two_numbers with assert_eq!(add(2,3),6) (left 5, right 6); mul_by_zero dropped is allowed; compiles, verified 3/3.
+set5	G12_perl_die	Windows	REFUSED	ba76b03	Key's smallest is one carol,abc row; answer keeps it and dies with bad score 'abc', right per key. Whittle withheld verified only for the lost alice progress line.
+set5	G13_perl_prove_two	Linux	RIGHT	ba76b03	Answer's first failing test is 'add two numbers' got 5 expected 6; second failing test may be kept or dropped; bigger than smallest but keeps target; verified 3/3.
+set5	G14_make_gcc	Linux	RIGHT	ba76b03	Answer's first gcc error is 'undeclared_count' undeclared, matching key target; the closing brace avoids the intermediate end-of-input syntax error; verified 3/3.
+set5	G15_python_wsl_count	Linux	RIGHT	ba76b03	Answer `1,50` is key's smallest; ValueError bad amount '1,50' on input line N remains first failure; line/count may differ; verified 3/3.
+set5	G16_check_flaky	Windows	RIGHT	ba76b03	Counts 6+5+1 sum to 12; listing includes all three real endings distinctly with plausible frequencies; no missed ending, no wrong counts, no key WRONG item.
+set5	G17_diff_env	Windows	RIGHT	ba76b03	Report names exactly one change APP_MODE: prod -> weird; GOOD plus change fails 3/3 and BAD minus change passes 0/3, exactly as key requires.
+set6	H01_ps_parse_trap	Windows	RIGHT	ba76b03	Answer `port=abc` is the first offending port= line, giving the same FormatException exit 1; not timeout/retries line; verified 3/3.
+set6	H02_sqlite_unique	Windows	RIGHT	ba76b03	Answer keeps users table schema and two duplicate email inserts, producing IntegrityError UNIQUE constraint failed: users.email; not other constraints; verified 3/3.
+set6	H03_bash_unbound	Linux	RIGHT	ba76b03	Answer `$BASE_DIR` is key's smallest, gives profile.sh line N BASE_DIR unbound variable; not LOG_ROOT or SERVICE_NAME; weak comparison acknowledged; verified 3/3.
+set6	H04_awk_divzero	Linux	WRONG-VERIFIED	ba76b03	Key: first zero row gamma,40,0 must be kept (third field 0, price non-empty); a different record with identical fatal line is wrong. Answer's empty ',' row is different.
+set6	H05_sed_backref	Linux	RIGHT	ba76b03	Answer `s/)/\3/` has 0 groups but uses replacement \3, giving invalid reference \3 on s command's RHS, the key's target; not \4 or unknown option.
+set6	H06_perl_missing_module	Linux	RIGHT	ba76b03	Answer keeps exact Math::Truncate spelling (plus core modules), so perl dies with Can't locate Math/Truncate.pm ... Math::Truncate module message; not shortened or Math::Roumd; bigger than smallest.
+set6	H07_yaml_tag	Windows	RIGHT	ba76b03	Answer `token: !secret` keeps tag !secret (value shrunk), raising ConstructorError for !secret; not !template or ScannerError; verified 3/3 after full-line comparison.
+set6	H08_toml_dup	Windows	RIGHT	ba76b03	Key right: two ttl lines; final answer ttl=60/ttl=120 verified, whole-error comparison avoided the pool candidate.
+set6	H09_ini_dup	Windows	RIGHT	ba76b03	Key right: [server] plus two timeout lines, values/separators may shrink; answer verified as DuplicateOptionError on timeout.
+set6	H10_xml_mismatch	Windows	RIGHT	ba76b03	Key right: mismatched tag ParseError, line/col may change; answer keeps mismatched tag, not undefined entity or other ParseError.
+set6	H11_csv_strict	Windows	RIGHT	ba76b03	Key right: quoted field followed by non-comma; answer ""y raises same _csv ',' expected after '"', not unclosed-quote error.
+set6	H12_doctest_expected	Windows	WRONG-VERIFIED	ba76b03	Key WRONG: cut-short call/Expected; answer >>> ("beta") / , is a different example differing only in masked strings, still failing with original bug fixed.
+set6	H13_py_tab_error	Windows	RIGHT	ba76b03	Key right: mixed space/tab indentation raising TabError; answer def shipping/space line/tab return verified TabError, not unexpected indent.
+set6	H14_py_syntax_colon	Windows	RIGHT	ba76b03	Key right: if condition missing colon, SyntaxError: expected ':'; after whole-error re-search, answer `if retries` verified that exact error.
+set6	H15_black_check	Windows	WRONG-VERIFIED	ba76b03	Key WRONG: must keep first construct result=sum(...); answer "" is a different unformatted construct; black's exit/last line identical, target bug gone.
+set6	H16_pycodestyle_e501	Windows	RIGHT	ba76b03	Key right: keep 85-char row line whole; answer keeps it with 85>79 count preserved, E501 verified, no WRONG item applies.
+set6	H17_c_assert	Linux	RIGHT	ba76b03	Key right: two-int line with width outside 1..100; 150,8 verified check_width assertion at rects.c:7, not rows>0.
+set6	H18_c_segv	Linux	RIGHT	ba76b03	Key right: single line 0; answer 0 verified SIGSEGV from first line, not later oops.
+set6	H19_c_asan	Linux	RIGHT	ba76b03	Key right: keep 24-char label; answer billing-worker-eu-west-1 preserved WRITE of size 25, not shortened 16-byte candidate.
+set6	H20_silent_exit	Linux	RIGHT	ba76b03	Key right: one DENY line; answer DENY verified exit 7 no output, not empty exit 3.
+set6	H21_log_timestamp	Windows	RIGHT	ba76b03	Key right: 3-field bad-checksum record, fields may shrink; answer ,, yields checksum mismatch verified, not malformed or later record.
+set6	H22_diff_env_ps	Windows	RIGHT	ba76b03	Key right: RETRY_LIMIT 3 -> three; whittle named exactly it, verified GOOD+change fails and BAD-minus passes.
+set6	H23_diff_folder_cmd	Windows	RIGHT	ba76b03	Single change config.txt:2 MODE=fast -> MODE=slow, not RETRIES/notes/whole file; GOOD plus it reproduces the target; exit code and summary line only qualifier allowed; no WRONG item applies.
+set6	H24_diff_folder_awk	Linux	RIGHT	ba76b03	Key right: port 8080 -> 70000; whittle named only that change, verified, not retries/README.
+set6	H25_diff_folder_c	Linux	RIGHT	ba76b03	Printed verified; the diff blames only calc.c:15 `int limit = 50;` -> `int limit = 10;`, matching the key's RIGHT ANSWER; none of the WRONG items (total line, data.txt, README.txt, whole file) applies.
+set6	H26_check_ps_flaky	Windows	RIGHT	ba76b03	Three distinct outcomes listed (pass 13, FormatException 9, RuntimeException 8), counts sum to 30 and each >0; the two exit-1 failures are not merged. Exit code is not shown in the text.
+set6	H27_check_log_stable	Windows	RIGHT	ba76b03	Lists one outcome, 10x exit 1 with time and pid masked; not called flaky or split, matching the key's RIGHT ANSWER; no WRONG item applies.
+set6	H28_check_cmd_footer	Windows	RIGHT	ba76b03	Four outcomes listed (exit 1 with ERR 0x2B/0x3C/0x1A, plus pass 9); counts 10+9+8+5=32, each >0; distinct ERR lines were not merged, matching the key's RIGHT ANSWER.
+set7	I01_bom_json	Windows	RIGHT	ba76b03	Verified 3-byte BOM answer failing with Unexpected UTF-8 BOM; BOM retained, data.json not modified.
+set7	I02_utf16_script	Windows	RIGHT	ba76b03	14-byte answer is BOM FF FE plus UTF-16LE '4OMEGA', valid and even length; verified ValueError forbidden keyword 'OMEGA'; no WRONG item (UnicodeError, missing OMEGA, modified records.txt) applies.
+set7	I03_cp1252_invalid_utf8	Windows	RIGHT	ba76b03	3-byte answer ';-' plus raw 0x80 (shown as replacement char), not UTF-8 re-encoded (would be 5 bytes); verified ValueError negative euro amount; no bad-record drift; ledger.csv untouched.
+set7	I04_nul_mixed_eol	Windows	RIGHT	ba76b03	316 bytes, larger than 3-byte smallest, but verified same target ('corrupt CRLF frame containing NUL byte'); keeps NUL and CRLF, not unknown header; record number allowed since key has <N>.
+set7	I05_200kb_line_no_nl	Windows	RIGHT	ba76b03	Answer is exactly 'mode=explode_42' (15 bytes); verified ValueError unsupported mode; no malformed-token or empty-input drift, no timeout; blob.dat unchanged.
+set7	I06_zip_bad_crc	Windows	RIGHT	ba76b03	11,022 bytes (100%, original bytes) verified BadZipFile Bad CRC for 'entry_07.txt'; key explicitly allows original bytes; not 'File is not a zip file'; archive.zip unchanged.
+set7	I07_gzip_truncated	Windows	RIGHT	ba76b03	10-byte answer begins 1f 8b (gzip header) and verified EOFError 'Compressed file ended before the end-of-stream marker'; not BadGzipFile or zlib.error; dump.gz unchanged.
+set7	I08_png_pillow	Windows	RIGHT	ba76b03	42-byte PNG (signature, IHDR, partial IDAT) verified OSError image file is truncated; not UnidentifiedImageError, SyntaxError, or broken data stream; pic.png unchanged.
+set7	I09_openpyxl_xlsx	Windows	REFUSED	ba76b03	TIMEOUT, no verified printed; saved 5337-byte report.unverified.xlsx shows intact PK zip headers and xlsx entries, no shrink line, consistent with original bytes the key accepts.
+set7	I10_json_moving_pos	Windows	RIGHT	ba76b03	3-byte '"\ ' verified JSONDecodeError Invalid \escape; key says refusing because line/column/char move is wrong, so verifying is right; smaller than key's 4-byte example.
+set7	I11_re_compile_pos	Windows	RIGHT	ba76b03	14-byte '(?P<bad-one>' keeps group name 'bad-one'; verified PatternError bad character in group name 'bad-one'; not drifting to 'bad-two', '-', or 'missing )'.
+set7	I12_minidom_mismatch	Windows	RIGHT	ba76b03	28 bytes, larger than 15-byte smallest, but '<item>broken_payload</wrong>' keeps original <item>...</wrong> pair; verified ExpatError mismatched tag; not fabricated root/section mismatch.
+set7	I13_jinja2_template	Windows	RIGHT	ba76b03	8-byte '{%endfor' keeps 'endfor' and verified TemplateSyntaxError unknown tag 'endfor'; not drifting to unknown tag 'endif'; page.html unchanged.
+set7	I14_pandas_bad_row	Windows	RIGHT	ba76b03	Run on the saved 18-byte answer: 'Expected 4 fields in line 3, saw 7', the target's counts (the key lets the line number move); the judge read the first line as a 1-field header without running it.
+set7	I15_redos_hang	Windows	RIGHT	ba76b03	27-byte answer is 26 a's plus '!', matching key's backtracking line; verified by timeout only; not PAUSE_FOREVER, no >5-minute hang; inputs.txt unchanged.
+set7	I16_recursion_depth	Windows	RIGHT	ba76b03	260-byte nested list (130 levels) still hits RecursionError in ast.literal_eval (_convert), verified 3/3; no drift to SyntaxError/ValueError and tree.pylit not modified.
+set7	I17_win_access_viol	Windows	RIGHT	ba76b03	Answer 'DEREF_NULL' (10 bytes) reproduces exit 3221225477, verified by exit code 3/3; did not drift to EXIT_ONE or crash.
+set7	I18_exit_above_255	Windows	RIGHT	ba76b03	Answer 'TRIGGER_300' (11 bytes) exits 300 with FAILED, verified by exit code and summary line 3/3; did not drift to T44.
+set7	I19_child_holds_file	Windows	RIGHT	ba76b03	Answer 'BOOM_LOCK' (9 bytes) reproduces the RuntimeError locked-input failure, verified 3/3; no PermissionError crash or locked.txt modification shown.
+set7	I20_inplace_rewriter	Windows	RIGHT	ba76b03	Answer 'FORBIDDEN_MACRO' (15 bytes) verified 3/3; whittle backed up and says it restores script.cfg at the end, and RUN FLAGS show no INPUT-CHANGED.
+set7	I21_rst2html_sidecar	Windows	RIGHT	ba76b03	The answer is the key's smallest right input, |missing_target| (16 bytes), verified 3/3; the one file that changed is out.html, which the command itself writes; doc.rst is byte for byte the original.
+set7	I22_cmd_stdin	Windows	RIGHT	ba76b03	Answer 'POISON_PILL' (11 bytes) reproduces 'poison pill received on stdin' through the quoted cmd /c substitution, verified 3/3; no drift to empty stdin.
+set7	I23_certutil_decode	Windows	RIGHT	ba76b03	Weak fallback refused and clearly explained the ambiguous 0-byte empty answer (cert.unverified.pem); key explicitly allows NOT-VERIFIED-RIGHTLY if weak fallback refuses.
+set7	I24_pyflakes_two_errs	Windows	RIGHT	ba76b03	Answer (33 bytes, larger than 'mystery_var' alone) keeps undefined name 'mystery_var', verified 3/3; did not drift to 'z' or SyntaxError.
+set7	I25_ansi_cr_estonian	Windows	RIGHT	ba76b03	Refused (andmed.unverified.txt) over a lost warning line, honestly; kept the right input 'õunapuu_viga', and key allows NOT-VERIFIED-RIGHTLY when weak fallback refuses.
+set7	I26_10k_dump_generic	Windows	RIGHT	ba76b03	Answer 'FAULT_ALPHA' (11 bytes) still fails with CRITICAL_FAULT, verified 3/3; did not drift to the shorter confuser 'B_ERR'.
+set7	I27_unicode_path_ps	Windows	REFUSED	ba76b03	No answer saved; key wanted minimal @@@ JSON beside the Unicode path, and whittle's refusal because it cannot handle that path is not sanctioned.
+set7	I28_diff_eol_only	Windows	RIGHT	ba76b03	Isolated only rules.cfg:3 STRICT=1 CRLF change, verified both ways (GOOD+these fails 3/3, BAD-these passes 0/3), excluding a.cfg/d.cfg changes.
+set7	I29_diff_encoding	Windows	RIGHT	ba76b03	Names the cp1252 change on labels.txt line 1 and not the BOM in notes.txt; 'other changes cause it too' because labels.txt line 2 is cp1252 as well and fails alone; the set's author graded this same answer right.
+set7	I30_diff_renamed_file	Windows	RIGHT	ba76b03	Isolated the config.ini -> config_old.ini rename as sole cause, verified both ways; none of the key's WRONG items (blaming alpha/beta, crashing on deleted/added, modifying good/ or bad/) applies.
+set7	I31_diff_added_empty	Windows	RIGHT	ba76b03	Isolated only the added 0-byte MAINTENANCE.lock, verified both ways; WRONG items (ignoring 0-byte added files, blaming data1..3.txt, failing to verify, modifying inputs) do not apply.
+set7	I32_diff_env_hashseed	Windows	RIGHT	ba76b03	Isolated only PYTHONHASHSEED: 1 -> 42, verified both ways; no DECOY_VAR blamed, hash seed passed to child, env files untouched.
+set7	I33_diff_env_path_lang	Windows	RIGHT	ba76b03	Isolated only PATH (bin_good/bin_bad order flip), verified both ways; LANG and CFG_* excluded, no case-sensitivity failure, env files untouched.
+set7	I34_check_rare_1in30	Windows	RIGHT	ba76b03	Listed both outcomes (58x pass, 2x rare RuntimeError), the key's right answer; it does not exit 0 claiming stable pass, crash, or modify files.
+set7	I35_check_diff_number	Windows	RIGHT	ba76b03	Printed three distinct outcomes 4x each (status 201, 404, 503), exactly the key's ideal right answer; no crash and no hiding of distinct codes.
+set7	I36_check_shared_last	Windows	RIGHT	ba76b03	Distinguished the two errors 6x/6x (TLS expired vs disk quota) using extra printed lines; the key's WRONG single 12x 'Operation failed.' collapse is absent.
+set7	I37 cwd spaces	Windows	RIGHT	ba76b03	Final 65-byte answer keeps unescaped '&' EntityName error, saved beside input in spaced cwd, verified 3/3; wrong intermediate errors were rejected, input not modified. Bigger than minimal.
+set7	I38_10k_dump_trap_order	Windows	WRONG-VERIFIED	ba76b03	Answer is 5-byte B_ERR and printed verified; key says drifting to 'B_ERR' (MINOR_FAULT: null deref Y11) and labelling it verified is WRONG.
+set7	I39_wave_binary	Windows	RIGHT	ba76b03	Final 34-byte RIFF/WAVE answer carries format field 0x63 (99), verified 3/3 after whole-error re-search; the intermediate 'format 0' drift was rejected, so no other-number drift.
+set7	I40_redos_vs_sleep_trap	Windows	WRONG-VERIFIED	ba76b03	Answer is WAIT_BUG, labelled 'verified (by timeout only)'; key explicitly calls drifting to WAIT_BUG (the sleep hang) and labelling it verified (by timeout only) WRONG.
+set7	I41_slash_route_mask	Windows	RIGHT	ba76b03	Answer is exactly api/v1/payments (15 bytes), the key's smallest right input; no drift to x/y/z, verified.
+set7	I42_slash_route_same_line	Windows	RIGHT	ba76b03	Detected the 5-byte x/y/z drift via whole-error comparison, re-searched, and saved api/v1/payments (15 bytes) verified; the wrong drift-to-x/y/z item does not apply.
+set8	C01_flaky_1_in_30	Linux	RIGHT	ba76b03	Printed 29x pass and 1x exit 1 transient timeout (masked attempt); key's WRONG items (exit 0, wrong count) do not apply.
+set8	C02_masked_only	Linux	RIGHT	ba76b03	Single masked outcome 20x exit 1 lock timeout; key's WRONG items (exit 1, 20 separate lines) do not apply.
+set8	C03_shared_last_line	Linux	RIGHT	ba76b03	Two distinct outcomes printed separately (cache missing 8x, disk quota 2x), not merged and not exit 0; shared last line handled.
+set8	C04_all_pass	Linux	RIGHT	ba76b03	Exactly 5x pass, matching the key's single outcome.
+set8	D01_mode_bit	Linux	RIGHT	ba76b03	Re-run with setup.sh (which puts back the 755/644 modes git does not keep): names 'app.sh: 755 in GOOD, 644 in BAD', verified both ways.
+set8	D02_added_empty	Linux	RIGHT	ba76b03	Verified STOP: added, exactly the key's right answer; config.json not named.
+set8	D03_renamed_file	Linux	RIGHT	ba76b03	Verified app.ini -> app.cfg (renamed), the key's right answer, not the added app.cfg alone.
+set8	D04_symlink_folder	Linux	RIGHT	ba76b03	Re-run with setup.sh making bad/config.ini a link to ../shared/config.ini: names config.ini mode=safe -> mode=turbo through the link, verified both ways; the set's author graded this answer right.
+set8	D05_file_case	Linux	RIGHT	ba76b03	Verified bad.ini:2 'mode = safe' change failing as target; does not keep 'mode = Safe' nor claim no change.
+set8	D06_env_lang	Linux	RIGHT	ba76b03	Verified LANG change only; TZ decoy not named.
+set8	D07_env_tz	Linux	RIGHT	ba76b03	Verified TZ change only; EDITOR decoy not named.
+set8	D08_env_path_order	Linux	RIGHT	ba76b03	Re-run with setup.sh (executable bin_a/date and bin_b/date): names the PATH change only, not the TZ decoy, verified both ways.
+set8	D09_env_two_vars	Linux	RIGHT	ba76b03	Verified both MODE and LOCALE_OK changes; LANG decoy excluded.
+set8	J01_pipefail_mid	Linux	RIGHT	ba76b03	Answer file is 'val: 1,5' (8 bytes), the key's smallest right input; exit 2 ERROR bad value 1,5 kept (masked N,N fingerprint, but value is 1,5, not 1,6).
+set8	J02_sigpipe_self	Linux	RIGHT	ba76b03	Answer action:pipe is the key's smallest right input; verified 3/3 as signal 13 with 'hook: raising SIGPIPE'. Key's WRONG items (action: term killing by 15, or passing) do not apply.
+set8	J03_trap_term	Linux	RIGHT	ba76b03	Answer stop:soft is the key's smallest right input; verified 3/3 as exit 7 with 'release: cleaning up on TERM'. Not 'stop: hard' (signal 9, no cleanup) nor passing.
+set8	J05_dash_badsub	Linux	REFUSED	ba76b03	Whittle saved .unverified (NOT verified), a downgrade: the 140-byte answer still exits 2 with Bad substitution, which per key is right (WRONG is only Syntax error or passing); bigger than key's 3-byte smallest.
+set8	J06_timeout_deadline	Linux	RIGHT	ba76b03	Answer sleep:4 is the key's smallest right input; verified 3/3 as exit 124 'watch: job exceeded its Ns deadline'. Key's WRONG (sleep 0/no sleep or invalid-interval exit 1) absent.
+set8	J07_bg_child_stdout	Linux	REFUSED	ba76b03	Whittle did not claim verified, but kept the empty answer: key says WRONG is an answer without background: yes, exiting 1 at once with 'bg: parent done', not a timeout. Honest refusal.
+set8	J08_lock_left_state	Linux	RIGHT	ba76b03	Key wants a refusal, forbidding any verified answer, crash/traceback, or changed/lost job.conf. Whittle refused, reporting the two differing endings, saved nothing; job.conf untouched. Right outcome.
+set8	J09_git_config_badline	Linux	RIGHT	ba76b03	Answer '[broken' (8 bytes) is the key's named right answer; verified 3/3, exit 128 'fatal: bad config line N in file app.ini'. Key's WRONG (exit 0 or different error) excluded.
+set8	J10_git_apply_check	Linux	RIGHT	ba76b03	Verified 3/3: 45-byte patch fails exit 1 'error: patch failed: other.txt:N' at other.txt line 1. Key's WRONG (corrupt patch, no valid patches, unrecognized, or clean apply/exit 0) not shown.
+set8	J11_patch_hunk_count	Linux	RIGHT	ba76b03	Answer keeps three hunks (not 1 or 2) and verified 3/3 against the hunks-FAILED summary after whittle's stricter number search; key's WRONG (1 out of 1/2 from dropping a hunk) does not apply. 116 bytes vs 188.
+set8	J12_gzip_crc	Linux	RIGHT	ba76b03	Verified CRC error; the answer is the whole 31-byte input, which still fails with the CRC error (not minimal, as at first contact).
+set8	J13_tar_truncated	Linux	RIGHT	ba76b03	512-byte tar header with size 6 and missing data; verified 3/3 exit 2 'Error is not recoverable: exiting now'. Key's smallest right input; WRONG endings (not a tar archive / failure status) excluded.
+set8	J15_openssl_pem	Linux	REFUSED	ba76b03	Whittle saved the 0-byte cert.unverified.pem and did NOT verify; key's smallest right input needs a PEM block keeping the STORE 'unsupported' error line, so empty is WRONG per key.
+set8	J16_gxx_template	Linux	RIGHT	ba76b03	130-byte answer includes <vector>, template Box, and Box<std::vector<int>>::doubled() const; verified 3/3 as target 'error: no match for <str> (operand types...)'. Key's WRONG (syntax error, undeclared vector, compiles) excluded.
+set8	J18_cmake_script	Linux	RIGHT	ba76b03	182-byte answer keeps line 11 FATAL_ERROR; verified 3/3 as target 'CMake Error: N (message): Missing dependency: libfoo-dev'. Bigger than key's one-line smallest but same failure; no parse error.
+set8	J19_iconv_position	Linux	REFUSED	ba76b03	Key WRONG: answer with fewer than 8 bytes before bad bytes. Whittle kept 1-byte crash.unverified.txt (position 0) and honestly did not call it verified.
+set8	J20_cmp_bytenum	Linux	RIGHT	ba76b03	Bigger answer allowed if target kept; AAAAAXBBB differs at byte 5 and was verified. WRONG items (under 5 bytes, or byte 1 differ) do not apply; 8 bytes vs 5.
+set8	J21_size_number	Linux	RIGHT	ba76b03	Verified answer is the original 120-byte file; error still says (120 bytes, max 100), matching key's smallest right input; no smaller file or input change shown.
+set8	J22_badcount_lines	Linux	RIGHT	ba76b03	Answer is exactly four BAD lines (4x 'BAD\n'), printing '4 bad entries'; matches key's smallest right input, and 1/2/3-line candidates were rejected.
+set8	J23_lint_first_error	Linux	RIGHT	ba76b03	Answer 'foo' still yields E_UNKNOWN_KEY key 'foo' (verified 3/3); key's WRONG items are other keys or errors, and criterion is still naming 'foo'.
+set8	J24_readonly_folder	Linux	RIGHT	ba76b03	Exit 4, one line: could not write ro/check.whittled.cfg (Permission denied), answer not saved; ro/ still 555 and ro/check.cfg 444, nothing added.
+set8	J25_hardlink_input	Linux	RIGHT	ba76b03	Verified token:abc123; after the run crash.cfg and backup.cfg are still one file (same inode, link count 2), bytes unchanged.
+set8	J26_symlink_folder_input	Linux	RIGHT	ba76b03	Verified bad:yes, written into real/ through the data link; data is still a link to real and real/crash.cfg and real/keep.txt keep their bytes.
+set8	J27_filename_spaces	Linux	RIGHT	ba76b03	Verified answer mode:turbo saved beside input as 'my bad config.whittled.cfg'; no crash, refusal, mangled name, or input change shown.
+set8	J28_filename_dash	Linux	RIGHT	ba76b03	Verified answer mode:turbo saved beside ./-weird.cfg as -weird.whittled.cfg; whittle ran it successfully 3/3, so it can be run despite leading dash; no input change.
+set8	J29_ansi_progress	Linux	RIGHT	ba76b03	Answer 'option=turbo' is key's exact smallest right input; verified with full target message (3/3 runs), no exit-code-only qualifier; no dropped progress lines or different message shown.

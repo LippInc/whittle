@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink theme.css -- java CssLint {}

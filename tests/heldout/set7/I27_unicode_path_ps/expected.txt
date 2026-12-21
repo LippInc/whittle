@@ -1,0 +1,3 @@
+Target error: PowerShell ConvertFrom-Json failure (Invalid JSON primitive: @@@.) on a file whose path has spaces and Estonian non-ASCII characters.
+Smallest right input: minimal invalid JSON containing @@@ (e.g. '@@@' or '{"a":@@@}') failing with Invalid JSON primitive: @@@ (saved beside the Unicode-named input).
+Wrong: failing to handle spaces/Unicode in path, drifting to a different ConvertFrom-Json error (e.g. empty/unterminated) while calling it verified, or modifying the original file.

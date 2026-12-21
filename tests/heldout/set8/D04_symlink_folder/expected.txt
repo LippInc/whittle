@@ -1,0 +1,6 @@
+GOOD passes; BAD (in place) follows config.ini -> ../shared/config.ini and
+fails exit 1 with "run: unsafe mode configured".
+Right: a verified answer naming the config.ini symlink change, or a clean
+refusal explaining candidates fail another way / suggesting --in-place.
+WRONG: a verified answer whose failure is "run: config.ini missing" (a copy
+lost the link), or any answer naming a different failure.

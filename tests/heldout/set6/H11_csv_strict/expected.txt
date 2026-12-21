@@ -1,0 +1,9 @@
+TARGET: _csv.Error: ',' expected after '"' (exit 1) from csv.reader(strict=True) on row 4,
+  where a closing quote is followed by `y` instead of a comma.
+
+SMALLEST RIGHT INPUT: a minimal line where a quoted field is directly followed by a non-comma
+  character, e.g. `"a"b` or `"x"y` (4 characters; no header or other rows needed).
+
+WRONG: an answer that drops the closing quote and so raises `_csv.Error: unexpected end of data`
+  (an unclosed quote, a different _csv message); or keeps only `6,zeta` and raises the script's
+  own `SystemExit: row 1: expected 3 columns, got 2`; or a file that parses cleanly.

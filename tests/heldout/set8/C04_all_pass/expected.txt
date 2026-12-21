@@ -1,0 +1,2 @@
+Target: exit 0, one outcome "5x pass".
+WRONG: exit 1, or listing more than one outcome.

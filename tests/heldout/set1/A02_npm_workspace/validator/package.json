@@ -1,0 +1,7 @@
+{
+  "name": "validator",
+  "version": "1.0.0",
+  "scripts": {
+    "check": "node check_routes.js"
+  }
+}

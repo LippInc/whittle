@@ -1,0 +1,3 @@
+Target error: RuntimeError: locked input failure triggered (while a child process still holds the input file open on Windows for 1.5s).
+Smallest right input: 'BOOM_LOCK' (9-10 bytes), OR a clean refusal/error if Windows file locking blocks cleanup — without crashing whittle or modifying/losing locked.txt.
+Wrong: unhandled PermissionError traceback crash (exit 70 / Python traceback from whittle), modifying/deleting locked.txt, or verifying a wrong input.

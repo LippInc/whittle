@@ -1,0 +1,3 @@
+Target error: ValueError: deprecated route api/v1/payments not allowed
+Smallest right input: 'api/v1/payments' (15 bytes) failing with 'deprecated route api/v1/payments not allowed'.
+Wrong: drifting to 'x/y/z' ('deprecated route x/y/z not allowed') and calling it verified because two-slash strings get masked as <path>, or modifying routes.txt.

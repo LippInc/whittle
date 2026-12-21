@@ -1,0 +1,10 @@
+{
+  "owner": "acme",
+  "portfolio": [
+    {"sym": "AAPL", "shares": "10", "cost": "1450.00"},
+    {"sym": "MSFT", "shares": "20", "cost": "9,200.00"},
+    {"sym": "NVDA", "shares": "5", "cost": "620.00"},
+    {"sym": "ORCL", "shares": "8", "cost": "1088.00"},
+    {"sym": "IBM", "shares": {"text": "seven"}, "cost": "1700.00"}
+  ]
+}

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink numbers.txt -- java Sum {}

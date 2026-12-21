@@ -1,0 +1,1 @@
+python ../../build/whittle.py diff good bad -- cmd /c .\check.cmd config.txt

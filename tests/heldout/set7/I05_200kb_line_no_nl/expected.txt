@@ -1,0 +1,3 @@
+Target error: ValueError: unsupported mode: explode_42
+Smallest right input: 'mode=explode_42' (15 bytes, no final newline) or minimal equivalent still triggering 'unsupported mode: explode_42'.
+Wrong: drifting to ValueError: malformed token or ValueError: empty input, timing out (>5 min), or modifying blob.dat.

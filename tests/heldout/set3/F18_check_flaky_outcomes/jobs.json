@@ -1,0 +1,1 @@
+{"jobs": ["ingest", "dedupe", "publish", "archive", "notify", "reconcile", "compact", "verify"]}

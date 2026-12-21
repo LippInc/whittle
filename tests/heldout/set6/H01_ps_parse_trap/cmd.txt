@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink service.cfg -- powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1 {}

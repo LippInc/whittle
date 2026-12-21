@@ -1,0 +1,1 @@
+python ../../build/whittle.py diff good_shipping.py bad_shipping.py -- python -m pytest -p no:cacheprovider -q {}

@@ -1,0 +1,14 @@
+# Seat allocation ledger for workspace cluster
+AUDIT batch 3
+COMMENT region eu-central
+GRANT guest_reader 0
+AUDIT checkpoint 10
+COMMENT snapshot verified
+GRANT service_bot 0
+AUDIT revision 30
+GRANT alice 1
+COMMENT department finance
+GRANT observer 0
+AUDIT sync_ok 0
+GRANT bob 2
+COMMENT end_of_batch 0

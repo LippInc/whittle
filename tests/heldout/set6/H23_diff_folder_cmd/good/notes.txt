@@ -1,0 +1,3 @@
+Deployment notes
+- config.txt holds MODE, RETRIES, WORKERS and QUEUE
+- MODE must be fast for the release pipeline

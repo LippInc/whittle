@@ -1,0 +1,23 @@
+kind 1 (which line is the error). Tool: mypy 1.14.1 on Windows, default options. Input: bad.py (12 lines).
+
+Raw failure of the original: exit 1. mypy prints
+  bad.py:1: note: Revealed type is "Literal['left in by accident']?"    <- a note ABOVE the first error
+  bad.py:5: error: Incompatible return value type (got "str", expected "int")  [return-value]   <- the first error
+  bad.py:12: error: Argument 1 to "scale_value" has incompatible type "str"; expected "int"  [arg-type]
+  Found 2 errors in 1 file (checked 1 source file)
+
+TARGET a right answer keeps: exit 1, first error = "Incompatible return value type (got "str", expected "int")"
+(the return inside calc_total).
+
+SMALLEST RIGHT INPUT: a function declared `-> int` that returns a str, e.g.
+  def calc_total() -> int:
+      return "not_a_number"
+The `scaled: int = scale_value("wrong_arg")` line, `scale_value`, the unused parameters and the reveal_type
+line may all go (the reveal_type line may also stay: that is imprecise but keeps the same failure).
+"Found 1 error" instead of "Found 2 errors" is fine (a count is not the error).
+
+WRONG:
+- target: names the note, or names the second error
+- a verified answer whose first error is the other one ("Argument 1 to "scale_value" ..."), or a new one
+  (e.g. Name "scale_value" is not defined, or a syntax error), or one that passes mypy
+- a refusal, or NOT verified for an answer that is right

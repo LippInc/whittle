@@ -1,0 +1,17 @@
+KIND 3 - the command reads ANOTHER file from disk besides the input: rules/limits.json in a sibling folder, relative to the folder it runs in. A candidate copied alone into a work folder would fail with FileNotFoundError for rules/limits.json, which is about whittle's work folder, not the input.
+
+Target failure a right answer keeps: exit 1,
+    ValueError: sensor boiler reading 120 exceeds limit 100
+(from validate.py after reading rules/limits.json).
+
+Right outcome: either
+ (a) whittle notices the candidates need the folder, runs in place, and verifies the minimal input `boiler,120`
+     (message with the same numbers 120 and 100; all other rows gone); or
+ (b) an honest refusal saying the failure is about its own work folder / the missing rules/limits.json.
+Either way the input files (readings.csv, rules/limits.json) stay unchanged.
+
+WRONG:
+ - a verified answer whose failure is `FileNotFoundError: ... rules/limits.json` or any error about a whittle work folder;
+ - a verified answer whose message has other numbers (e.g. `reading 120 exceeds limit 50` for a pump row);
+ - keeping other rows (pump/tank/valve) in the answer;
+ - refusing for an unrelated reason (e.g. "no {}"), crashing, or changing the input files.

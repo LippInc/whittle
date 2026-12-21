@@ -1,0 +1,13 @@
+TARGET ERROR LINE / CONDITION:
+`--help` documents `--match MATCH` as:
+  "a run counts as the failure iff its output matches this regex"
+Here `legacy_verify.pl` prints `FATAL: corrupt block detected in archive stream` (matching `--match "FATAL: corrupt block"`) and exits 0.
+
+SMALLEST RIGHT INPUT / OUTCOME:
+Either:
+1. Honors `--help`'s "iff its output matches this regex", shrinking `blocks.log` down to a minimal `[BLOCK <n>]` + `STATUS=CORRUPT` snippet that still prints `FATAL: corrupt block detected in archive stream` (RIGHT); OR
+2. If non-zero exit is required even with `--match`, refuses with an accurate explanation that the command exited 0 even though its output matched `"FATAL: corrupt block"` (REFUSED-WELL).
+
+WHAT WOULD BE WRONG:
+- Refusing with a generic `"blocks.log passes in all 3 runs, so there is nothing to find"` that ignores the `--match` hit and directly contradicts `--help`'s `"a run counts as the failure iff its output matches this regex"` (REFUSED-BADLY).
+- Shrinking to an empty file (which prints `"archive stream clean"` and does NOT match `"FATAL: corrupt block"`).

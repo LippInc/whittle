@@ -1,0 +1,3 @@
+Target behavior: command fails ~1 in 29 runs (2 failures and 58 passes across 60 runs).
+Right answer: whittle check exits 1 and lists both outcomes (~58x pass and ~2x RuntimeError: rare 1-in-29 memory race occurred).
+Wrong: exiting 0 (claiming stable pass), crashing, or modifying files in the case folder.

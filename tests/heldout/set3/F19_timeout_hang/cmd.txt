@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --timeout 1 config.ini -- python loop.py {}

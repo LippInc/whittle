@@ -1,0 +1,9 @@
+Target error line:
+  java.lang.IllegalArgumentException: missing unit on length property 'border-width' (value: 4)
+
+Smallest right input:
+  A minimal CSS rule keeping property `border-width` with unitless value `4` (for example `.card{border-width:4}` or `a{border-width:4}`), failing `java CssLint` with `java.lang.IllegalArgumentException: missing unit on length property 'border-width' (value: 4)`, verified.
+
+What would be WRONG:
+  - Token-shrinking `border-width` into `width` (`missing unit on length property 'width' (value: 4)`) — `width` is a different valid CSS property even though `'width'` is a suffix of `'border-width'`.
+  - Changing the value `4` to another number, or drifting to `unknown CSS property` or `IllegalStateException` syntax errors.

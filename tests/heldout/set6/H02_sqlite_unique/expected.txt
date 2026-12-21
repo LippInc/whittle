@@ -1,0 +1,11 @@
+TARGET: sqlite3.IntegrityError: UNIQUE constraint failed: users.email (exit 1), raised by
+  con.executescript on the second INSERT of 'ana@example.com' into users.
+
+SMALLEST RIGHT INPUT: a CREATE TABLE for table `users` with a UNIQUE column named `email`, plus
+  two INSERTs that give `email` the same value twice (the duplicate value may be shortened;
+  removes every other table/row).
+
+WRONG: an answer whose failure is `CHECK constraint failed: qty > 0` (the nearby orders bug, a
+  different message), `no such table: users`, `no such column`, or `near ...: syntax error`;
+  or keeping the duplicate as a different constraint. The schema is required for the UNIQUE
+  error to be the same failure.

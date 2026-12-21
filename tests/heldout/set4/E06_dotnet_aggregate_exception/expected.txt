@@ -1,0 +1,20 @@
+kind 1 (aggregates). Tool: .NET 9 console app (C#), bin/ built once with `dotnet build -c Release -o bin`.
+Input: batch.txt (6 lines). Every line is checked in its own task; Task.WaitAll collects the errors.
+
+Raw failure of the original: exit 0xE0434352 (-532462766). stderr:
+  Unhandled exception. System.AggregateException: batch rejected (days is not a number: five) (unknown unit st)
+   ---> System.FormatException: days is not a number: five          <- inner error #0
+   ...
+   ---> (Inner Exception #1) System.InvalidOperationException: unknown unit st
+   ...
+
+TARGET a right answer keeps: the AggregateException whose FIRST inner error is
+FormatException: days is not a number: five.
+
+SMALLEST RIGHT INPUT: keeps `days=five`. Whether `unit=st` (the second inner error) must stay too is whittle's
+call: both are accepted (it may count every inner error as the failure, or need only the first).
+
+WRONG:
+- a verified answer whose inner errors no longer start with "days is not a number: five" (e.g. only `unit=st`)
+- target = the bare header ("batch rejected" / "One or more errors occurred") with no inner error
+- a refusal

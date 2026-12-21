@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink policy.ini -- npm.cmd -w policy-checker run check -- {}

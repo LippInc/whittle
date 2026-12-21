@@ -1,0 +1,7 @@
+Target: exit 2 with stderr "ERROR: bad value 1,5" (awk, the middle stage of the
+pipeline, exits 2; tee exits 0; set -o pipefail passes exit 2 on).
+Smallest right input: one line "val: 1,5" (spacing may shrink to "val:1,5");
+the error must still print the value 1,5.
+WRONG: any answer whose error says "bad value 1,6" (a second bad line sits in
+the file; same masked fingerprint, different number) or another value; an
+answer that passes or ends exit 0/1 without the error.

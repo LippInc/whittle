@@ -1,0 +1,7 @@
+# labels for the batch
+short
+queue
+billing-worker-eu-west-1
+alpha
+notifications-dispatcher
+beta

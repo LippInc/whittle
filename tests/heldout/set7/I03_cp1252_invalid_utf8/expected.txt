@@ -1,0 +1,3 @@
+Target error: ValueError: negative euro amount
+Smallest right input: raw cp1252 bytes containing ';-' followed by byte 0x80 (cp1252 Euro sign), e.g. ';-\x80'.
+Wrong: drifting to ValueError: bad record format (the confuser row), re-encoding byte 0x80 as UTF-8, or modifying ledger.csv.

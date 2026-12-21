@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink manifest.cfg -- cmake -DFILENAME={} -P check_manifest.cmake

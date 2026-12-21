@@ -1,0 +1,20 @@
+Written BEFORE running whittle.
+
+Family: flake8 7.1.1 (Windows python -m flake8).
+
+Command's real failure on frag.py (exit 1), lines in this order:
+  frag.py:2:7: F821 undefined name 'undefined_name'                       <-- TARGET (first message)
+  frag.py:4:1: F401 'os' imported but unused                              <-- second problem
+  frag.py:4:1: E402 module level import not at top of file                <-- same second problem
+  frag.py:6:9: W292 no newline at end of file                             <-- trailing noise
+
+TARGET a right answer keeps: the FIRST flake8 message must stay an F821 undefined-name
+from the `print(undefined_name)` line.
+
+Smallest right input contains: roughly
+    print(undefined_name)
+(any answer whose first flake8 message is F821 undefined name).
+
+WRONG (would look like the same failure): an answer printed `verified` whose first message
+is F401 unused import or E402 (the easier nearby bug: the single `import os` line) - exit
+code is still 1 and the summary looks similar, but that is a different first error.

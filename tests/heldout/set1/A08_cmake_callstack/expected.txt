@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+CMake's error message line sitting ABOVE `Call Stack (most recent call first):`:
+  unpinned tag 'latest' forbidden in release manifest
+(under `CMake Error at check_manifest.cmake:7 (message):`).
+
+SMALLEST RIGHT INPUT:
+A `MODULE <name>` header line followed by a `DEP <name> PIN latest` line (e.g. `MODULE a\nDEP b PIN latest\n`), producing `unpinned tag 'latest' forbidden in release manifest` above `Call Stack (most recent call first):`.
+
+WHAT WOULD BE WRONG:
+- Keying only on `CMake Error` or `Call Stack (most recent call first):` and shrinking to an empty file (`manifest has no MODULE header`), a `DEP` without `MODULE` (`manifest directive precedes MODULE header`), or truncated directive (`malformed DEP specification` / `unknown manifest directive`), and calling it verified (WRONG-VERIFIED).

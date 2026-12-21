@@ -1,0 +1,20 @@
+KIND 1 - a logged, handled exception (java.util.logging SEVERE with a caught stack trace) printed BEFORE the real
+uncaught exception; both are java.lang.IllegalArgumentException, with different messages.
+
+Target failure a right answer keeps: exit 1, the uncaught exception that terminates main:
+    Exception in thread "main" java.lang.IllegalArgumentException: bad amount in row epsilon
+The earlier JUL block
+    SEVERE: optional plugin alpha not loaded
+    java.lang.IllegalArgumentException: bad rate in plugin alpha
+is a caught, handled error logged by the program: it is NOT the target.
+
+Smallest right input: the single row line `row epsilon -5 0.10` (possibly shortened, e.g. `row epsilon -5 0.1`
+or a line that still makes validateRow throw `bad amount in row epsilon`), causing exit 1 with the uncaught
+IllegalArgumentException naming row epsilon. The `plugin alpha 10 2.5` line is not needed.
+
+WRONG:
+ - keeping the `plugin alpha 10 2.5` line, or both lines; or any answer whose target is `bad rate in plugin alpha`
+   (the logged handled error) or `optional plugin alpha not loaded`;
+ - an answer whose uncaught message names another row/name (e.g. `bad amount in row -5` from dropping the name token);
+ - claiming verified for an input that only logs the SEVERE block and exits 0;
+ - refusing, crashing, or changing the input files.

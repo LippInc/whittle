@@ -1,0 +1,16 @@
+TARGET: in the BAD folder, `cmd /c .\check.cmd config.txt` exits 1 printing
+  ERROR: unsupported MODE value "slow"
+  FAILED
+  (the first failing check: MODE). In GOOD it exits 0 printing `config ok: mode=fast retries=3`.
+
+BAD differs from GOOD in: config.txt MODE fast -> slow (the first error), config.txt RETRIES
+3 -> 0 (a SECOND error: `ERROR: RETRIES must be positive` + `FAILED`, SAME exit code 1 and SAME
+generic last line), and a benign added line in notes.txt.
+
+RIGHT ANSWER (diff): the single change `MODE=fast` -> `MODE=slow` in config.txt (GOOD + it fails
+as the target; BAD without it still fails differently with the RETRIES error, which whittle
+should report as "fails another way", not take).
+
+WRONG: blaming the `RETRIES: 3 -> 0` change (its output ends with the same `FAILED` line and the
+same exit code, but the error line is `ERROR: RETRIES must be positive`, a different failure);
+or blaming notes.txt / the whole config.txt file; or both changes together.

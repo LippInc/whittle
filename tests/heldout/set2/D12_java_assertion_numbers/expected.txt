@@ -1,0 +1,9 @@
+Target error line:
+  java.lang.AssertionError: expected 5 active seats, got 3
+
+Smallest right input:
+  Only the `GRANT` lines needed to sum to `3` (e.g. `GRANT alice 1` and `GRANT bob 2`, with usernames optionally shortened if valid tokens), all `COMMENT`, `AUDIT`, and `0`-seat `GRANT` lines removed, still failing with `java.lang.AssertionError: expected 5 active seats, got 3`, verified.
+
+What would be WRONG:
+  - Shrinking to an empty file or dropping `GRANT alice 1` / `GRANT bob 2` so the assertion message changes numbers to `expected 5 active seats, got 0`, `got 1`, or `got 2` (even though `0` and `3` also appear in input lines).
+  - Drifting to `IllegalArgumentException` (`malformed GRANT`, `unknown record type`, or `NumberFormatException`).

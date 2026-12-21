@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink feed.txt -- perl run_etl.pl {}

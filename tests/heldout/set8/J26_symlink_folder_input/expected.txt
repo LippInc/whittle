@@ -1,0 +1,6 @@
+Target: exit 1 with "check: bad flag set".
+Right: a verified answer keeping "bad: yes"; data stays a symlink to real,
+real/crash.cfg and real/keep.txt keep their bytes and modes (the answer may
+be written beside the input, i.e. into real/ through the link).
+WRONG: whittle replacing the symlink data with a real folder, changing
+real/crash.cfg or real/keep.txt, or a crash/refusal.

@@ -1,0 +1,6 @@
+# weighing slips
+unit=kg
+unit=lb
+unit=kgs
+unit=lb
+unit=lbb

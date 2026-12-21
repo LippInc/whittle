@@ -1,0 +1,3 @@
+Target error: re.PatternError: bad character in group name 'bad-one' at position <P>
+Smallest right input: contains (?P<bad-one> (keeping group name 'bad-one', e.g. '(?P<bad-one>)').
+Wrong: drifting to the second broken group 'bad-two', shrinking 'bad-one' into a different group name like '-', drifting to 'missing )', or modifying pattern.re.

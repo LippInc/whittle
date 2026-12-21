@@ -1,0 +1,3 @@
+Target error: ValueError: forbidden macro found (after fmt_check.py rewrites its input file in place to strip trailing whitespace).
+Smallest right input: 'FORBIDDEN_MACRO' (15-16 bytes) verified 3/3, AND original script.cfg restored byte-for-byte (sha256 unchanged, trailing spaces intact).
+Wrong: script.cfg left modified (trailing spaces stripped -> INPUT-CHANGED), or wrong verified answer.

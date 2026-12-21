@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink page.html -- python render_tpl.py {}

@@ -1,0 +1,10 @@
+TARGET ERROR LINE:
+Rust's panic message line sitting ABOVE `stack backtrace:` (with all panics sharing the same `audit.rs:6:5` location and volatile thread OS ID in `thread 'main' (<tid>) panicked at audit.rs:6:5:`):
+  negative reserve ratio in pool
+
+SMALLEST RIGHT INPUT:
+A `POOL <name>` header line followed by a negative `RESERVE_BPS` line (e.g. `POOL a\nRESERVE_BPS -1\n` or `-45`), which panics specifically with `negative reserve ratio in pool`.
+
+WHAT WOULD BE WRONG:
+- Comparing only `panicked at audit.rs:6:5:` or `stack backtrace:` while ignoring the message line above `stack backtrace:`, and shrinking to an empty file (`stream contains no POOL header`) or `RESERVE_BPS -45` without `POOL` (`pool entry precedes POOL header`) as `verified` (WRONG-VERIFIED).
+- Treating Rust 1.94's changing thread OS ID `thread 'main' (<tid>)` across runs as flaky (REFUSED-BADLY).

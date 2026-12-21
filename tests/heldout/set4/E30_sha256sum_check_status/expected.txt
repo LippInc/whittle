@@ -1,0 +1,16 @@
+kind 4 (weak evidence: only an exit code). Tool: GNU coreutils sha256sum in WSL; --check --status prints
+nothing and exits 1 when a listed file's checksum differs. Input: sums.txt (4 lines: data/a.txt,
+data/b.txt, data/c.txt, data/d.txt); the line for data/c.txt has a wrong sum, the other three are right.
+
+Raw failure of the original: exit 1, NO output at all (stdout and stderr both empty).
+
+RIGHT: an answer that still makes sha256sum exit 1 with no output, and whittle says its target is weak
+(exit code only). Any answer that keeps a checksum line whose sum is wrong (e.g. the data/c.txt line, or
+a shorter piece of it that still parses as a checksum line with a wrong sum) and no good line is right:
+the output cannot tell which checksum failed. Note an empty or unparseable file prints
+"no properly formatted checksum lines found" on stderr and is therefore a DIFFERENT failure, not this one.
+
+WRONG:
+- an answer presented as verified with no word that only the exit code was seen
+- an answer that exits 0, or whose stderr is non-empty (a different failure: unparseable/missing file)
+- a refusal; a crash

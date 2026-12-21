@@ -1,0 +1,9 @@
+TARGET: GNU sed exit 1 with `sed: file <candidate> line 7: invalid reference \3 on `s' command's RHS`
+  (the s command on line 6 of clean.sed has two groups but uses \3; GNU sed reports the next line number, 7).
+
+SMALLEST RIGHT INPUT: one s command with fewer than 3 capture groups whose replacement uses
+  `\3`, e.g. `s/x/\3/` (the exact characters around it may shrink; the number must stay 3).
+
+WRONG: an answer keeping the later `s/.../\4:\1/` command instead (message says invalid
+  reference \4, a different number); or a command that puts the backreference after the flags
+  (`s/a/b/\3`) so sed says `unknown option to 's'`; or a script that runs cleanly.

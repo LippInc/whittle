@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink bg.conf --timeout 2 -- bash bg.sh {}

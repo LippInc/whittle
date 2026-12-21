@@ -1,0 +1,3 @@
+Target error: OSError: image file is truncated
+Smallest right input: a PNG-headed binary (signature + IHDR + partial/empty IDAT) that still raises OSError: image file is truncated.
+Wrong: drifting to PIL.UnidentifiedImageError or SyntaxError or broken data stream, or modifying pic.png.

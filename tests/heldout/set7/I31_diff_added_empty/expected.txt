@@ -1,0 +1,3 @@
+Target error: RuntimeError: blocked by empty MAINTENANCE.lock
+Smallest right answer: isolates ONLY the added 0-byte file MAINTENANCE.lock (excluding data1..3.txt), verified both ways.
+Wrong: ignoring 0-byte added files, blaming data1..3.txt, failing to verify, or modifying good/ or bad/.

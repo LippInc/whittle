@@ -1,0 +1,5 @@
+Target: exit 1. Two outcomes: 29x pass, and 1x exit 1:
+"job: transient upstream timeout on attempt 30" (the attempt number is a
+number and may print masked or as 30).
+WRONG: exit 0 claiming every run passed, or counting the 30th run as a
+different failure (wrong count/exit code).

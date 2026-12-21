@@ -1,0 +1,3 @@
+Target error: UnicodeDecodeError when reading labels.txt as UTF-8 (because bad/labels.txt is cp1252).
+Smallest right answer: isolates the encoding change in labels.txt (excluding the harmless BOM change in notes.txt), verified both ways.
+Wrong: blaming notes.txt, crashing on non-UTF-8 bytes in diff, claiming no diff, or modifying good/ or bad/.

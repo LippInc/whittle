@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink feed.txt --timeout 0.02 -- python validate.py {}

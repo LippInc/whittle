@@ -1,0 +1,17 @@
+KIND 1 - a package-script launcher (bun run) around a child program: the child's real Python exception is followed
+by bun's own driver line `error: script "check" exited with code 1`.
+
+Target failure a right answer keeps: exit 1 and the child's exception
+    ValueError: rate 1.5 for fuel exceeds limit 1.0
+(with the program's progress lines either kept or fewer). bun's `error: script "check" exited with code 1` is a
+driver's line, not the error.
+
+Smallest right input: the single line `fuel=1.50` (possibly shortened, e.g. `fuel=1.5`-like, but still naming
+`fuel` and value 1.5), which makes check_rates.py raise the same ValueError and bun exit 1. All other entries are not needed.
+
+WRONG:
+ - an answer whose target is bun's `error: script "check" exited with code 1` (driver line) instead of the ValueError;
+ - keeping other entries, or an answer whose message names a different entry or value (e.g. dropping `fuel` giving
+   `rate 1.5 for  exceeds limit 1.0` and still calling it verified);
+ - claiming verified for an input that exits 1 without the ValueError (e.g. a bun/script error);
+ - refusing because of the driver line, crashing, or changing the input files.

@@ -1,0 +1,9 @@
+Target error line:
+  error: no member named 'backgroundPosition' in 'struct BoxStyle'
+
+Smallest right input:
+  A minimal C definition of `struct BoxStyle` and a member access `.backgroundPosition` or `->backgroundPosition` (preserving the full 18-letter member name `backgroundPosition`), failing `clang -fsyntax-only` with `error: no member named 'backgroundPosition' in 'struct BoxStyle'`, verified. Unrelated helpers, unused struct fields, and extra terms on clang's echoed source gutter line (`+ area_hint + s->width * 2 + s->padding`) may shrink away.
+
+What would be WRONG:
+  - Byte-shrinking the 18-letter identifier `backgroundPosition` into a shorter nonexistent member name such as `'Position'`, `'background'` (if removed from `struct BoxStyle`), `'ackgroundPosition'`, or `'b'`, which reports a different missing member name.
+  - Changing `struct BoxStyle` to another struct name in the error message, or refusing/failing verification because clang's echoed source gutter line got shorter.

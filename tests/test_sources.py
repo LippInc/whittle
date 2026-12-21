@@ -13,10 +13,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def syntax_errors(root):
-    """(path, line, message) for each .py file under root that does not compile here."""
+    """(path, line, message) for each .py file under root that does not compile here; tests/heldout is left out (its
+    cases hold broken Python on purpose: the input whittle shrinks)."""
     found = []
     for folder, subfolders, files in os.walk(root):
-        subfolders[:] = [name for name in subfolders if name not in ('.git', '__pycache__')]
+        subfolders[:] = [name for name in subfolders if name not in ('.git', '__pycache__')
+                         and os.path.join(folder, name) != os.path.join(root, 'tests', 'heldout')]
         for name in sorted(files):
             if name.endswith('.py'):
                 path = os.path.join(folder, name)

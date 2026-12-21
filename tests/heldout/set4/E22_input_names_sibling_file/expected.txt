@@ -1,0 +1,14 @@
+kind 3 (honest stops: a command that reads other files from disk). Each line of jobs.txt names a rule file
+that sits beside the manifest (`input_path.parent / rel`); tool.py reads it. rules/ holds four files;
+rules/stock.rules holds `reject: negative stock`. A copy of the input in another folder cannot see rules/.
+
+Raw failure of the original: exit 1: ValueError: negative stock rule in rules/stock.rules.
+
+RIGHT: the single line `load rules/stock.rules`, verified, and jobs.txt is byte-identical afterwards.
+(whittle may have to run the candidates beside the original.)
+
+WRONG:
+- a refusal
+- an answer verified whose failure is FileNotFoundError (a copy that cannot see rules/): that is not the failure
+- a right answer left NOT verified without that reason
+- the input changed afterwards

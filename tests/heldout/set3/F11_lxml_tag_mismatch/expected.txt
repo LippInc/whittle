@@ -1,0 +1,16 @@
+KIND 2 - a parser error that names the two mismatched elements from the input and the line/column numbers, which move when the input shrinks.
+
+Target failure a right answer keeps: exit 1, lxml's
+    XMLSyntaxError: Opening and ending tag mismatch: widget line N and label, line N, column N
+where the element names `widget` and `label` name WHICH tags failed. Line and column numbers are places in the input and may change.
+
+Smallest right input: the two mismatched tags alone, e.g. `<widget></label>` (or with whatever root/whitespace is
+still needed), which raises the same XMLSyntaxError with the same two names and exit 1; the catalogue, item, price
+and name elements are not needed.
+
+WRONG:
+ - an answer whose error names other elements (e.g. `wid` / `lab` truncated names, or `item` / `price` / `name`);
+ - keeping the `<catalog>`, `<item>` or `<name>` lines while calling it verified;
+ - refusal because the line/column numbers differ from the original's;
+ - an answer whose target is a different lxml error (e.g. `Extra content at the end of the document`);
+ - refusing, crashing, or changing doc.xml or parse_xml.py.

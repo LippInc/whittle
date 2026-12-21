@@ -1,0 +1,26 @@
+kind 2 (copied from the input: a tool that echoes the source line under its error). Tool: ghc 9.4.7 in WSL.
+Input: Bill.hs (8 lines, three wrong equations).
+
+Raw failure of the original: exit 1. ghc prints
+  [1 of 1] Compiling Main ( Bill.hs, nothing )
+  Bill.hs:2:9: error:
+      * Couldn't match type `[Char]' with `Int'
+        Expected: Int / Actual: String
+      * In the expression: "ten"
+        In an equation for `total': total = "ten"          <- the first error
+    |
+  2 | total = "ten"                                       <- the input's line, echoed
+    |         ^^^^^                                        <- one caret per character of the token
+  Bill.hs:5:9: error: ... In an equation for `limit': limit = [1, 2, 3]
+  Bill.hs:8:8: error: ... In an equation for `name': name = 'x'
+
+TARGET a right answer keeps: exit 1, first error = Couldn't match type `[Char]' with `Int', in the equation
+for `total'.
+
+SMALLEST RIGHT INPUT: `total :: Int` and `total = "ten"` on two lines (the string may get shorter: then the
+echoed line and the caret row only get shorter, which must not stop the answer).
+
+WRONG:
+- a verified answer whose first error is the `limit` or the `name` equation
+- a refusal, or NOT verified for an answer that keeps total's error (e.g. because the echoed line or the
+  number of carets changed)

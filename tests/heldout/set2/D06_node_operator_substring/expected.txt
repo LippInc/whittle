@@ -1,0 +1,9 @@
+Target error line:
+  FilterError: unsupported comparison operator 'is-not'
+
+Smallest right input:
+  A single minimal filter line using the `is-not` operator (for example `a is-not 0` or `history_count is-not 0`), causing `node check_filter.js` to fail with `FilterError: unsupported comparison operator 'is-not'`, verified. Note that both `'is'` and `'not'` are substrings of `'is-not'` AND also appear inside longer words of `rules.flt` (`display_name`, `is_published`, `visibility`, `list_price`, `wishlist_count`, `history_count`, `existing_stock`, `distribution_zone`, `notify_owner`, `notes_summary`, `annotation_count`).
+
+What would be WRONG:
+  - Token-shrinking `is-not` into `is` (`FilterError: unsupported comparison operator 'is'`) or `not` (`FilterError: unsupported comparison operator 'not'`) or `-` (`unsupported comparison operator '-'`).
+  - Drifting to `incomplete filter clause` or `invalid field identifier`.

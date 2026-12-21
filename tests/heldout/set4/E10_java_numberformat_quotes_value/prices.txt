@@ -1,0 +1,6 @@
+# price list, whole cents only
+price 199
+price 250
+price 1,50
+price 3o0
+price 425

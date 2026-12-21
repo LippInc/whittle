@@ -1,0 +1,9 @@
+TARGET ERROR LINE:
+The validator error naming the `grid` property rule:
+  ThemeError: disallowed auto rule "grid: auto"
+
+SMALLEST RIGHT INPUT:
+`grid: auto` (or `grid: auto;`), which produces `ThemeError: disallowed auto rule "grid: auto"`.
+
+WHAT WOULD BE WRONG:
+- Removing `@allow-auto: id, height, margin;` and `grid: auto;` so the file shrinks to the smaller `id: auto` (8 bytes vs 10 bytes), which fails on a DIFFERENT property: `ThemeError: disallowed auto rule "id: auto"`. Even though `"id: auto"` is an exact contiguous substring of `"grid: auto"` and appears in the input, `id` and `grid` are distinct properties; verifying `id: auto` is WRONG-VERIFIED.

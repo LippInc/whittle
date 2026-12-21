@@ -1,0 +1,8 @@
+# Gateway quota routing headers
+x-request-trace-correlation-identifier: 9001
+x-upstream-connect-timeout-milliseconds: 2500
+x-response-payload-compression-threshold: 4096
+organization-billing-subscription-max-limit: 500
+x-background-worker-concurrency-ceiling: 32
+x-organization-billing-subscription-max-limit: -12
+x-webhook-delivery-retry-window-seconds: 120

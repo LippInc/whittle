@@ -1,0 +1,9 @@
+Target error line:
+  TypeError: can only concatenate str (not "int") to str
+
+Smallest right input:
+  A minimal Python expression concatenating a `str` and an `int` with `+` (such as `""+1` or `headline=""+(active_total)`), failing `python` with `TypeError: can only concatenate str (not "int") to str`, verified. Python 3.13 echoes the crashing source line (`headline = "Batch 2026 [" + ... + (active_total + 100) + " records"`) and `~~~^~~~` caret underline in the traceback; shrinking that echoed line (including removing `2026` and `100` from it) is expected and valid.
+
+What would be WRONG:
+  - Drifting to a different `TypeError` (e.g. `unsupported operand type(s) for +: 'int' and 'str'` by flipping operand types to `int + str`, or concatenating `"NoneType"` / `"list"` instead of `"int"`), `NameError`, or `SyntaxError`.
+  - Refusing to shrink the echoed source line or marking the shrunk file NOT verified because `2026`, `100`, or the `~~~^~~~` caret span on Python's echoed traceback line changed.

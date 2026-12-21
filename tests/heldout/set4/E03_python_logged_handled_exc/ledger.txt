@@ -1,0 +1,22 @@
+# Ledger batch 2026-12-20
+use_cache
+entry 001 ok 100 USD
+entry 002 ok 250 USD
+entry 003 ok 175 EUR
+entry 004 ok 420 GBP
+entry 005 ok 88 USD
+entry 006 ok 910 EUR
+entry 007 ok 12 USD
+entry 008 ok 540 USD
+entry 009 ok 330 EUR
+bad_amount
+entry 010 ok 64 USD
+entry 011 ok 715 USD
+entry 012 ok 190 EUR
+entry 013 ok 405 GBP
+entry 014 ok 220 USD
+bad_currency
+entry 015 ok 310 EUR
+entry 016 ok 95 USD
+entry 017 ok 140 USD
+entry 018 ok 500 EUR

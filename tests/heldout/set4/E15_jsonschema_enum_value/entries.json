@@ -1,0 +1,8 @@
+[
+  {"unit": "kg", "qty": 3},
+  {"unit": "lb", "qty": 2},
+  {"unit": "kg", "qty": 10},
+  {"unit": "kgs", "qty": 3},
+  {"unit": "lb", "qty": 0},
+  {"unit": "kg"}
+]

@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink "books list.xml" -- powershell -NoProfile -Command "$ErrorActionPreference='Stop'; [xml](Get-Content -LiteralPath '{}' -Raw -Encoding UTF8) | Out-Null"

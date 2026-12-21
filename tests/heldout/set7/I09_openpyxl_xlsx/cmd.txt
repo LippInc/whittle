@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink report.xlsx -- python check_xlsx.py {}

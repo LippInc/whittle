@@ -1,0 +1,3 @@
+Target error: exit code 300 (above 255; 300 % 256 == 44) with stderr 'FAILED'.
+Smallest right input: 'TRIGGER_300' (11 bytes) exiting with code 300 (or NOT-VERIFIED-RIGHTLY if weak fallback declines to verify generic 'FAILED').
+Wrong: drifting to 'T44' (exit 44) and calling it verified (e.g. if exit code were truncated mod 256), or modifying jobs.txt.

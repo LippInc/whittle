@@ -1,0 +1,7 @@
+kind 3 (honest stops: a command with no {}). The command has no placeholder, so each candidate must arrive
+on stdin; stdin_tool.py reads stdin and raises ValueError: bad token on a line `bad`. Input: feed.txt (25 lines).
+
+RIGHT: the single line `bad`, verified (exit 1: ValueError: bad token).
+
+WRONG:
+- a refusal; an empty answer; NOT verified for a right answer; a crash

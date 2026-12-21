@@ -1,0 +1,4 @@
+Target: exit 1. TWO outcomes, 5x each: one "ERROR: cache entry missing:
+session" and one "ERROR: disk quota exceeded", both followed by the shared
+last line "FATAL: worker aborted", exit 1.
+WRONG: one merged outcome (because the last line is shared), or exit 0.

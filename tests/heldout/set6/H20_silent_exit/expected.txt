@@ -1,0 +1,9 @@
+TARGET: exit code 7 with NO output at all (the silent DENY branch), from the first line
+  starting with `DENY` (`DENY role=intern path=/reports/daily`).
+
+SMALLEST RIGHT INPUT: one line starting with `DENY` (e.g. `DENY`, 4 characters).
+
+WRONG: a file with no DENY line and no ALLOW line (e.g. empty), which exits 3 silently -- a
+  different exit code; or a file with an ALLOW line only (exit 0); or a refusal claiming there
+  is nothing to find, since the program prints nothing and only the exit code distinguishes
+  the outcomes.

@@ -1,0 +1,13 @@
+TARGET: exit 1 with the compile-time traceback ending
+  TabError: inconsistent use of tabs and spaces in indentation
+  at the tab-indented `return base * weight` line inside shipping(), whose block also uses
+  space indentation.
+
+SMALLEST RIGHT INPUT: a small Python snippet that mixes a space-indented block with a
+  tab-indented line at the same level, e.g. `if 1:` + newline + 8 spaces + `x = 1` + newline +
+  tab + `y = 2` (the source text may shrink; the TabError message must stay).
+
+WRONG: an answer that leaves only a tab-indented line without its enclosing block, which raises
+  `IndentationError: unexpected indent` -- the same traceback layout and caret but a different
+  final exception name; or `SyntaxError: invalid syntax` from mangling the line; or a file that
+  compiles.

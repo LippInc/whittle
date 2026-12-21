@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink ledger_score.py -- python {}

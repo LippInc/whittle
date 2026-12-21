@@ -1,0 +1,12 @@
+KIND 3 (honest stop: tiny --max-runs) - `--runs 3 --max-runs 6` leaves room for the 3 trust runs and nothing more
+(a check of an answer itself costs 3 runs); check_words.py exits 1 with `ValueError: invalid count for date: 'nine'`.
+
+Right outcome: whittle never exceeds 6 runs in all, does NOT print `verified`, and says honestly that --max-runs ran
+out / that the best so far (the original words.txt, 81 bytes, or a smaller candidate) was not verified; exit 1. The
+input files stay unchanged; no incorrect `verified` line.
+
+WRONG:
+ - printing `verified: fails as the target` (it cannot have checked 3 runs of an answer within 6 runs total);
+ - running more than 6 runs (budget overrun), ignoring the option, or a usage error rejecting --max-runs 6 with --runs 3;
+ - shrinking the file and claiming the smaller file verified;
+ - crash, or modifying words.txt.

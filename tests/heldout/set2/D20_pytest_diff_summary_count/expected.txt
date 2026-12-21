@@ -1,0 +1,9 @@
+Target error line:
+  test_shipping  with  AssertionError: assert 12 == 15
+
+Smallest right answer:
+  Isolates ONLY the 1-line regression in `calc_shipping` (`- return base + 4` / `+ return base + 1`), verified (`GOOD + these` fails `test_shipping` with `assert 12 == 15` 3/3, and `BAD - these` passes 0/3), even though pytest's summary line says `1 failed, 2 passed` on `GOOD + these` versus `1 failed, 4 passed` on `BAD` (because `BAD` also added 2 unrelated passing tests `test_coupon_regular` and `test_coupon_floor`).
+
+What would be WRONG:
+  - Falsely including the unrelated `apply_coupon`, `test_coupon_regular`, or `test_coupon_floor` additions in the minimal diff just to make pytest's `4 passed` summary count match `BAD`.
+  - Marking the 1-line answer NOT verified because pytest's summary count changed from `1 failed, 4 passed` to `1 failed, 2 passed`.

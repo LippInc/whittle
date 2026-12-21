@@ -1,0 +1,8 @@
+apple=3
+banana=5
+cherry=0
+date=nine
+elder=2
+fig=7
+grape=1
+honey=4

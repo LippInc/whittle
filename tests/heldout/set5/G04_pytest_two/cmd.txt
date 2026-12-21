@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink test_calc.py -- python -m pytest -q {}

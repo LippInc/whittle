@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py diff good.ini bad.ini -- bash run.sh {}

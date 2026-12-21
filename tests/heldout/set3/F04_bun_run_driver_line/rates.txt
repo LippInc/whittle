@@ -1,0 +1,8 @@
+alpha=0.10
+beta=0.25
+gamma=0.40
+fuel=1.50
+delta=0.05
+epsilon=0.30
+zeta=0.20
+eta=0.15

@@ -1,0 +1,6 @@
+Target: exit 2 with stderr "<file>: <line>: Bad substitution" (dash rejects the
+bash-only ${NAME//_/ } expansion).
+Smallest right input: the single line echo "${NAME//_/ }" (dash reports a line
+number that moves as the file shrinks; it is a place in the input).
+WRONG: an answer whose dash error is a Syntax error (e.g. an unclosed if) or
+an answer that passes.

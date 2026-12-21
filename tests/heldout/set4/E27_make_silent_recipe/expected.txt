@@ -1,0 +1,16 @@
+kind 4 (weak evidence: a driver's line only).
+Tool: GNU make 4.3 in WSL with -s; the recipe hides everything checker.py says and exits 1 whatever went wrong.
+checker.py prints nothing: it exits 2 when a `qty=` value is not a number (a rule broken), 3 when a line has
+no `=` (malformed), else 0. Input data.txt (8 lines): `qty=five` breaks the rule; `no_equals_here` is the
+malformed line at the end.
+
+Raw failure of the original: exit 2, ONE line:
+  make: *** [Makefile:5: check] Error 1
+
+RIGHT: an answer that still makes the recipe fail, and whittle says its target is weak (the driver's line
+alone). Which line it keeps (`qty=five`, or the malformed `no_equals_here`) is more than anyone can tell
+from this output: both are accepted, with that notice.
+
+WRONG:
+- an answer presented as verified with no word that the evidence is only make's line
+- an answer that passes; a refusal; a crash

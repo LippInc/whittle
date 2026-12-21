@@ -1,0 +1,11 @@
+kind 3 (honest stops: a flaky command under check).
+Tool: Python 3.13. flaky.py raises KeyError("session") when the input holds `session=expired` and a coin
+flip (random.random() < 0.35) says so; otherwise it exits 0. It writes nothing. Input: tokens.txt (11 lines).
+
+RIGHT: whittle lists every way the 12 runs ended, each with how often: `exit 1: KeyError: 'session' in <module>`
+for some runs and `pass` for the others (the counts add up to 12), and exits 1 because there is more than one.
+(Only if all 12 runs happen to end the same way, about 1 chance in 175: one outcome, exit 0.)
+
+WRONG:
+- a crash, or counts that do not add up to 12
+- one outcome reported while my own 12 runs of the command show both

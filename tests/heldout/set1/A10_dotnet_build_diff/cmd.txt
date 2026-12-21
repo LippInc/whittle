@@ -1,0 +1,1 @@
+python ../../build/whittle.py diff -j 1 Good.cs Bad.cs -- dotnet build -p:TargetSrc={}

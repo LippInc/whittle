@@ -1,0 +1,2 @@
+allow: count stock
+reject: negative stock

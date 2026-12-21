@@ -1,0 +1,10 @@
+TARGET: check with 10 runs of a deterministic failure whose stderr line carries a different
+  UTC timestamp and PID on every run:
+  <time> pid=<pid> audit_data.csv: ERROR checksum mismatch at row 5
+
+RIGHT ANSWER: whittle lists ONE outcome, `10x exit 1: ... ERROR checksum mismatch at row 5 ...`
+  (time and pid masked as varying numbers/times), every count 10, and exits 0 ("every run ended
+  the same way").
+
+WRONG: listing several outcomes / calling it flaky and exiting 1 because the timestamp or PID
+  differs between runs; or merging it with something else; or crashing.

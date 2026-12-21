@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink --timeout 0.001 amounts.txt -- python check_amounts.py {}

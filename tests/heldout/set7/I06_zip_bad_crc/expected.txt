@@ -1,0 +1,3 @@
+Target error: zipfile.BadZipFile: Bad CRC-32 for file 'entry_07.txt'
+Smallest right input: a valid zip binary still raising BadZipFile: Bad CRC-32 for file 'entry_07.txt' (original bytes if binary offsets prevent shrinking).
+Wrong: corrupting zip structure and verifying BadZipFile: File is not a zip file (or any other BadZipFile message), or modifying archive.zip.

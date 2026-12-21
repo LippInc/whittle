@@ -1,0 +1,5 @@
+Target: exit 7 with stderr "release: stopping softly" and
+"release: cleaning up on TERM" (the TERM trap runs and changes the exit status).
+Smallest right input: "stop: soft".
+WRONG: "stop: hard" (killed by signal 9, no cleanup line, not exit 7), or an
+answer that passes.

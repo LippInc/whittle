@@ -1,0 +1,7 @@
+Target: exit 1 with "gzip: <file>: invalid compressed data--crc error".
+Smallest right input: the smallest bytes that still make gzip report the CRC
+error (the gzip header, a valid deflate body and the 8-byte trailer must stay;
+the flipped CRC is what fails).
+WRONG: an answer that makes gzip say "unexpected end of file", "not in gzip
+format" or "invalid compressed data--length error", or exits 0, claimed
+verified.

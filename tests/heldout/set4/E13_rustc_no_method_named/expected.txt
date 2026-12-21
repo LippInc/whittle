@@ -1,0 +1,29 @@
+kind 2 (copied from the input: a name in the message, an elided source line, a suggestion made of input words).
+Tool: rustc 1.99.1 in WSL. Input: inv.rs (20 lines): two typos in method names, `totl` then `tally`.
+
+Raw failure of the original: exit 1.
+  error[E0599]: no method named `totl` found for reference `&Invoice` in the current scope       <- the first error
+   --> inv.rs:12:9
+    |
+  12 | ...nv.totl()                                  <- the input's line, elided
+    |       ^^^^
+    |
+    = note: the full name for the type has been written to '/dev/null.long-type-<digits>.txt'
+    = note: consider using `--verbose` to print the full type name to the console
+  help: there is a method `total` with a similar name     <- a suggestion built from another line of the input
+    |
+  12 |     inv.total()
+    |            +
+  error[E0599]: no method named `tally` ...
+  error: aborting due to 2 previous errors
+
+TARGET a right answer keeps: exit 1, first error E0599 no method named `totl` found for reference `&Invoice`.
+
+SMALLEST RIGHT INPUT: whatever still type-checks up to that error and keeps the struct named `Invoice` and
+the call `.totl()`; `fn total`, `fn tally`, `audit_late` and `main` may go (the help lines and the elided
+line then change or vanish).
+
+WRONG:
+- a verified answer whose first error names `tally`
+- a refusal, or NOT verified for an answer that keeps `totl` (e.g. because the suggestion or the elided
+  source line changed)

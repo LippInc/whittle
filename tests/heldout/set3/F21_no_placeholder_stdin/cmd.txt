@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink payload.txt -- python check_stdin.py

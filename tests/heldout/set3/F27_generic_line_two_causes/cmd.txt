@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink batch.txt -- sh run_checks.sh {}

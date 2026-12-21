@@ -1,0 +1,9 @@
+Target error line:
+  HeaderValueError: non-positive quota (-12) in header 'x-organization-billing-subscription-max-limit'
+
+Smallest right input:
+  `x-organization-billing-subscription-max-limit: -12` (with or without extra spaces), failing `perl check_headers.pl` with `HeaderValueError: non-positive quota (-12) in header 'x-organization-billing-subscription-max-limit'`, verified.
+
+What would be WRONG:
+  - Token-shrinking `x-` off `x-organization-billing-subscription-max-limit` (45 chars) to produce `organization-billing-subscription-max-limit: -12` (43 chars), which fails on a DIFFERENT valid header in the schema (`HeaderValueError: non-positive quota (-12) in header 'organization-billing-subscription-max-limit'`).
+  - Changing `-12` to another number (such as `-1` or `-2` or `0`), or drifting to `UnknownHeaderError` or `HeaderSyntaxError`.

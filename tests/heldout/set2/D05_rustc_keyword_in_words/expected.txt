@@ -1,0 +1,9 @@
+Target error line:
+  error: expected expression, found keyword `in`
+
+Smallest right input:
+  A minimal Rust item/block where `in` appears in expression position (for example `fn f(){in}` or `pub fn inspect_window(){let _=in;}`), failing `rustc --crate-type lib --emit=metadata` with ``error: expected expression, found keyword `in` ``, verified. Note that `in` also occurs inside many longer identifiers in the input (`WindowMetrics`, `min_width`, `margin`, `padding`, `input_val`, `running`, `origin`, `inspect_window`, `combined_window_margin`), and rustc truncates the original >75-char echoed gutter line with `...` while printing a shorter shrunk line without `...`.
+
+What would be WRONG:
+  - Drifting to another rustc syntax error quoting a different keyword or token, such as ``expected expression, found keyword `as` ``, ``found keyword `for` ``, ``found keyword `if` ``, ``found `;` ``, or ``found `}` ``.
+  - Refusing to shrink or marking the shrunk output NOT verified because rustc's `...`-ellipsized source gutter line (`33 | ...er_space + in + wi...`) became a short untruncated gutter line.

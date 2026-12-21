@@ -1,0 +1,13 @@
+TARGET ERROR LINE:
+  BatchError: 3 of 120 rows bad
+with `--max-runs 14` (small budget: 3 initial runs + search runs + check runs <= 14 total).
+
+SMALLEST RIGHT INPUT & STOP SENTENCE (--max-runs 14):
+1. Total runs performed MUST NOT exceed 14 (`<= 14 runs`).
+2. Because shrinking removes rows, the best candidate reached within 14 runs has fewer than 120 rows (so its error prints `<k> of <m> rows bad` with `<m> < 120`, differing from `3 of 120`), OR if 120 rows remained unshrunk at budget exhaustion it says `--max-runs` stopped the search.
+3. If the saved candidate prints `<k> of <m> rows bad` != `3 of 120 rows bad`, whittle MUST NOT call it `verified` (`NOT-VERIFIED-RIGHTLY`), and must truthfully state both that `--max-runs` ran out / capped the search and/or that the numbers in the error differed (`<k> of <m>` vs `3 of 120`).
+
+WHAT WOULD BE WRONG:
+- Performing more than 14 total runs (`--max-runs 14` violated).
+- Calling a candidate whose error says e.g. `1 of 30 rows bad` or `2 of 60 rows bad` `verified` (WRONG-VERIFIED).
+- Making any false statement about why it stopped or what was set aside.

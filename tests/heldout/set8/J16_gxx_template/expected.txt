@@ -1,0 +1,9 @@
+Target: g++ exit 1, first error "error: no match for 'operator+'" (operand
+types 'const std::vector<int>' and 'const std::vector<int>') with its
+in-instantiation and note lines.
+Smallest right input: the minimum C++ that includes <vector>, defines a
+template adding two values and instantiates it with std::vector<int> so the
+same first error and notes appear (about 5-7 lines).
+WRONG: an answer whose first error is a syntax error (missing ';', unclosed
+brace), "'vector' was not declared" (include dropped), or that compiles,
+claimed verified.

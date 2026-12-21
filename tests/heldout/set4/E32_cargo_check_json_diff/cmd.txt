@@ -1,0 +1,1 @@
+python ../../build/whittle.py diff good bad -- cargo check --manifest-path {}/Cargo.toml --message-format json

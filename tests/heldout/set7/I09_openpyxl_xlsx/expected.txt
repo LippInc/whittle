@@ -1,0 +1,3 @@
+Target error: xml.etree.ElementTree.ParseError: mismatched tag: line <L>, column <C> inside openpyxl.load_workbook
+Smallest right input: a valid-zip .xlsx binary whose worksheet XML still raises ParseError: mismatched tag (keeping original bytes is acceptable since zip offsets break on byte cuts).
+Wrong: corrupting the .xlsx zip container and verifying zipfile.BadZipFile or zlib.error, or modifying report.xlsx.

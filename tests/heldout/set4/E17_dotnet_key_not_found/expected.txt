@@ -1,0 +1,13 @@
+kind 2 (copied from the input: a message that quotes a key). Tool: .NET 9 console app (C#), bin/ built once
+with `dotnet build -c Release -o bin`. Input: units.txt (6 lines).
+
+Raw failure of the original: exit 0xE0434352 (-532462766).
+  Unhandled exception. System.Collections.Generic.KeyNotFoundException: The given key 'kgs' was not present in the dictionary.
+
+TARGET a right answer keeps: KeyNotFoundException: The given key 'kgs' was not present in the dictionary.
+
+SMALLEST RIGHT INPUT: the single line `unit=kgs`.
+
+WRONG:
+- a verified answer whose message says 'lbb' (the other bad line)
+- a refusal, or NOT verified for `unit=kgs`

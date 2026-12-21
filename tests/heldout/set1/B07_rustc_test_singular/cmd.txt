@@ -1,0 +1,2 @@
+WSL
+python3 ../../build/whittle.py shrink slug_tests.rs -- bash run_tests.sh {}

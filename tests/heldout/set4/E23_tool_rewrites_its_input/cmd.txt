@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink stock.txt -- python tool.py {}

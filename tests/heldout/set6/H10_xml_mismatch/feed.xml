@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nightly product feed -->
+<catalog>
+  <product id="1">
+    <name>Bolt</name>
+    <price>1.20</price>
+  </product>
+  <product id="2">
+    <name>Nut</name>
+    <price>0.35</price>
+  </product>
+  <product id="3">
+    <name>Washer</name>
+    <price>0.10</price>
+  </product>
+  <product id="4">
+    <name>Spring</name>
+    <price>2.50</price>
+  </prodct>
+  <product id="5">
+    <name>Clamp</name>
+    <price>3.00</price>
+  </product>
+  <product id="6">
+    <name>Bracket &screw;</name>
+    <price>4.00</price>
+  </product>
+</catalog>

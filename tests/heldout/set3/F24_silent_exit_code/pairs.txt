@@ -1,0 +1,7 @@
+# settings
+workers=4
+timeout=30
+retries=three
+region=eu
+batch=50
+mode=fast

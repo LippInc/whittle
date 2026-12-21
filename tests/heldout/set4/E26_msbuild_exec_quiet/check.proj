@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="Check">
+    <Exec Command="python checker.py &quot;$(InputFile)&quot;" />
+  </Target>
+</Project>

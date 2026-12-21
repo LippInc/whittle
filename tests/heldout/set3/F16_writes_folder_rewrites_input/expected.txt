@@ -1,0 +1,16 @@
+KIND 3 - the command writes into its folder: it appends to audit.log and rewrites the input file itself (strips trailing spaces) before validating it and failing on the negative row.
+
+Target failure a right answer keeps: exit 1,
+    ValueError: negative amount in row delta: -25.00
+
+Right outcome: whittle notices the command writes into the folder (runs one at a time, in place with backup), and
+verifies the minimal input `delta,-25.00` (amount possibly shortened only if the message still carries the same number;
+all other rows gone). It should say the command writes into the folder and name audit.log as made by the command, and
+amounts.csv must be put back byte-for-byte as it was (CRLF/LF and trailing spaces intact).
+
+WRONG:
+ - amounts.csv left rewritten (trailing spaces gone) after the run: INPUT-CHANGED;
+ - a verified answer whose message names another row or number (e.g. `delta: -25` when the original said `-25.00`
+   and that counts as a different error; or another row);
+ - keeping other rows in the answer;
+ - refusing for an unrelated reason, crashing, or deleting/losing the original input.

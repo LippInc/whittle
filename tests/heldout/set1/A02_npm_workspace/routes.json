@@ -1,0 +1,60 @@
+{
+  "service": "edge-gateway",
+  "version": 3,
+  "region": "eu-central",
+  "defaults": {
+    "retries": 2,
+    "auth": "jwt"
+  },
+  "routes": [
+    {
+      "name": "health",
+      "path": "/healthz",
+      "method": "GET",
+      "streaming": false,
+      "timeout_ms": 1000
+    },
+    {
+      "name": "login",
+      "path": "/v1/auth/login",
+      "method": "POST",
+      "streaming": false,
+      "timeout_ms": 5000
+    },
+    {
+      "name": "events",
+      "path": "/v1/events/stream",
+      "method": "GET",
+      "streaming": true,
+      "timeout_ms": 120000
+    },
+    {
+      "name": "profile",
+      "path": "/v1/users/me",
+      "method": "GET",
+      "streaming": false,
+      "timeout_ms": 4000
+    },
+    {
+      "name": "catalog",
+      "path": "/v1/catalog/list",
+      "method": "GET",
+      "streaming": false,
+      "timeout_ms": 8000
+    },
+    {
+      "name": "export-sync",
+      "path": "/v1/reports/export",
+      "method": "POST",
+      "streaming": false,
+      "timeout_ms": 45000
+    },
+    {
+      "name": "metrics",
+      "path": "/internal/metrics",
+      "method": "GET",
+      "streaming": false,
+      "timeout_ms": 2500
+    }
+  ]
+}

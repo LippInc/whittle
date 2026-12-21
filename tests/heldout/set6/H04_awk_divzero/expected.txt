@@ -1,0 +1,11 @@
+TARGET: gawk exit 2 with `awk: rates.awk:8: (FILENAME=... FNR=4) fatal: division by zero attempted`
+  (the first data row whose units column is 0: `gamma,40,0`).
+
+SMALLEST RIGHT INPUT: two lines (the first physical line is skipped by NR==1) where the second
+  line has units 0 in the third comma-separated field, e.g. `x` + newline + `gamma,40,0`
+  (values may shrink while the third field stays 0 and price is non-empty/any number).
+
+WRONG: keeping the later `epsilon,60,0` row instead of the first zero row `gamma,40,0`: the
+  fatal message is identical except for FNR (a masked number) and the candidate file name (a
+  masked path), yet it is a different record; or a one-line input (line 1 is skipped so awk
+  prints nothing and exits 0); or a syntax/other awk error.

@@ -1,0 +1,7 @@
+{
+  "name": "policy-checker",
+  "version": "1.0.0",
+  "scripts": {
+    "check": "node verify_ini.js"
+  }
+}

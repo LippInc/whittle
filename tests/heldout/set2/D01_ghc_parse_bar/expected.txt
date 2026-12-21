@@ -1,0 +1,9 @@
+Target error line:
+  error: parse error on input ‘|’
+
+Smallest right input:
+  A minimal Haskell fragment containing `|` in an invalid expression context (for example `x=(a|b)` or `|`) that causes `ghc -fno-code` to report `error: parse error on input ‘|’`, verified. GHC's echoed source gutter line (`NN | ...`) may shrink freely.
+
+What would be WRONG:
+  - Shrinking to an input that triggers a different GHC parse or type error quoting another token, such as `parse error on input ‘=’`, `parse error on input ‘)’`, `parse error on input ‘]’`, `parse error on input ‘where’`, `parse error on input ‘of’`, `parse error on input ‘then’`, or `parse error (possibly incorrect indentation or mismatched brackets)`.
+  - Refusing to shrink or marking the shrunk answer NOT verified merely because GHC's echoed source gutter line (`38 |   (leftSpan + rightSpan, | gutter * 2)`) got shorter.

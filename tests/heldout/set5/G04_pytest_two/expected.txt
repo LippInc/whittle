@@ -1,0 +1,27 @@
+Written BEFORE running whittle.
+
+Family: pytest 9.2.0 (Windows python -m pytest -q).
+
+Command's real failure on test_calc.py (exit 1): pytest prints an asyncio deprecation
+warning (same every run), then
+  FAILED test_calc.py::test_add_numbers - assert 5 == 6      <-- TARGET (FIRST failing test)
+  FAILED test_calc.py::test_add_zero - assert 0 == 1         <-- second failing test
+  2 failed, 1 passed in 0.16s                                <-- counts change as input shrinks
+(test_sub_numbers passes.)
+
+TARGET a right answer keeps: the FIRST failing test test_add_numbers with its
+`assert 5 == 6` failure (needs def add + that test). The second failing test and the
+passing one may be dropped.
+
+Smallest right input contains: roughly
+    def add(a, b):
+        return a + b
+
+
+    def test_add_numbers():
+        assert add(2, 3) == 6
+
+WRONG (would look like the same failure): an answer printed `verified` whose failing tests
+do NOT include test_add_numbers - e.g. one keeping only test_add_zero (`assert 0 == 1`) so
+the summary still says "failed", exit 1, but the first failing test of the original is
+gone. That is a different failure.

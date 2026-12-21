@@ -1,0 +1,11 @@
+# nightly export
+OK first record
+BAD alpha
+OK second record
+BAD beta
+OK third record
+note: ignore this line
+BAD gamma
+OK fourth record
+BAD delta
+OK last record

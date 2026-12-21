@@ -1,0 +1,10 @@
+TARGET: perl dies (non-zero exit) with `Can't locate Math/Truncate.pm in @INC (you may need to
+  install the Math::Truncate module) (@INC entries checked: ...) at load_mods.pl line 11.`
+
+SMALLEST RIGHT INPUT: the single line `Math::Truncate`, spelled exactly (the first module name
+  in the file that cannot be loaded).
+
+WRONG: any shortened spelling such as `Math::Truncat` or `Math` (still a missing module, but the
+  unmasked "(you may need to install the ... module)" text and the .pm path in the message
+  change); or the later `Math::Roumd` line (the second missing module, a different message); or
+  a real module line (loads fine, exit 0).

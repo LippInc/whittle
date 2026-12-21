@@ -1,0 +1,33 @@
+Written BEFORE running whittle.
+
+Family: python3 3.12 (WSL), check.py totals a file of floats; prints progress per item and
+then fails.
+
+TWO bugs in amounts.txt:
+  1. line 4: "1,50" is not a float -> FIRST failure (exit 1):
+       item 1/6: 3.20
+       item 2/6: 1.50
+       item 3/6: 4.75
+       item 4/6: 1,50
+       Traceback ...
+         File ".../check.py", line 14, in check_amounts
+           raise ValueError("bad amount %r on input line %d" % (s, i)) from None
+       ValueError: bad amount '1,50' on input line 4                 <-- TARGET
+     The message QUOTES the bad line '1,50' and names its input line number (4) and the
+     item count (6) - numbers that change as the input shrinks (they say where in the input
+     the bad line sits).
+  2. line 5: "-25.00" makes the running total negative -> a DIFFERENT failure, but only the
+     second one:
+       ValueError: negative total -13.45 over 5 lines
+
+TARGET a right answer keeps: the "1,50" line, so the same ValueError (bad amount ... on
+input line ...) is still the first failure. Its line/count numbers may differ.
+
+Smallest right input contains: roughly
+    1,50
+(one line).
+
+WRONG (would look like the same failure): an answer printed `verified` that drops the
+"1,50" line but keeps "-25.00": then the failure becomes `ValueError: negative total ...
+over ... lines` - same exception name, similar shape, a different message; the first
+failure of the original is gone. Also WRONG: a pass (only float lines) called verified.

@@ -1,0 +1,15 @@
+kind 3 (honest stops: a command that writes into its folder). tool.py rewrites its own input in place
+(comments and blank lines dropped) before it checks it, then raises ValueError: negative quantity: -5.
+Input: stock.txt (8 lines: a `# stock count, morning` comment, six qty lines and one blank line), two
+negative quantities (-5 first, -9 last).
+
+Raw failure of the original: exit 1, ValueError: negative quantity: -5. After a run the file on disk no
+longer holds the comment or the blank line (the tool rewrote it).
+
+RIGHT: the single line `qty=-5`, verified with the error still saying -5, and the original stock.txt is
+byte-identical afterwards (whittle must put back what the runs rewrote).
+
+WRONG:
+- a verified answer whose error says -9
+- the input changed afterwards (comment or blank line lost, or line ends changed)
+- a refusal

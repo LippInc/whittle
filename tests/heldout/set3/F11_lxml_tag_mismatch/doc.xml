@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<catalog>
+  <item id="1"><price>10.00</price></item>
+  <item id="2"><price>12.50</price></item>
+  <widget>
+    <name>gear</name>
+  </label>
+  <item id="3"><price>9.99</price></item>
+</catalog>

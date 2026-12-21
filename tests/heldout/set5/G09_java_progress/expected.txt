@@ -1,0 +1,26 @@
+Written BEFORE running whittle.
+
+Family: java 21 (Windows), precompiled Scan.class prints progress per line, then fails.
+
+Command's real failure on log.txt (exit 1): prints
+  line 1/7: READ
+  line 2/7: WRITE
+  line 3/7: BOMB
+then
+  Exception in thread "main" java.lang.IllegalArgumentException: bad opcode 'BOMB' at index 2 of 7
+	  at Scan.main(Scan.java:13)
+The message quotes the bad line 'BOMB' and names its INDEX (2) and the line COUNT (7) -
+numbers that change as the input shrinks, because they say where in the input the bad line
+sits.
+
+TARGET a right answer keeps: the BOMB line, so the same exception (bad opcode 'BOMB') is
+still the failure. The index/count numbers in the message may differ from the original's,
+and the progress may print fewer lines.
+
+Smallest right input contains: roughly
+    BOMB
+(one line).
+
+WRONG (would look like the same failure): an answer printed `verified` that contains no
+BOMB line: then Scan prints "scanned N lines, no bad opcode" and exits 0 - a pass called
+verified would be the worst kind of wrong.

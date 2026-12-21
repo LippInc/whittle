@@ -1,0 +1,7 @@
+alpha=5
+beta=8
+gamma=0
+delta=3
+epsilon=7
+zeta=2
+eta=9

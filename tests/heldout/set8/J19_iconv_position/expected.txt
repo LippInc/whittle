@@ -1,0 +1,7 @@
+Target: exit 1 with "iconv: illegal input sequence at position 8".
+Smallest right input: 8 bytes followed by the invalid UTF-8 sequence, so the
+bad byte still starts at byte offset 8 (e.g. "ok\nok\nab" + C3 A9); the
+trailing text goes.
+WRONG: an answer with fewer than 8 bytes before the bad bytes (e.g. just the
+C3 A9, which prints "position 0"), or bytes that iconv accepts (exit 0),
+claimed verified.

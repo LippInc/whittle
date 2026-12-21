@@ -1,0 +1,1 @@
+python ../../build/whittle.py shrink prices.csv -- python import_check.py {}

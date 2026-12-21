@@ -301,7 +301,7 @@ $ python3 tests/real/hostile_survey.py
 - Brackets and comma items get rounds for the `12` shallowest nesting depths only.
 - `diff` never splits a binary file.
 - Of a test runner's failing tests, an answer keeps the one printed first. A runner that prints them as its workers
-  finish can print another first on another run; `cargo test` is read in name order for that reason.
+  finish can print another first on another run; `cargo test` is read in name order within each test binary for that reason.
 - The same whole error is not always the same cause: a Jest test cut from `"2h30m"` to `"2h"` fails with the same values because its expectation is now wrong. Read the answer before fixing from it.
 - Past `128` KB, an output stream is read as its first and last `64` KB plus at most `100` error-looking lines from the next `16` MB; `--match` sees only that.
 - Copies for `diff` skip folder links, junctions, submodules and empty folders, and lose file permissions: run scripts as `sh run.sh`.

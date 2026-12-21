@@ -114,6 +114,15 @@ class ReadmeTest(unittest.TestCase):
         self.assertGreater(len(edge_rows(self.text)), 20, 'the edge-case table was not found or was cut')
         self.assertEqual(rows_without_a_test(self.text), [], 'edge-case rows that name no test')
 
+    def test_every_run_block_holds_a_run(self):
+        # two blocks never filled yet (end marker on the line right after the start) stayed empty through every
+        # regeneration: readme_runs.py's pattern wanted a line between the markers, and only printed 'has no block'
+        names = re.findall(r'<!-- run (\w+) -->', self.text)
+        self.assertGreater(len(names), 5, 'the README run blocks were not found')
+        empty = [name for name in names
+                 if not re.search(rf'<!-- run {name} -->\n```\n\$ .*?\n```\n<!-- end {name} -->', self.text, re.S)]
+        self.assertEqual(empty, [], 'README run blocks with no run in them')
+
     def test_every_cap_the_readme_names_is_the_one_in_the_code(self):
         with open(os.path.join(ROOT, 'docs', 'edge-cases.md'), encoding='utf-8') as f:
             docs = f.read()

@@ -216,9 +216,13 @@ Code | Meaning
 The rows a reader needs first, each with one or two of its tests; [docs/edge-cases.md](docs/edge-cases.md) has them all, with every test.
 `tests/test_readme.py` checks that every row here names a real test. Tools in *italics* are checked only against
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
-or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
-tries on cases whittle's builders never saw end 96 / 6 / 4 of 106 on this build (right / refused / wrong but called
-verified); those cases steered our fixes, so the clean number is a set written after them: 15 / 1 / 1 of 17. The cases and their grading live outside this repository.
+or pasted into a test), and Python, pytest, node, java and jq also run for real where installed.
+
+Other models wrote eight sets of tries on cases whittle's builders never saw, each graded against answers written
+before its first run. On first contact {{FC_WRONG}} of {{FC_TOTAL}} ended wrong but called verified (per set, oldest first: 4 of 24,
+4 of 20, 4 of 30, 7 of 32, 0 of 17, 5 of 28, {{S6}}, {{S7}}). We then fixed each or named it under Limits, so the first six
+sets, re-run on this build ({{RE_R}} / {{RE_F}} / {{RE_W}} of 151: right / refused / wrong but called verified), measure those
+fixes; the last two first ran on {{S67_BUILD}}. The cases and their grading live outside this repository.
 
 Input | What whittle does | Test
 ---|---|---
@@ -338,6 +342,9 @@ $ python3 tests/real/mutate.py .
 [3674.9 s, exit 0]
 ```
 <!-- end mutate -->
+
+Those bugs were written with their fixes. A model that never saw the tests planted 24 more
+([docs/blind-sample.md](docs/blind-sample.md)): the tests caught 19 of the 23 that ran, and each missed one now has a test.
 
 `python3 tests/real/ablation.py` undoes one design decision at a time, to show what each buys:
 

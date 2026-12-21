@@ -75,6 +75,15 @@ def run_block(name):
     return '\n'.join(parts)
 
 
+def fill(readme, name, text):
+    """`readme` with NAME's block holding `text` as a code block, or None when it has no such block. A block never
+    filled yet (its end marker on the line right after its start) is one too."""
+    block = re.compile(rf'(<!-- run {re.escape(name)} -->\n)(?:.*?\n)?(<!-- end {re.escape(name)} -->)', re.S)
+    if not block.search(readme):
+        return None
+    return block.sub(lambda m: m[1] + '```\n' + text + '\n```\n' + m[2], readme)
+
+
 def shorten(part, keep, first=0):
     """The command line, '...', then the last `keep` lines, or everything from the last line starting with `keep`; with
     `first`, the command line and that many lines after it."""
@@ -117,11 +126,11 @@ def rerun(names):
     """Run the named blocks and put their output into README.md and docs/runs; a full run also clears what no block owns."""
     readme = README.read_text(encoding='utf-8')
     for name in names:
-        block = re.compile(rf'(<!-- run {re.escape(name)} -->\n).*?(\n<!-- end {re.escape(name)} -->)', re.S)
         text = run_block(name)
         print(text, flush=True)
-        if block.search(readme):
-            readme = block.sub(lambda m: m[1] + '```\n' + text + '\n```' + m[2], readme)
+        filled = fill(readme, name, text)
+        if filled is not None:
+            readme = filled
         else:
             print(f'(README.md has no block for {name}; output kept in docs/runs/{name}.txt)')
     if set(names) == set(RUNS):  # a full run: outputs of blocks that no longer exist must not vouch for numbers

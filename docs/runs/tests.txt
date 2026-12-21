@@ -1,10 +1,13 @@
 $ python3 -m unittest discover -s tests
-...................................................................s..s.s...............................................................s..................................s..................................s.....s..........................................................................whittle: The system cannot find the path specified: C:\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd
+.........................................................................s..s.s...............................................................s..................................s.............~\anaconda3\Lib\unittest\case.py:606: ResourceWarning: unclosed file <_io.BufferedReader name=4>
+  if method() is not None:
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.............................s.....s.............................................................................whittle: The system cannot find the path specified: C:\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd\dddddddddddddddddddddddddddddddddddddddddddddddddd
 that path is 308 characters, past the 260 Windows allows unless long paths are turned on (LongPathsEnabled); work from a shorter folder, or turn them on
 whittle: The system cannot find the path specified: C:\short
-..................................................................................s......................................................................................................................s..............................s...........................................................................................................................................................................s...............................
+..................................................................................s.......................................................................................................................s...........s......................s................................................................................................................................................s...............................s................................
 ----------------------------------------------------------------------
-Ran 723 tests in 1595.988s
+Ran 751 tests in 1856.088s
 
-OK (skipped=11)
-[1597.5 s, exit 0]
+OK (skipped=13)
+[1859.4 s, exit 0]

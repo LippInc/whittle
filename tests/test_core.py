@@ -1793,6 +1793,19 @@ class FingerprintTest(unittest.TestCase):
         self.assertFalse(pointed_alike(target, other))
         self.assertTrue(pointed_alike(past, other))
 
+    def test_the_slowest_run_of_the_original_sets_the_timeout(self):
+        # with no --timeout, later runs get 3x the SLOWEST of the original's runs + 1 s: set from the fastest (blind
+        # planted bug: max -> min), a run as slow as the original's own slow one would be killed as 'timeout'
+        def runs(*seconds):
+            return lambda attempt, candidate: [(Outcome("exit 1: KeyError: 'price' in total"), s) for s in seconds]
+        runner = SimpleNamespace(repeat=runs(0.2, 3.0, 0.4), timeout=None, source=None, inputs=None)
+        args = SimpleNamespace(runs=3, match=None, any_failure=False, inputs=['prices.json'])
+        trust(runner, args, 'prices.json', None, None)
+        self.assertEqual((runner.timeout, runner.timed), (10.0, (3.0, 10.0)))
+        runner.timeout = 60  # control: a --timeout given stays
+        trust(runner, args, 'prices.json', None, None)
+        self.assertEqual(runner.timeout, 60)
+
     def test_an_original_whose_runs_point_at_other_lines_pins_no_line(self):
         # review of 92f256a: runs of the original that report one of two places (hash order; the masked message reads
         # alike) left the target the line of one run, so an answer holding both places could check as flaky

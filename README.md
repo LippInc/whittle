@@ -222,10 +222,10 @@ hand-written samples of their output; the others are also read from real capture
 or pasted into a test), and Python, pytest, node, java and jq also run for real where installed.
 
 Other models wrote eight sets of tries on cases whittle's builders never saw, each graded against answers written
-before its first run. On first contact 28 of 232 ended wrong but called verified (per set, oldest first: 4 of 24,
-4 of 20, 4 of 30, 7 of 32, 0 of 17, 5 of 28, 3 of 42, 1 of 39). We then fixed each or named it under Limits, so the first six
-sets, re-run on this build ({{RE_R}} / {{RE_F}} / {{RE_W}} of 151: right / refused / wrong but called verified), measure those
-fixes; the last two first ran on 891f87b. The cases and their grading live outside this repository.
+before its first run. On first contact 28 of 232 ended wrong but called verified (per set, oldest first: 4 of 24, 4 of
+20, 4 of 30, 7 of 32, 0 of 17, 5 of 28, 3 of 42, 1 of 39). We then fixed each or named it under Limits, so the eight
+sets, re-run on this build (211 / 12 / 9 of 232: right / refused / wrong but called verified), measure those fixes.
+The cases, their answer keys and every grade are in `tests/heldout/`.
 
 Input | What whittle does | Test
 ---|---|---

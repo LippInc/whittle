@@ -293,7 +293,7 @@ $ python3 tests/real/hostile_survey.py
 - A short value an error copies from the input may keep its neighbours (`z` of `x y z` keeps `x z`) or match the
   same character elsewhere (`.` of `1.5`).
 - Quoted keys count up to `40` characters (missing keys: any length); a key that changes every run looks flaky.
-- Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose; one slash between words (`int/float`) is not.
+- Text with two slashes or a file ending (`a/b/c`, `x/y.z`) is masked as a path, even in prose, unless the final check finds it copied from the input; one slash between words (`int/float`) is not.
 - Input that an error message repeats without quotes cannot shrink where the repeat falls in the message's first `120` characters.
 - No one token (or byte of a long run) can go from a `shrink` answer, nor at `10` units or fewer a pair; a line or
   block kept by an earlier round is not tried whole again, so an answer is not always the smallest.

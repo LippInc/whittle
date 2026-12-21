@@ -58,8 +58,10 @@ environment or code version; `check` tells whether a failure is stable.
 
 ```
 git clone https://github.com/LippInc/whittle && cd whittle
-python3 -m unittest discover -s tests                            # the test suite (about 30 minutes)
+python3 tests/edge_cases.py                                      # the edge-case tests (about 5 minutes)
 ```
+
+The runs shown in this README were made on Windows 11, so paths print with `\`.
 
 A price list with one bad price (`"1,50 EUR"`) crashes a script that totals it; whittle shrinks the list to the
 smallest one that crashes it the same way. An empty price crashes with another message (`''` for `'1,50'`), so

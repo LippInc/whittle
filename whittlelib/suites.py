@@ -6,6 +6,7 @@ Each reader returns [(test name, its lines)], or [] when the output is not that 
 blocks, each headed by a line that names a test and running to the next such line or to a line that ends the list:
 sections() reads those. The rest are laid out otherwise (a head of two lines, a body fenced by --- and ..., a body
 known by its indentation, one line per test, a list inside a section) and read on their own."""
+import bisect
 import re
 
 from .traces import FRAME_LINE, PYTEST_E
@@ -155,20 +156,26 @@ def unittest_failures(lines):
 
 
 def cargo_test_failures(lines):
-    """Rust `cargo test`: `---- name stdout ----` sections plus any `test name ... FAILED` without one."""
+    """Rust `cargo test`: `---- name stdout ----` sections plus any `test name ... FAILED` without one, each test
+    binary's (from its `running N tests` line) in name order. libtest runs a binary's tests sorted by name, but on
+    several threads it prints the sections in the order they finish, so the first one printed (the target's test,
+    kept_tests()) changed from run to run: 14 of 40 runs of one binary with two failing tests printed the second
+    first. In name order the first is the one a run with `--test-threads=1` prints first, every time."""
+    starts = [i for i, line in enumerate(lines) if CARGO_RUNNING.match(line)]
     out, seen = [], set()
     for head, i, end in sections(lines, CARGO_HEAD, stop_at(CARGO_HEAD, CARGO_END)):
         name = head[1].strip()
         body = [line for line in lines[i + 1:end] if not line.startswith('note: run with `RUST_BACKTRACE=')]
-        out.append((name, body))
+        out.append((bisect.bisect_right(starts, i), name, body))
         seen.add(name)
-    if out or any(CARGO_RUNNING.match(line) for line in lines):
-        for line in lines:
+    if out or starts:
+        for i, line in enumerate(lines):
             failed = CARGO_FAILED.match(line)
             if failed and failed[1] not in seen:
                 seen.add(failed[1])
-                out.append((failed[1], []))
-    return out
+                out.append((bisect.bisect_right(starts, i), failed[1], []))
+    out.sort(key=lambda test: test[:2])
+    return [(name, body) for _, name, body in out]
 
 
 def node_test_failures(lines):

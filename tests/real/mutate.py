@@ -337,7 +337,10 @@ MUTANTS = [
     ('diff searches run a candidate twice (4g)', 'outcome = self.outcome_of(chosen)', 'outcome = self.attempt(chosen).outcome', 'test_a_diff_search_again_runs_no_candidate_the_first_search_ran'),
     ('diff rounds refine every edit again', '    by_hunk = [pieces for group in refined for pieces in group]', '    by_hunk = [refine(edit, good_lines.get(edit.slot)) for group in groups for edit in group]', 'test_a_file_diff_search_again_runs_no_candidate_the_first_search_ran'),
     ('outcomes never remembered (4g)', "        outcome = self.seen.get(key)\n", "        outcome = None\n", 'test_a_search_again_runs_no_candidate_the_first_search_ran'),
-    ('runs out of runs, file not saved (4b)', "moved=not (checked.interrupted or checked.budget_exhausted))", "moved=not checked.interrupted)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),
+    # since 685e1d0 a check that ends unverified leaves the `whittled` name at once (check_on_disk ->
+    # leave_whittled_name, wrote = False), and budget_exhausted is set only then, so `moved` cannot change what
+    # settle() writes: this one is equivalent; 'a failed check keeps the whittled name' is the caught mutant there
+    # ('runs out of runs, file not saved (4b)', "moved=not (checked.interrupted or checked.budget_exhausted))", "moved=not checked.interrupted)", 'test_a_search_again_that_runs_out_of_runs_says_what_it_set_aside'),
     ('a printed set kept in its own order (5e)', "text = PRINTED_SET.sub(lambda m: '{' + ', '.join(sorted(re.findall(SET_ITEM, m[0]))) + '}', text)", "text = PRINTED_SET.sub(lambda m: m[0], text)", 'test_a_set_printed_in_another_order_is_the_same_failure'),
     ("a runner's python frame leaves its source line (4b)", "                    under = len(line) - len(line.lstrip())\n", "                    pass\n", 'test_a_test_runners_own_frames_are_no_new_line'),
     ('a run folder file:// URL not read (4d)', r"(?:\bfile:/*(?=[/\\]|[A-Za-z]:))?{esc}", "{esc}", 'test_whittles_run_folders_read_as_the_inputs_place_in_every_spelling'),

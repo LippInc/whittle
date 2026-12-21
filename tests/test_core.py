@@ -1059,6 +1059,20 @@ class ToolOutputTest(unittest.TestCase):
                     'failures:\n    tests::a\n    tests::b\nerror: test failed, to rerun pass `--lib`\n')
         self.assertEqual(signature(c_two_ab), signature(c_two_ba))
         self.assertNotEqual(signature(c_two_ab), signature(c_two_ab.replace('err a', 'err c')))
+        # the test an answer must keep is the same whichever thread finished first (held-out G11: in 14 of 40 runs
+        # the second test's section came first); a binary's tests are read in name order, binaries in their own
+        self.assertEqual(failure(c_two_ab).tests, ['tests::a'])
+        self.assertEqual(failure(c_two_ba).tests, ['tests::a'])
+        two_binaries = ('running 1 test\ntest z_last ... FAILED\n\nfailures:\n\n---- z_last stdout ----\n'
+                        "thread 'z_last' (5) panicked at src/lib.rs:3:5:\nerr z\n\nfailures:\n    z_last\n\n"
+                        'test result: FAILED. 0 passed; 1 failed\n\n'
+                        'running 2 tests\ntest b_two ... FAILED\ntest a_one ... FAILED\n\nfailures:\n\n'
+                        "---- b_two stdout ----\nthread 'b_two' (6) panicked at tests/t.rs:9:5:\nerr b\n\n"
+                        "---- a_one stdout ----\nthread 'a_one' (7) panicked at tests/t.rs:4:5:\nerr a\n\n"
+                        'failures:\n    a_one\n    b_two\n\ntest result: FAILED. 0 passed; 2 failed\n')
+        self.assertEqual(failure(two_binaries).tests, ['z_last'])
+        no_starts = two_binaries.replace('running 1 test\n', '').replace('running 2 tests\n', '')
+        self.assertEqual(failure(no_starts).tests, ['a_one'])  # no `running N tests` line: one binary, name order
 
         # 4. pytest with multiple failing tests and plain E assert lines
         pt_a = ('================================== FAILURES ===================================\n'

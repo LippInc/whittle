@@ -657,6 +657,8 @@ MUTANTS = [
     ("BAD minus the answer's error that reads as the target's is not told apart", "    return ' (at another line)' if not pointed_alike(target, outcome) else ' (with another whole error)'", "    return ''", 'test_diff_says_what_tells_apart_an_error_that_reads_as_the_target'),
     ('a weak refusal skips the disk check', "        if (original and (checked.verified or checked.weak) and not in_place", "        if (original and checked.verified and not in_place", 'test_timeout_target_reading_disk_is_not_verified'),
     ('a passed disk probe still advises reading by name', "            checked.weak = weak_refusal(data, checked.ended, target, runner, disk_checked=True)", "            checked.weak = weak_refusal(data, checked.ended, target, runner, disk_checked=False)", 'test_timeout_target_in_stdin_mode_includes_stdin_hint'),
+    # held-out G11 (tests/test_core.py): cargo test prints failing tests in the order its threads finish
+    ('cargo tests read in the order threads finish', '    out.sort(key=lambda test: test[:2])', '    out.sort(key=lambda test: test[0])', 'test_test_runners_name_every_failing_test_and_its_failure'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

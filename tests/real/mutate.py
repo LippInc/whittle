@@ -662,6 +662,9 @@ MUTANTS = [
     # fix round S67-A: strong-basis check splitting on earlier errors, and strict check keeping copied path tokens
     ('check ignores extra error lines on a strong basis', '        if self.keep_text and self.source is None and not outcome.basis:', '        if False:', 'test_check_tells_apart_different_errors_ending_on_the_same_generic_line'),
     ('strict mask hides copied path tokens as <path>', "    text = PATH.sub('<path>', text) if source is None else PATH.sub(mask_path, text)", "    text = PATH.sub('<path>', text)", 'test_shrink_keeps_unquoted_slash_route_when_shorter_route_hits_same_line'),
+    # S67-B: POSIX copies keep permission bits and diff isolates mode changes; a failed check leaves .whittled. at once
+    ('diff copies drop file permission bits', '            mode = want_mode(path)\n            if mode is not None:\n                os.chmod(target, mode)', '            mode = want_mode(path)\n            if False and mode is not None:\n                os.chmod(target, mode)', 'test_diff_folder_copies_keep_execute_permission_bits', 'posix'),
+    ('a failed check keeps the whittled name', '        if not fits(self.target, ended):\n            self.saved.leave_whittled_name()', '        if False:\n            self.saved.leave_whittled_name()', 'test_a_failed_check_leaves_the_whittled_name_before_searching_again'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

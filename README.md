@@ -305,7 +305,7 @@ $ python3 tests/real/hostile_survey.py
   finish can print another first on another run; `cargo test` is read in name order within each test binary for that reason.
 - The same whole error is not always the same cause: a Jest test cut from `"2h30m"` to `"2h"` fails with the same values because its expectation is now wrong. Read the answer before fixing from it.
 - Past `128` KB, an output stream is read as its first and last `64` KB plus at most `100` error-looking lines from the next `16` MB; `--match` sees only that.
-- Copies for `diff` skip folder links, junctions, submodules and empty folders, and lose file permissions: run scripts as `sh run.sh`.
+- Copies for `diff` skip folder links, junctions, submodules and empty folders, and drop setuid, setgid and sticky bits.
 - On Windows, a rewrite that keeps a file's size and modification time goes unnoticed.
 - Only the top level of the start and input folders is watched for files runs leave or rewrite.
 - A command that changes its own input runs one at a time; one that writes something new into it on every run (a

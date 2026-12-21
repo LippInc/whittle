@@ -92,9 +92,10 @@ class Workspace:
         self.not_put_back = []  # lines that tell the user what put_back could not put back
         self.putting = threading.Lock()  # put_back runs once: at the end, or when the window closes
 
-    def stage(self, files, seed=None):
+    def stage(self, files, seed=None, modes=None):
         """Write a candidate's files ({relative path: bytes}, None: absent) into this worker thread's own folder, which
-        then holds them and nothing else: each run sees only its candidate.
+        then holds them and nothing else: each run sees only its candidate. On Linux and macOS, `modes`
+        ({relative path: mode}) preserves each file's rwx permission bits (never setuid, setgid or sticky).
 
         Parallel runs never see each other's candidates. In tree modes every file of GOOD (`seed`) that a run changed (a
         test that rewrites its fixture) is written again before the next run, so no run can change a later run's answer.
@@ -114,15 +115,15 @@ class Workspace:
         wanted = {**(seed or {}), **files}
         ident = threading.get_ident()
         try:
-            return self.restage(self.folders.setdefault(ident, os.path.join(self.root, str(ident))), wanted)
+            return self.restage(self.folders.setdefault(ident, os.path.join(self.root, str(ident))), wanted, modes)
         except OSError:
             self.folders[ident] = tempfile.mkdtemp(dir=self.root)
-            return self.restage(self.folders[ident], wanted)
+            return self.restage(self.folders[ident], wanted, modes)
 
-    def restage(self, folder, wanted):
+    def restage(self, folder, wanted, file_modes=None):
         """stage() in `folder`: put back what the last run there changed, remove what it made."""
         os.makedirs(folder, exist_ok=True)
-        staged = self.staged.setdefault(folder, {})  # relative path -> (the bytes whittle wrote, their Stamp)
+        staged = self.staged.setdefault(folder, {})  # relative path -> (bytes written, mode wanted, Stamp)
         modes = self.modes.setdefault(folder, {})  # relative folder ('' itself) -> its mode as whittle left it
         stamps, folders, links = survey(folder)
         needed = {''}  # the folders the candidate's files are in
@@ -153,11 +154,20 @@ class Workspace:
         touched = touched or bool(gone or links or any(wanted.get(path) is None for path in stamps))
         since = self.latest.get(folder)
 
+        def want_mode(path):
+            # POSIX rwx bits only (owner/group/others); never setuid, setgid or sticky
+            if os.name == 'nt' or not file_modes:
+                return None
+            mode = file_modes.get(path)
+            return None if mode is None else mode & 0o777
+
         def unchanged(path, data):
             if path not in staged:
                 return False
-            data_written, stamp = staged[path]
+            data_written, mode_written, stamp = staged[path]
             if (data_written is not data and data_written != data) or stamp != stamps.get(path):
+                return False
+            if mode_written != want_mode(path):
                 return False
             if since is None or stamp.latest() < since:
                 return True
@@ -173,10 +183,13 @@ class Workspace:
             os.makedirs(os.path.dirname(target), exist_ok=True)  # ones by now (what was in the way went above)
             with open(target, 'wb') as f:
                 f.write(data)
+            mode = want_mode(path)
+            if mode is not None:
+                os.chmod(target, mode)
         if changed or touched:
             stamps, folders, _ = survey(folder)  # read back the same way they will be checked
             for path, data in changed:
-                staged[path] = data, stamps.get(path)
+                staged[path] = data, want_mode(path), stamps.get(path)
             modes.clear()
             modes.update(folders)
             self.latest[folder] = max((stamp.latest() for stamp in stamps.values()), default=None)

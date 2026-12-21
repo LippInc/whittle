@@ -18,7 +18,7 @@ from .search import has_room, hit_internal_cap, reduce, search_cap
 from .checking import (Checked, Outcomes, compared_by, hint, ran_out, refuse_in_place, search_and_check,
                        trust, uses_stdin, with_lines)
 from .inputs import load, read_env, same_kind
-from .edits import clashes, coarse, describe, materialize, plan, refine, unbuildable
+from .edits import clashes, coarse, describe, materialize, materialize_modes, plan, refine, unbuildable
 
 
 COPIED_FILES = 100_000  # at most about this many files copied into work folders: a big tree gets fewer parallel runs
@@ -365,8 +365,9 @@ def file_changes(args, runner):
     added, deleted or renamed; a candidate is GOOD with the chosen edits, written in a run folder."""
     single = os.path.isfile(args.inputs[1]) and os.path.basename(args.inputs[1])  # the candidate keeps BAD's name
     skipped = {'GOOD': [], 'BAD': []}
-    good = load(args.inputs[0], single, skipped['GOOD'])
-    bad = load(args.inputs[1], None, skipped['BAD'])
+    good_modes, bad_modes = {}, {}
+    good = load(args.inputs[0], single, skipped['GOOD'], good_modes)
+    bad = load(args.inputs[1], None, skipped['BAD'], bad_modes)
     same_kind(*args.inputs[:2])
     for side, paths in skipped.items():
         if paths:
@@ -377,7 +378,7 @@ def file_changes(args, runner):
     if not single and runner.fewer_jobs(max(1, COPIED_FILES // max(1, most))):  # small GOOD against a large BAD
         print(f'{most:,} files in GOOD and BAD: {args.jobs} run{"s" * (args.jobs > 1)} at a time, as each needs its '
               'own copy of the tree')
-    slots, groups = plan(good, bad)
+    slots, groups = plan(good, bad, good_modes, bad_modes)
     good_lines = {i: good[s.old].splitlines(True) for i, s in enumerate(slots)
                   if not s.whole_file and s.old in good}
     # each edit refined once: the rounds share its pieces, so diff's memory of outcomes (keyed by which pieces a
@@ -391,7 +392,7 @@ def file_changes(args, runner):
     rounds.append(each)  # then single lines
 
     def show(edit, before):
-        return describe(edit, slots, good, before)
+        return describe(edit, slots, good, before, good_modes, bad_modes)
 
     clash = clashes(good, bad, str.lower if ignores_case(runner.workspace.root) else (lambda path: path))
     for side, tree in (('GOOD', good), ('BAD', bad)):
@@ -407,9 +408,10 @@ def file_changes(args, runner):
         files = materialize(slots, chosen, good, bad)
         if clash and unbuildable(files, good, clash):
             return Ran(UNBUILDABLE, 0.0)
+        modes = materialize_modes(slots, chosen, good_modes, bad_modes)
         if here and here.where != 'copy':  # two single files, where they are (GOOD = BAD: no slot)
             return here.run(files.get(single, good[single]), len(chosen) == len(edits))
-        folder = runner.workspace.stage(files, good)
+        folder = runner.workspace.stage(files, good, modes)
         return runner.run(os.path.join(folder, single or ''), cwd=None if single else folder)
 
     changed = {path for old, new, _ in slots for path in (old, new) if path}

@@ -5,7 +5,7 @@ error: Error building trees
 $ whittle diff terminal.env hook.env --env -j 1 -- python3 tests/fixtures/git_commit.py  (in the hook)
 target: exit 1: CalledProcessError: Command '['git', <str>, <str>, <str>, <str>, <str>, <str>, 'commit', <str>, <str>, 'first']' returned non-zero exit stat... in run (subprocess.py:577, git_commit.py:14)  (BAD fails this way 3/3; GOOD: pass)
 1 of 12 changes cause it (12 runs):
-  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmps7ryt8s6/repo/.git/index.lock
+  GIT_INDEX_FILE: (unset) -> ~/AppData/Local/Temp/tmpwc5mjbo8/repo/.git/index.lock
 verified: GOOD + these fails as the target 3/3; BAD - these fails that way 0/3
 so reverting just these ends this failure
-[4.3 s, exit 0]
+[8.9 s, exit 0]

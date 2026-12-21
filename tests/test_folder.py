@@ -685,6 +685,26 @@ class SelfChangingTest(Project):
         self.assertNotIn('whittle.sessions', out)
         self.assertNotIn('writes into the folder it runs in', out)
 
+    def test_run_inside_a_temp_folder_reached_through_a_link_whittles_own_sessions_are_not_the_commands(self):
+        # macOS: the temp folder is /var/folders/..., and /var is a link to /private/var; the folder the command runs
+        # in reads back as the real path, so whittle named its own whittle.sessions as the command's (CI, 0d182e8)
+        real, link = os.path.join(self.temp, 'real'), os.path.join(self.temp, 'link')
+        os.mkdir(real)
+        try:
+            os.symlink(real, link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('no folder links here')
+        for name, text in (('cmd.py', CHANGES), ('in.txt', self.lines(6, 4))):
+            with open(os.path.join(real, name), 'w') as f:
+                f.write(text)
+        env = dict(self.env, TEMP=link, TMP=link, TMPDIR=link)
+        done = subprocess.run([PY, WHITTLE, 'shrink', 'in.txt', '--', PY, 'cmd.py', '{}'], capture_output=True,
+                              cwd=link, timeout=600, env=env)
+        out = (done.stdout + done.stderr).decode('utf-8', 'replace')
+        self.assertIn('verified: fails as the target', out)
+        self.assertNotIn('whittle.sessions', out)
+        self.assertNotIn('writes into the folder it runs in', out)
+
     def test_a_command_that_turns_its_input_into_a_folder_never_costs_the_original(self):
         # the first run deletes in.txt and makes a folder there: whittle stopped (exit 4), dropped its copy in temp,
         # then failed to read the folder at the end, so the original bytes were nowhere (shrink and diff alike)

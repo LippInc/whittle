@@ -1225,9 +1225,16 @@ class Watch:
                 if stat.S_ISREG(info.st_mode):
                     streams.append(info)
 
+        # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1). Compared
+        # by real path: the temp folder can be reached through a link (macOS: /var is /private/var), and the folder
+        # the command runs in then reads back as the real one
+        own_name = os.path.normcase(os.path.basename(SESSIONS))
+        own = os.path.normcase(os.path.realpath(SESSIONS))
+
         def mine(path):
-            # whittle's own sessions folder: run inside the temp folder, it was named as the command's (-j 1)
-            if skip(path) or os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(SESSIONS)):
+            if skip(path):
+                return True
+            if os.path.normcase(os.path.basename(path)) == own_name and os.path.normcase(os.path.realpath(path)) == own:
                 return True
             if not streams:
                 return False

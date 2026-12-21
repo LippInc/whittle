@@ -813,7 +813,10 @@ def recover():
             if not yours(f):
                 continue  # another user's (the shared /tmp): neither acted on nor removed
             try:
-                info = session_fields(json.loads(f.read().decode() or '{}'), session)
+                text = f.read()
+                if not text and just_made(f):
+                    continue  # a whittle starting now made it and has not locked it yet (Session)
+                info = session_fields(json.loads(text.decode() or '{}'), session)
             except (ValueError, OSError):
                 info = {}
             if not taken_over(f, info.get('pid')):
@@ -851,6 +854,20 @@ def yours(f):
         return True
     try:
         return os.fstat(f.fileno()).st_uid == os.geteuid()
+    except OSError:
+        return False
+
+
+JUST_MADE = 60  # seconds: an empty session file younger than this is a starting whittle's, not a killed one's
+
+
+def just_made(f):
+    """Was this open (empty) session file made in the last JUST_MADE seconds? A whittle starting at the same
+    moment has made it (mkstemp) and not locked it yet: on Linux and macOS another start took it for a killed
+    whittle's and deleted it, so a hard kill of the first left nothing for the next start to put back. An empty
+    one that stays (its whittle was killed before writing it) holds nothing to put back and goes later."""
+    try:
+        return time.time() - os.fstat(f.fileno()).st_mtime < JUST_MADE
     except OSError:
         return False
 
@@ -907,6 +924,8 @@ def running_on(path):
         session = os.path.join(SESSIONS, name)
         try:
             with open(session, 'r+b') as f:
+                if not f.read(1):
+                    continue  # empty: no copy in it, and a whittle starting now may be about to lock it
                 try:
                     lock(f)
                     continue  # no whittle holds it: ended, or killed (recover's)

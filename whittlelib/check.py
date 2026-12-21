@@ -1,7 +1,7 @@
 """check: run the command --runs times and show every way it ended."""
 import collections
 
-from .fingerprint import Lines, canon_sets, compact
+from .fingerprint import Lines, canon_sets, compact, extra_error_lines
 from .masking import Source
 from .scope import InputScope
 from .text import cut
@@ -26,34 +26,42 @@ def check(args, runner):
 
 
 def told_apart(outcomes, inputs):
-    """Each run's way of ending, as check lists it: its outcome, unless that outcome was read on a weak basis (no error
-    message: `exit code and last line only`, ...). Such runs can end alike and still have failed in different ways
-    (three error codes over one generic `FAILED` line), so each group of them is split by the lines its runs print, as
-    shrink's weak-basis check compares them (masked: numbers, paths, ids). A line counts only when two runs or more of
-    the group print it and others do not, so a line no two runs share (a random id the masking missed) splits nothing;
-    each part is named by all such lines it printed, in order."""
+    """Each run's way of ending, as check lists it: its outcome, split by lines that some runs print and others do
+    not (each in two runs or more, masked for numbers, paths and ids, and insensitive to line order). For a weak
+    basis (no error message: `exit code and last line only`, ...) every line counts; for a read error message only
+    other error-looking lines count, so two different errors ending on one generic line (`FATAL: worker aborted`)
+    still split while ordinary chatter above a stable error does not."""
     ways = list(outcomes)
     groups = collections.defaultdict(list)
     for at, outcome in enumerate(outcomes):
-        if outcome.basis and outcome.text is not None:
-            groups[outcome].append(at)
+        groups[outcome].append(at)
     reader = Lines([], Source(''), inputs)
     for outcome, runs in groups.items():
+        if len(runs) < 2 or not any(outcomes[at].text is not None for at in runs):
+            continue
         printed, keys = {}, []
         for at in runs:
-            seen = {}  # a dict keeps the order the run printed them in
-            for plain, key in reader.lines(outcomes[at].text)[0]:
+            text = outcomes[at].text
+            if text is None:
+                keys.append(set())
+                continue
+            if not outcomes[at].basis:
+                text = extra_error_lines(text)
+            seen = set()
+            for plain, key in reader.lines(text)[0]:
                 key = canon_sets(key)  # a set printed in another order is the same line (Lines.learn reads it so)
-                if key and compact(key) not in seen:
-                    seen[compact(key)] = True
-                    printed.setdefault(compact(key), plain)
-            keys.append(list(seen))
+                if key:
+                    ck = compact(key)
+                    seen.add(ck)
+                    printed.setdefault(ck, plain)
+            keys.append(seen)
         counted = collections.Counter(key for seen in keys for key in seen)
         telling = {key for key, count in counted.items() if 2 <= count < len(runs)}
         if not telling:
             continue
         for at, seen in zip(runs, keys):
-            own = [printed[key] for key in seen if key in telling]
+            # printed's order is fixed across runs, so the same set of lines in another order stays one way
+            own = [printed[key] for key in printed if key in telling and key in seen]
             ways[at] = (f'{outcome}  (also printed: {cut(" / ".join(own), 200)})' if own
                         else f'{outcome}  (none of the lines the others print)')
     return ways

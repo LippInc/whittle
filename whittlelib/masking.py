@@ -292,12 +292,14 @@ def mask(text, source=None, size=None, key_error=False, numbers=False, stems=Fal
     text = sorted_maps(text)
     for pattern, placeholder in VOLATILE_FIRST:
         text = re.sub(pattern, placeholder, text, flags=re.I)
-    kept, tag, slot = [], '<\x00>', '<\x01>'  # where kept text goes back, and where a copy of the input was
+    kept, tag, slot, pslot = [], '<\x00>', '<\x01>', '<\x02>'  # kept text, quoted/word copies, path-like copies
     while tag in text:
         tag = tag[:-1] + '\x00>'
     while slot in text:
         slot = slot[:-1] + '\x01>'
-    quoted, budget, last = [], [SEARCHES], [0]  # last: where the quoted value before ended
+    while pslot in text:
+        pslot = pslot[:-1] + '\x02>'
+    quoted, paths, budget, last = [], [], [SEARCHES], [0]  # last: where the quoted value before ended
 
     def keep(match):
         word = match.group(0)
@@ -328,10 +330,21 @@ def mask(text, source=None, size=None, key_error=False, numbers=False, stems=Fal
         kept.append(word)
         return tag
 
+    def mask_path(match):
+        # in the strict check, a path-looking token copied from the input (like a slash route `api/v1/payments`)
+        # becomes an input copy (<in>) instead of <path>, so two different input copies do not collapse together
+        raw = match.group(0)
+        if not VOLATILE_MARK.search(raw):
+            token, tail = copied_path(raw, source, budget)
+            if token is not None:
+                paths.append(token)
+                return pslot + tail
+        return '<path>'
+
     text = KEEPABLE.sub(keep, text)
-    text = PATH.sub('<path>', text)
+    text = PATH.sub('<path>', text) if source is None else PATH.sub(mask_path, text)
     if source is not None:  # an unquoted echo of the input shrinks with it too: its words, and a run of them, read <in>
-        text, echoes = copies(text, slot, iter(quoted), source, budget, stems=stems)
+        text, echoes = copies(text, slot, iter(quoted), source, budget, stems=stems, pslot=pslot, paths=iter(paths))
     # `numbers`: kept as they are
     text = NUMBER.sub(lambda m: m[1] or (m[0] if numbers else 'N'), text)
     if kept:
@@ -349,22 +362,50 @@ def mask(text, source=None, size=None, key_error=False, numbers=False, stems=Fal
     return Whole(text if size is None else cut(text, size), echoes)
 
 
-def copies(text, slot, quoted, source, budget, stems=False):
+PATH_TAIL = '.,;!?)]}'  # sentence or closing punctuation PATH_CHAR may have pulled onto the end of a path
+
+
+def copied_path(raw, source, budget):
+    """Is `raw` (a token PATH matched) copied from `source`, possibly with trailing punctuation that belongs to the
+    message (`cannot open data/a/b.csv.`)? Returns `(token, tail)` when so, else `(None, '')`. Every word segment must
+    stand whole in `source.words` before searching `source.text`, so unrelated paths cost no scan and partial words
+    (`/etc` inside `foo/etcetera`) never match."""
+    trimmed = raw.rstrip(PATH_TAIL)
+    candidates = [(raw, '')] + ([(trimmed, raw[len(trimmed):])] if trimmed and trimmed != raw else [])
+    for token, tail in candidates:
+        if len(token) < 3:
+            continue
+        words = INPUT_WORD.findall(token)
+        if not words or not all(w in source.words for w in words):
+            continue
+        if source.holds(token, budget):
+            return token, tail
+        if '\\' in token:
+            slashed = token.replace('\\', '/')
+            if source.holds(slashed, budget):
+                return slashed, tail
+    return None, ''
+
+
+def copies(text, slot, quoted, source, budget, stems=False, pslot=None, paths=()):
     """mask()'s strict part for unquoted words: (`text` with each word copied from the input, and each run of
     copies with only blanks or punctuation between them, as one `slot`; the text of each, in order). `quoted` gives
-    the text of the quoted values already made slots."""
+    the text of the quoted values already made slots; `paths` gives path-looking tokens copied from the input."""
     copied_words = []
 
     def word(match):
         if match[0] == slot:
             copied_words.append(next(quoted))
+        elif pslot and match[0] == pslot:
+            copied_words.append(next(paths))
         elif len(match[0]) >= 2 and not match[0].isdigit() and source.holds_word(match[0], budget, stems=stems):
             copied_words.append(match[0])
         else:
             return match[0]
         return slot
 
-    text = re.sub(f'{re.escape(slot)}|{WORD.pattern}', word, text)
+    pattern = f'{re.escape(slot)}|{re.escape(pslot)}|{WORD.pattern}' if pslot else f'{re.escape(slot)}|{WORD.pattern}'
+    text = re.sub(pattern, word, text)
     echoes, at = [], 0
 
     def run(match):

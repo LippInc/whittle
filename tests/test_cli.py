@@ -2082,6 +2082,86 @@ class CheckTest(CliTest):
         self.assertEqual(code, 0, out)
         self.assertIn('3x  pass', out)
 
+    def test_check_tells_apart_different_errors_ending_on_the_same_generic_line(self):
+        # two alternating earlier errors followed by the same generic FATAL line must split into two outcomes
+        counter = self.state('count')
+        script = self.write(
+            'job.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'if n % 2 == 0:\n'
+            '    print("ERROR: cache entry missing: session", file=sys.stderr)\n'
+            'else:\n'
+            '    print("ERROR: disk quota exceeded", file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '10', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r'5x  exit 1: FATAL: worker aborted  \(also printed: ERROR: cache entry missing: session\)  \(')
+        self.assertRegex(out, r'5x  exit 1: FATAL: worker aborted  \(also printed: ERROR: disk quota exceeded\)  \(')
+
+    def test_check_keeps_a_stable_error_with_varying_numbers_time_and_hex_id_as_one_outcome(self):
+        # masking keeps numbers, times and hex ids from splitting a stable failure
+        counter = self.state('count')
+        script = self.write(
+            'stable_ids.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'hex_id = f"a{n + 1:07x}f"\n'
+            'print(f"run {n + 1} at 12:00:{n:02d} id {hex_id}", file=sys.stderr)\n'
+            'print(f"ERROR: attempt {n + 1} at 12:00:{n:02d} req 0x{hex_id} timed out", file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'6x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
+    def test_check_keeps_a_stable_error_with_reordered_lines_as_one_outcome(self):
+        # printing the same lines in a different order on different runs is still one outcome
+        counter = self.state('count')
+        script = self.write(
+            'reordered.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'lines = ["ERROR: cache entry missing: session", "ERROR: disk quota exceeded", "worker step done"]\n'
+            'if n % 2:\n'
+            '    lines.reverse()\n'
+            'for line in lines:\n'
+            '    print(line, file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '6', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'6x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
+    def test_check_keeps_a_stable_error_with_a_repeating_random_word_above_it_as_one_outcome(self):
+        # ordinary non-error words above a read error message (drawn from 10 words so several repeat 2+ times)
+        # do not mean the failure changed
+        counter = self.state('count')
+        script = self.write(
+            'rand_word.py',
+            'import sys\n'
+            'try:\n    n = int(open(sys.argv[1]).read())\nexcept OSError:\n    n = 0\n'
+            'open(sys.argv[1], "w").write(str(n + 1))\n'
+            'words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet"]\n'
+            'pick = [0, 1, 2, 0, 3, 1, 4, 5, 2, 6, 7, 3, 8, 9][n % 14]\n'
+            'print(words[pick], file=sys.stderr)\n'
+            'print("FATAL: worker aborted", file=sys.stderr)\n'
+            'sys.exit(1)\n',
+        )
+        code, out = whittle('check', '--runs', '14', '-j', '1', '--', PY, script, counter)
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r'14x  exit 1: FATAL: worker aborted  \(')
+        self.assertNotIn('also printed', out)
+
 
 class HostileTest(CliTest):
     """Bad input must end in one clear sentence and a non-zero exit, never a traceback or a hang."""

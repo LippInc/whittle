@@ -22,7 +22,8 @@ from .masking import Whole
 from .refusals import Usage
 from .scope import work_folder_error
 from .traces import ERRORISH
-from .fingerprint import Outcome, as_printed, failing_tests, failure, line_said, pointed_at, render, render_in_full
+from .fingerprint import (Outcome, as_printed, extra_error_lines, failing_tests, failure, line_said, pointed_at,
+                          render, render_in_full)
 from .processes import JOBS, NEW_GROUP, RUN_MARK, children, kill_tree, mark_of, subreaper
 from .workspace import Workspace
 
@@ -317,6 +318,10 @@ class Runner:
             if parsed.form != 'tests':  # a test runner's `said` holds (test, failure) pairs, not lines
                 outcome.pointed = pointed_at(parsed.said, arg, self.inputs)
                 outcome.said_line = line_said(parsed.said)
+        if self.keep_text and self.source is None and not outcome.basis:
+            extra = extra_error_lines(text, parsed)
+            if extra:
+                outcome.text = extra
         return self.with_text(outcome, text)
 
     def with_text(self, outcome, text):

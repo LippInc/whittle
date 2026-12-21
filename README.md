@@ -355,7 +355,12 @@ prices    -j 1           25 bytes, 222 runs           32.8 s   exit 1: ValueErro
 
 ## How AI tools were used
 
-TODO before submission: written by the team at the code walk-through (rule R7).
+Claude (Opus 5.5, in Claude Code) planned the build, wrote most of the code and tests, and reviewed and merged every
+change. Gemini 4 workers wrote some fixes, and a second, independent version of the code-quality rework, each on its
+own branch; Claude reviewed each diff, and a fix went in only with a test that fails on the old code. GLM, DeepSeek and
+Gemini also reviewed each diff for bugs; each lead was checked by reading the code or running it, then fixed or
+dismissed. Other models wrote the eight held-out sets and their answer keys, GLM-5.3 planted the blind bugs, and
+DeepSeek graded held-out answers against the keys, with Claude reading every grade that changed.
 
 ## Tests
 

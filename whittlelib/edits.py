@@ -21,8 +21,8 @@ class Slot(NamedTuple):
 
 class Edit(NamedTuple):
     """One change in a slot: `kind` 'lines' replaces GOOD's lines [start, end) with `added` (counting from 0 in
-    GOOD's file); 'move' is a rename; 'whole' the whole file. `at`: where the added lines start in BAD, only to show
-    the answer."""
+    GOOD's file); 'move' is a rename; 'mode' is a permission change; 'whole' the whole file. `at`: where the added
+    lines start in BAD, only to show the answer."""
     slot: int
     kind: str
     start: int
@@ -31,14 +31,21 @@ class Edit(NamedTuple):
     at: int
 
 
-def plan(good, bad):
+def plan(good, bad, good_modes=None, bad_modes=None):
     """The Slots (one per changed file) and the Edits of each slot.
 
     Text files get one edit per changed block of lines; added, deleted and binary files get one whole-file edit.
-    A deleted and an added text file that are at least 50 % alike are a rename (git's own rule): one 'move' edit
-    plus line edits against the old content, so the culprit lines can be found without dragging in the rename and
-    every import that follows it.
+    A file whose permission bits differ between GOOD and BAD (on Linux and macOS) also gets a 'mode' edit so mode
+    changes can be isolated and shown without dropping them. A deleted and an added text file that are at least 50 %
+    alike are a rename (git's own rule): one 'move' edit plus line edits against the old content, so the culprit lines
+    can be found without dragging in the rename and every import that follows it.
     """
+    good_modes = good_modes or {}
+    bad_modes = bad_modes or {}
+
+    def mode_differs(old, new):
+        return old in good_modes and new in bad_modes and good_modes[old] != bad_modes[new]
+
     def is_text(data):
         return data is not None and b'\0' not in data[:8192]  # a NUL byte early on means binary
 
@@ -49,7 +56,7 @@ def plan(good, bad):
         return 2 * sum((a & b).values()) / max(1, sum(a.values()) + sum(b.values()))
 
     gone = [p for p in sorted(good) if p not in bad]
-    pairs = [(p, p) for p in sorted(good) if p in bad and good[p] != bad[p]]
+    pairs = [(p, p) for p in sorted(good) if p in bad and (good[p] != bad[p] or mode_differs(p, p))]
     lines_of = {p: collections.Counter(good[p].splitlines()) for p in gone if is_text(good[p])}
     for path in sorted(set(bad) - set(good)):
         old = next((g for g in gone if good[g] == bad[path]), None)  # moved as it was: no need to score the rest
@@ -65,16 +72,24 @@ def plan(good, bad):
 
     def edits(number, slot):
         if slot.whole_file:
-            return [Edit(number, 'whole', 0, 0, (), 0)]
+            slot_edits = []
+            if slot.old != slot.new or good.get(slot.old) != bad.get(slot.new):
+                slot_edits.append(Edit(number, 'whole', 0, 0, (), 0))
+            if mode_differs(slot.old, slot.new):
+                slot_edits.append(Edit(number, 'mode', 0, 0, (), 0))
+            return slot_edits
         slot_edits = []
         if slot.old != slot.new:
             slot_edits.append(Edit(number, 'move', 0, 0, (), 0))
+        if mode_differs(slot.old, slot.new):
+            slot_edits.append(Edit(number, 'mode', 0, 0, (), 0))
         before = good[slot.old].splitlines(True)
         after = bad[slot.new].splitlines(True)
-        long = min(len(before), len(after)) > PRECISE_DIFF
-        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=long).get_opcodes():
-            if tag != 'equal':
-                slot_edits.append(Edit(number, 'lines', i1, i2, tuple(after[j1:j2]), j1))
+        if before != after:
+            long = min(len(before), len(after)) > PRECISE_DIFF
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, before, after, autojunk=long).get_opcodes():
+                if tag != 'equal':
+                    slot_edits.append(Edit(number, 'lines', i1, i2, tuple(after[j1:j2]), j1))
         return slot_edits
 
     return slots, [edits(number, slot) for number, slot in enumerate(slots)]
@@ -186,9 +201,10 @@ def materialize(slots, chosen, good, bad):
             if path:
                 files[path] = None  # absent, unless written below
         if whole_file:
-            if mine and new:  # BAD's version, unless BAD deleted the file
+            has_whole = any(edit.kind == 'whole' for edit in mine)
+            if has_whole and new:  # BAD's version, unless BAD deleted the file
                 files[new] = bad[new]
-            elif not mine and old:  # GOOD's version, unless the file is new in BAD
+            elif not has_whole and old:  # GOOD's version, unless the file is new in BAD
                 files[old] = good[old]
             continue
         lines = good[old].splitlines(True)
@@ -201,6 +217,38 @@ def materialize(slots, chosen, good, bad):
         moved = any(edit.kind == 'move' for edit in mine)
         files[new if moved else old] = b''.join(out + lines[pos:])
     return files
+
+
+def materialize_modes(slots, chosen, good_modes, bad_modes):
+    """The permission bits of one candidate ({relative path: mode}), starting from GOOD's modes, or None when no
+    modes were recorded (Windows)."""
+    if not good_modes and not bad_modes:
+        return None
+    modes = dict(good_modes)
+    for number, (old, new, whole_file) in enumerate(slots):
+        mine = [edit for edit in chosen if edit.slot == number]
+        if whole_file:
+            has_whole = any(edit.kind == 'whole' for edit in mine)
+            has_mode = any(edit.kind == 'mode' for edit in mine)
+            if old:
+                modes.pop(old, None)
+            if has_whole and new:
+                if new in bad_modes:
+                    modes[new] = bad_modes[new] if (has_mode or old not in good_modes) else good_modes[old]
+            elif not has_whole and old:
+                if old in good_modes:
+                    modes[old] = bad_modes[new] if (has_mode and new in bad_modes) else good_modes[old]
+            continue
+        moved = any(edit.kind == 'move' for edit in mine)
+        has_mode = any(edit.kind == 'mode' for edit in mine)
+        path = new if moved else old
+        if moved and old != new:
+            modes.pop(old, None)
+        if has_mode and new in bad_modes:
+            modes[path] = bad_modes[new]
+        elif old in good_modes:
+            modes[path] = good_modes[old]
+    return modes
 
 
 def clashes(good, bad, fold):
@@ -232,11 +280,13 @@ def unbuildable(files, good, pairs):
     return any(present(one) and present(other) for one, other in pairs)
 
 
-def describe(edit, slots, good, before=None):
+def describe(edit, slots, good, before=None, good_modes=None, bad_modes=None):
     """One edit as a person reads a diff: where in BAD, what went, what came. An edit that goes on where `before`
     (the one shown just above it) ended gets no heading of its own, so neighbouring lines read as one hunk."""
     slot, kind, start, end, added, at = edit
     old, path, _ = slots[slot]
+    if kind == 'mode':
+        return f'  {path}: {good_modes[old]:03o} in GOOD, {bad_modes[path]:03o} in BAD\n'
     if kind == 'move' or (kind == 'whole' and old and path and old != path):  # a binary file is paired only unchanged
         return f'  {old} -> {path} (renamed)\n'
     if kind == 'whole':

@@ -659,6 +659,9 @@ MUTANTS = [
     ('a passed disk probe still advises reading by name', '            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=True)', '            checked.weak = weak_refusal(data, checked.ended, self.target, runner, disk_checked=False)', 'test_timeout_target_in_stdin_mode_includes_stdin_hint'),
     # held-out G11 (tests/test_core.py): cargo test prints failing tests in the order its threads finish
     ('cargo tests read in the order threads finish', '    out.sort(key=lambda test: test[:2])', '    out.sort(key=lambda test: test[0])', 'test_test_runners_name_every_failing_test_and_its_failure'),
+    # S67-B: POSIX copies keep permission bits and diff isolates mode changes; a failed check leaves .whittled. at once
+    ('diff copies drop file permission bits', '            mode = want_mode(path)\n            if mode is not None:\n                os.chmod(target, mode)', '            mode = want_mode(path)\n            if False and mode is not None:\n                os.chmod(target, mode)', 'test_diff_folder_copies_keep_execute_permission_bits', 'posix'),
+    ('a failed check keeps the whittled name', '        if not fits(self.target, ended):\n            self.saved.leave_whittled_name()', '        if False:\n            self.saved.leave_whittled_name()', 'test_a_failed_check_leaves_the_whittled_name_before_searching_again'),
 ]
 # written for the other round-6 build. This build does each job another way, or not at all, so there is nothing
 # here for these to break; kept for the day a port brings that code. Each line names what stands in (file:line).

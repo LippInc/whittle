@@ -1987,6 +1987,54 @@ class DiffPlanTest(unittest.TestCase):
         lone = describe(edits[-1], slots, good)
         self.assertTrue(lone.startswith('  f.py:4\n'), lone)
 
+    def test_mode_only_and_mixed_mode_edits_plan_materialize_and_describe(self):
+        from whittlelib.edits import materialize_modes
+        good = {
+            'app.sh': b'#!/bin/sh\necho ok\n',
+            'bin': b'\x7fELF\x00\x01',
+            'bin2': b'\x7fELF\x00\x01',
+            'keep.sh': b'#!/bin/sh\n',
+            'gone.sh': b'old\n',
+            'old.sh': b'a\nb\nc\nd\n',
+        }
+        bad = {
+            'app.sh': b'#!/bin/sh\necho ok\n',
+            'bin': b'\x7fELF\x00\x01',
+            'bin2': b'\x7fELF\x00\x02',
+            'keep.sh': b'#!/bin/sh\n',
+            'added.sh': b'new\n',
+            'new.sh': b'a\nB\nc\nd\n',
+        }
+        g_modes = {'app.sh': 0o755, 'bin': 0o755, 'bin2': 0o755, 'keep.sh': 0o755, 'gone.sh': 0o755, 'old.sh': 0o755}
+        b_modes = {'app.sh': 0o644, 'bin': 0o644, 'bin2': 0o644, 'keep.sh': 0o755, 'added.sh': 0o755, 'new.sh': 0o644}
+        slots, groups = plan(good, bad, g_modes, b_modes)
+        edits = [line for group in groups for edit in group for line in refine(edit)]
+        by_path = {slots[e.slot].new or slots[e.slot].old: [] for e in edits}
+        for e in edits:
+            by_path[slots[e.slot].new or slots[e.slot].old].append(e)
+        # mode-only text and binary files get a single 'mode' edit, never 'whole'
+        self.assertEqual([e.kind for e in by_path['app.sh']], ['mode'])
+        self.assertEqual([e.kind for e in by_path['bin']], ['mode'])
+        self.assertEqual(describe(by_path['app.sh'][0], slots, good, None, g_modes, b_modes),
+                         '  app.sh: 755 in GOOD, 644 in BAD\n')
+        self.assertEqual(describe(by_path['bin'][0], slots, good, None, g_modes, b_modes),
+                         '  bin: 755 in GOOD, 644 in BAD\n')
+        # binary file with both bytes and mode changed keeps them independent
+        self.assertEqual([e.kind for e in by_path['bin2']], ['whole', 'mode'])
+        only_mode = [e for e in by_path['bin2'] if e.kind == 'mode']
+        only_whole = [e for e in by_path['bin2'] if e.kind == 'whole']
+        self.assertEqual(materialize(slots, only_mode, good, bad)['bin2'], good['bin2'])
+        self.assertEqual(materialize_modes(slots, only_mode, g_modes, b_modes)['bin2'], 0o644)
+        self.assertEqual(materialize(slots, only_whole, good, bad)['bin2'], bad['bin2'])
+        self.assertEqual(materialize_modes(slots, only_whole, g_modes, b_modes)['bin2'], 0o755)
+        # all edits give BAD's modes; none give GOOD's modes
+        self.assertEqual(materialize_modes(slots, edits, g_modes, b_modes), b_modes)
+        self.assertEqual(materialize_modes(slots, [], g_modes, b_modes), g_modes)
+        # renamed file with mode edit only keeps old name with new mode
+        rename_mode = [e for e in by_path['new.sh'] if e.kind == 'mode']
+        self.assertEqual(materialize_modes(slots, rename_mode, g_modes, b_modes)['old.sh'], 0o644)
+        self.assertNotIn('new.sh', materialize_modes(slots, rename_mode, g_modes, b_modes))
+
 
 def fake_git(files):
     """subprocess.run as git answers `ls-tree -r -z` and `cat-file --batch` for a tree holding `files` (name: bytes);
@@ -2296,6 +2344,20 @@ class StageTest(unittest.TestCase):
             os.chmod(os.path.join(folder, name), mode)
         rmtree(folder)
         self.assertFalse(os.path.lexists(folder))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits only')
+    def test_stage_keeps_permission_bits_drops_setuid_setgid_and_updates_mode_changes(self):
+        import stat
+        folder = self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o6755})
+        target = os.path.join(folder, 'app.sh')
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755)
+        # same bytes, different wanted mode in the same work folder must update permissions
+        self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o644})
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o644)
+        # a run that chmods the staged copy must get its wanted mode back on the next restage
+        os.chmod(target, 0o600)
+        self.runner.workspace.stage({'app.sh': b'#!/bin/sh\necho ok\n'}, modes={'app.sh': 0o755})
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o755)
 
 
 class ProgressTest(unittest.TestCase):

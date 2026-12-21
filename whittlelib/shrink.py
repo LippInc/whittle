@@ -325,10 +325,17 @@ class Shrink:
 
     def check(self, data, strict):
         """Save the answer and run it as saved, --runs times: (the outcomes, whether to stop here).
-        An answer that fails as the target only under the original's name (javac, rustc) is saved
-        under it instead; one that fails by its signature but not on every run of the saved file is
-        run once more as a candidate (when the search did not compare whole errors: not
-        `strict`)."""
+        An answer that fails its check leaves the `.whittled.` name at once, before any later run
+        or second search starts."""
+        ended, done = self.check_saved(data, strict)
+        if not fits(self.target, ended):
+            self.saved.leave_whittled_name()
+        return ended, done
+
+    def check_saved(self, data, strict):
+        """Run the saved answer under its name: an answer that fails as the target only under the
+        original's name (javac, rustc) is saved under it instead; one that fails by its signature
+        but not on every run of the saved file is run once more as a candidate (when not `strict`)."""
         runner, args, saved, target = self.runner, self.args, self.saved, self.target
         if not saved.save(data) or (self.place.taken and not self.placeholder):
             # with no `{}` the program reads FILE by its name: the answer is checked there
@@ -387,11 +394,13 @@ class Shrink:
         more with FILE holding it: a command that reads FILE by its name would not have seen it (reads_original). So
         does one the weak-basis guard refused, whose refusal is then said again knowing that."""
         runner, saved, place, data = self.runner, self.saved, self.place, checked.answer
+        if not checked.verified:  # weak-basis refusal or other failure: never keep `.whittled.` during disk probe
+            saved.leave_whittled_name()
         # an answer the weak-basis guard refused failed as the target all the same: it gets the disk check too, as
         # `the command reads FILE from disk` says more than `is empty` and drops a non-answer (`; not saved`)
         if (self.original and (checked.verified or checked.weak) and not self.in_place
                 and (not data or uses_stdin(runner)) and has_room(runner, 1)):
-            run_answer = (lambda: self.attempt(data)) if saved.error \
+            run_answer = (lambda: self.attempt(data)) if (saved.error or not saved.wrote) \
                 else (lambda: self.here(str(saved.path), saved.alias))
             checked.disk_checked, checked.ignored_input, checked.disk_flaky, checked.disk_error = (
                 reads_original(place.probing(run_answer), place, data, self.target, runner)
@@ -879,7 +888,8 @@ class AnswerFile:
       whittle is stopped there (Ctrl-C, a kill).
     - The answer is checked under its `whittled` name, where the user will run it, though it is not verified yet: a
       tool that prints the file name must read it as the original's, and InputScope knows that name only.
-    - settle() keeps it there when every check run failed as the target did, and moves it to the other name otherwise.
+    - If a check fails, it leaves the `whittled` name at once before any later run or second search starts; settle()
+      keeps it there when verified and moves or writes it to the other name otherwise.
 
     A file that was in either place before whittle is put back when whittle's own file goes."""
 
@@ -935,10 +945,13 @@ class AnswerFile:
         """Write the answer where its check runs it; False, with the reason kept in `error`, when it cannot be
         written."""
         try:
+            if self.kept_name:  # leave_whittled_name() may have removed STEM.whittled/ after an earlier failed check
+                self.path.parent.mkdir(parents=True, exist_ok=True)
             write_file(self.path, data)
         except OSError as error:
             self.error, self.error_at = error, self.path
             return False
+        self.error = self.error_at = None
         self.wrote = True
         return True
 
@@ -956,7 +969,7 @@ class AnswerFile:
         (`moved`), else `data` is written there (the answer could not be saved for its check, or the search was
         stopped before one)."""
         if verified:
-            if not moved and data is not None:  # stopped: the file may hold a step of the search, not the answer
+            if (not moved or not self.wrote) and data is not None:  # stopped, or left `.whittled.` during check
                 self.save(data)
             if self.path != self.initial_path and self.previous is not None:  # moved to another name: the file
                 put_back(self.previous)  # that was at FILE.whittled.EXT before whittle comes back

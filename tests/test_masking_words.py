@@ -16,7 +16,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from test_cli import CliTest, PY, read, whittle  # noqa: E402
 from whittlelib.fingerprint import Lines, remains_of, strict, whole_alike  # noqa: E402
-from whittlelib.masking import INPUT_WORD, Source, mask  # noqa: E402
+from whittlelib.masking import INPUT_WORD, Source, copied, mask  # noqa: E402
 from whittlelib.scope import InputScope  # noqa: E402
 
 
@@ -103,6 +103,19 @@ class MaskingWordsUnitTest(unittest.TestCase):
         blob = 'a' * 60 + 'BAD' + 'b' * 60
         self.assertEqual(strict('ValueError: bad BAD\n', blob), 'ValueError: bad <in>')
         self.assertEqual(strict("ValueError: bad 'BAD'\n", blob), 'ValueError: bad <in>')
+
+    def test_a_quote_only_partly_from_the_input_is_not_copied(self):
+        # `'EUR spot'` holds one word of the input (EUR) and one of the program's own (spot): no copy of the input, so
+        # an answer quoting `'EUR'` (another lookup, another bug) prints a line the original never did. Read as a
+        # copy because one of its words is in the input (blind planted bug: all -> any), it passed as the original's.
+        src = Source('[rates]\ncurrency = "EUR"\namount = 12.50\n')
+        self.assertTrue(copied('EUR', src, 2000))
+        self.assertFalse(copied('EUR spot', src, 2000))
+
+        def lines():
+            return Lines(["KeyError: 'EUR spot'\n"], src, self.scope('rates.toml'))
+        self.assertIn('never did', lines().new(["KeyError: 'EUR'\n"]))
+        self.assertEqual(lines().new(["KeyError: 'EUR spot'\n"]), '')  # control: the same quote is the original's
 
     def test_plural_line_stays_equal_when_input_holds_singular_or_plural_word(self):
         # Class extension of Break 4: even when the input holds the standalone word `test` (e.g. `# test ledger` or

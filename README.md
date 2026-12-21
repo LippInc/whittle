@@ -217,8 +217,8 @@ The rows a reader needs first, each with one or two of its tests; [docs/edge-cas
 `tests/test_readme.py` checks that every row here names a real test. Tools in *italics* are checked only against
 hand-written samples of their output; the others are also read from real captured output (`tests/fixtures/captured/`,
 or pasted into a test), and Python, pytest, node, java and jq also run for real where installed. Other models'
-tries on cases whittle's builders never saw end 95 / 7 / 4 of 106 on this build (right / refused / wrong but called
-verified); those cases steered our fixes, so the clean number is a set written after them: 16 / 1 / 0 of 17. The cases and their grading live outside this repository.
+tries on cases whittle's builders never saw end 96 / 6 / 4 of 106 on this build (right / refused / wrong but called
+verified); those cases steered our fixes, so the clean number is a set written after them: 15 / 1 / 1 of 17. The cases and their grading live outside this repository.
 
 Input | What whittle does | Test
 ---|---|---
